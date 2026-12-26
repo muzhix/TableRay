@@ -5,9 +5,13 @@
 pub(crate) mod decode;
 pub(crate) mod session;
 
-use tableray_domain::{Dialect, DriverDescriptor};
+use std::sync::Arc;
 
-pub use session::{MySqlConnectParams, MySqlMultiResult, MySqlResultSet, MySqlSession};
+use tableray_domain::{DatabaseDriver, Dialect, DriverDescriptor};
+
+pub use session::{
+    MySqlConnectParams, MySqlDriver, MySqlMultiResult, MySqlResultSet, MySqlSession,
+};
 
 #[must_use]
 pub fn descriptor() -> DriverDescriptor {
@@ -16,4 +20,9 @@ pub fn descriptor() -> DriverDescriptor {
         driver_crate: "tableray-mysql".to_owned(),
         target_server_baseline: "mysql:8.4.4".to_owned(),
     }
+}
+
+#[must_use]
+pub fn driver() -> Arc<dyn DatabaseDriver> {
+    Arc::new(MySqlDriver)
 }

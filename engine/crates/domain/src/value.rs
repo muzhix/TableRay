@@ -71,6 +71,26 @@ impl TypedValue {
     pub const fn is_unloaded(&self) -> bool {
         matches!(self, Self::Unloaded { .. })
     }
+
+    /// Approximate in-memory payload size in bytes used for `1 MiB` batch budgeting.
+    #[must_use]
+    pub fn approx_byte_len(&self) -> usize {
+        match self {
+            Self::Null | Self::EmptyString | Self::DbDefault => 4,
+            Self::Int64(_) | Self::UInt64(_) => 8,
+            Self::Unloaded { preview, .. } => 16 + preview.as_ref().map_or(0, String::len),
+            Self::Decimal { raw, .. } => 8 + raw.len(),
+            Self::Text(s) => 8 + s.len(),
+            Self::Temporal {
+                raw, tz_context, ..
+            } => 8 + raw.len() + tz_context.len(),
+            Self::Blob { bytes, .. } => 16 + bytes.len(),
+            Self::Unknown {
+                raw_bytes,
+                dialect_type,
+            } => 16 + raw_bytes.len() + dialect_type.len(),
+        }
+    }
 }
 
 /// Column metadata keyed by positional index (naturally supports duplicate column names).
@@ -86,6 +106,13 @@ pub struct ColumnMeta {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypedRow {
     pub values: Vec<TypedValue>,
+}
+
+impl TypedRow {
+    #[must_use]
+    pub fn approx_byte_len(&self) -> usize {
+        self.values.iter().map(TypedValue::approx_byte_len).sum()
+    }
 }
 
 /// Bounded result batch transferred across engine/FFI boundary (`<= 512 rows` or `<= 1 MiB`).

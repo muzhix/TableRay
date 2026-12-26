@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use tableray_domain::{ColumnMeta, TypedRow, TypedValue};
+use tableray_domain::{ColumnMeta, DEFAULT_PREVIEW_THRESHOLD_BYTES, TypedRow, TypedValue};
 use tokio_postgres::types::{FromSql, Type};
 use tokio_postgres::{Column, Row};
 
@@ -37,16 +37,28 @@ pub fn columns_to_meta(columns: &[Column]) -> Vec<ColumnMeta> {
         .collect()
 }
 
-/// Losslessly decodes an Extended Query PostgreSQL `Row` into `TypedRow`.
+/// Losslessly decodes an Extended Query PostgreSQL `Row` using the default 4 KiB preview threshold.
 #[must_use]
 pub fn decode_row(row: &Row, session_tz: &str) -> TypedRow {
+    decode_row_with_threshold(row, session_tz, DEFAULT_PREVIEW_THRESHOLD_BYTES)
+}
+
+/// Losslessly decodes an Extended Query PostgreSQL `Row` with an explicit preview threshold.
+#[must_use]
+pub fn decode_row_with_threshold(
+    row: &Row,
+    session_tz: &str,
+    preview_threshold: usize,
+) -> TypedRow {
     let cols = row.columns();
     let mut values = Vec::with_capacity(cols.len());
 
     for (idx, col) in cols.iter().enumerate() {
         let cell = match row.try_get::<_, RawPgCell>(idx) {
             Ok(RawPgCell(None)) => TypedValue::Null,
-            Ok(RawPgCell(Some(raw))) => decode_binary_cell(&raw, col.type_(), session_tz),
+            Ok(RawPgCell(Some(raw))) => {
+                decode_binary_cell(&raw, col.type_(), session_tz, preview_threshold)
+            }
             Err(_) => TypedValue::Unknown {
                 raw_bytes: Vec::new(),
                 dialect_type: format!("{} (oid:{})", col.type_().name(), col.type_().oid()),
@@ -58,7 +70,12 @@ pub fn decode_row(row: &Row, session_tz: &str) -> TypedRow {
     TypedRow { values }
 }
 
-fn decode_binary_cell(raw: &[u8], ty: &Type, session_tz: &str) -> TypedValue {
+fn decode_binary_cell(
+    raw: &[u8],
+    ty: &Type,
+    session_tz: &str,
+    preview_threshold: usize,
+) -> TypedValue {
     match *ty {
         Type::BOOL if raw.len() == 1 => {
             TypedValue::Text(if raw[0] != 0 { "true" } else { "false" }.to_owned())
@@ -94,7 +111,9 @@ fn decode_binary_cell(raw: &[u8], ty: &Type, session_tz: &str) -> TypedValue {
         },
         Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME | Type::JSON => {
             match std::str::from_utf8(raw) {
-                Ok(text) => TypedValue::from_text(text.to_owned()),
+                Ok(text) => {
+                    TypedValue::from_text_with_threshold(text.to_owned(), preview_threshold)
+                }
                 Err(_) => unknown_value(raw, ty),
             }
         }
@@ -102,7 +121,9 @@ fn decode_binary_cell(raw: &[u8], ty: &Type, session_tz: &str) -> TypedValue {
             // PostgreSQL binary JSONB starts with a 1-byte version tag (0x01) followed by UTF-8 JSON.
             if raw.first() == Some(&1) {
                 match std::str::from_utf8(&raw[1..]) {
-                    Ok(text) => TypedValue::from_text(text.to_owned()),
+                    Ok(text) => {
+                        TypedValue::from_text_with_threshold(text.to_owned(), preview_threshold)
+                    }
                     Err(_) => unknown_value(raw, ty),
                 }
             } else {

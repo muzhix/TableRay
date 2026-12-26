@@ -1,14 +1,19 @@
+use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use mysql_async::prelude::*;
-use mysql_async::{Conn, OptsBuilder, Row, SslOpts};
+use mysql_async::{Conn, OptsBuilder, Params, Row, SslOpts, Value};
 use tableray_domain::{
-    ColumnMeta, EngineError, EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect,
-    SafetyProfile, SessionGeneration, TlsPolicy, TypedRow,
+    BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome, ColumnMeta,
+    DatabaseDriver, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
+    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, RowIdentity, SafetyProfile,
+    SessionConnectRequest, SessionGeneration, SessionPurpose, StreamFinishSummary, TlsPolicy,
+    TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
 };
 use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
 
-use crate::decode::{columns_to_meta, decode_row};
+use crate::decode::{columns_to_meta, decode_row, decode_row_with_threshold};
 
 /// Connection parameters for a single physical MySQL 8.4 session.
 #[derive(Debug, Clone)]
@@ -36,13 +41,112 @@ pub struct MySqlMultiResult {
     pub error: Option<EngineError>,
 }
 
+/// Compile-time MySQL 8.4 driver implementing `tableray_domain::DatabaseDriver`.
+#[derive(Debug, Default)]
+pub struct MySqlDriver;
+
+impl DatabaseDriver for MySqlDriver {
+    fn descriptor(&self) -> DriverDescriptor {
+        crate::descriptor()
+    }
+
+    fn connect<'a>(
+        &'a self,
+        req: SessionConnectRequest,
+        session_gen: SessionGeneration,
+    ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>> {
+        Box::pin(async move {
+            let purpose = req.purpose;
+            let params = MySqlConnectParams {
+                host: req.host,
+                port: req.port,
+                user: req.username,
+                password: req.credential,
+                database: req.database,
+                tls_policy: req.tls_policy,
+                safety_profile: req.safety_profile,
+            };
+            let session = MySqlSession::connect_with_purpose(params, session_gen, purpose).await?;
+            Ok(Box::new(session) as Box<dyn DriverSession>)
+        })
+    }
+}
+
+/// Generation-bound MySQL cancellation handle that verifies `@@server_uuid` before issuing `KILL QUERY`.
+struct MySqlCancelHandle {
+    host: String,
+    port: u16,
+    user: String,
+    password: EphemeralCredential,
+    tls_policy: TlsPolicy,
+    target_pid: u64,
+    expected_server_uuid: String,
+    session_gen: SessionGeneration,
+}
+
+impl DriverCancelHandle for MySqlCancelHandle {
+    fn session_gen(&self) -> SessionGeneration {
+        self.session_gen
+    }
+
+    fn backend_id(&self) -> String {
+        format!("mysql:{}:{}", self.expected_server_uuid, self.target_pid)
+    }
+
+    fn cancel_in_flight<'a>(&'a self) -> BoxFuture<'a, Result<CancelDispatchOutcome, EngineError>> {
+        Box::pin(async move {
+            let control_params = MySqlConnectParams {
+                host: self.host.clone(),
+                port: self.port,
+                user: self.user.clone(),
+                password: self.password.clone(),
+                database: None,
+                tls_policy: self.tls_policy.clone(),
+                safety_profile: SafetyProfile::ReadOnlyGuard,
+            };
+            let mut control = MySqlSession::connect_with_purpose(
+                control_params,
+                self.session_gen,
+                SessionPurpose::Control,
+            )
+            .await?;
+
+            if !self.expected_server_uuid.is_empty()
+                && !control.server_uuid.is_empty()
+                && control.server_uuid != self.expected_server_uuid
+            {
+                let _ = control.close().await;
+                return Ok(CancelDispatchOutcome::BlockedByPolicy {
+                    reason: "Control session reached a different MySQL server_uuid; refusing KILL QUERY to avoid mis-cancelling another backend.".to_owned(),
+                });
+            }
+
+            let res = control.kill_query(self.target_pid).await;
+            let _ = control.close().await;
+
+            match res {
+                Ok(()) => Ok(CancelDispatchOutcome::Dispatched),
+                Err(err) if err.server_code == Some(1094) => {
+                    // ER_NO_SUCH_THREAD: target thread already finished/exited.
+                    Ok(CancelDispatchOutcome::AlreadyFinished)
+                }
+                Err(err) => Err(err),
+            }
+        })
+    }
+}
+
 /// Isolated physical MySQL 8.4 session bound to a `SessionGeneration` and server `CONNECTION_ID()`.
 pub struct MySqlSession {
     conn: Conn,
     connection_id: u64,
+    server_uuid: String,
     session_gen: SessionGeneration,
+    purpose: SessionPurpose,
     session_tz: String,
     safety_profile: SafetyProfile,
+    protocol_dirty: bool,
+    cancel_handle: Arc<MySqlCancelHandle>,
 }
 
 impl MySqlSession {
@@ -50,8 +154,22 @@ impl MySqlSession {
         params: MySqlConnectParams,
         session_gen: SessionGeneration,
     ) -> Result<Self, EngineError> {
+        Self::connect_with_purpose(params, session_gen, SessionPurpose::Query).await
+    }
+
+    pub async fn connect_with_purpose(
+        params: MySqlConnectParams,
+        session_gen: SessionGeneration,
+        purpose: SessionPurpose,
+    ) -> Result<Self, EngineError> {
         validate_tls_policy_for_host(&params.tls_policy, &params.host)?;
         let tls_plan = build_tls_client_plan(&params.tls_policy)?;
+
+        let control_host = params.host.clone();
+        let control_port = params.port;
+        let control_user = params.user.clone();
+        let control_password = params.password.clone();
+        let control_tls_policy = params.tls_policy.clone();
 
         let mut opts = OptsBuilder::default()
             .ip_or_hostname(params.host.clone())
@@ -73,9 +191,6 @@ impl MySqlSession {
             } => {
                 // Work around mysql_async 0.36.2 bug where `skip_domain_validation` checks
                 // `err.to_string().contains("NotValidForName")`, which no longer matches rustls 0.23.
-                // Under VerifyCa, we cryptographically validate the CA chain with tableray-transport's
-                // shared rustls ClientConfig and pass the verified leaf SAN via tls_hostname_override,
-                // keeping accept_invalid_certs=false on the actual MySQL session too.
                 let mut ssl = SslOpts::default().with_danger_accept_invalid_certs(!verify_ca);
 
                 if verify_ca && !verify_hostname {
@@ -103,7 +218,7 @@ impl MySqlSession {
             }
         };
 
-        // Explicit drop ensures ephemeral credential memory is zeroized as soon as OptsBuilder is built.
+        // Explicit drop zeroizes handshake credential immediately after OptsBuilder is built.
         drop(params.password);
 
         let mut conn = tokio::time::timeout(Duration::from_secs(10), Conn::new(opts))
@@ -120,8 +235,10 @@ impl MySqlSession {
             })?
             .map_err(|err| map_mysql_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
 
-        let (connection_id, session_tz): (u64, String) = conn
-            .query_first("SELECT CONNECTION_ID(), @@SESSION.time_zone")
+        let (connection_id, session_tz, server_uuid): (u64, String, String) = conn
+            .query_first(
+                "SELECT CONNECTION_ID(), @@SESSION.time_zone, COALESCE(@@GLOBAL.server_uuid, '')",
+            )
             .await
             .map_err(|err| map_mysql_error(&err, ExecutionPhase::Connect, KnownEffect::None))?
             .ok_or_else(|| {
@@ -130,12 +247,14 @@ impl MySqlSession {
                     ExecutionPhase::Connect,
                     KnownEffect::None,
                     false,
-                    "Failed to query MySQL CONNECTION_ID() and session time_zone.",
+                    "Failed to query MySQL CONNECTION_ID(), session time_zone, and server_uuid.",
                     "Retry establishing the connection.",
                 )
             })?;
 
-        if params.safety_profile == SafetyProfile::ReadOnlyGuard {
+        if params.safety_profile == SafetyProfile::ReadOnlyGuard
+            && purpose != SessionPurpose::Control
+        {
             conn.query_drop("SET SESSION transaction_read_only = ON")
                 .await
                 .map_err(|err| map_mysql_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
@@ -155,6 +274,17 @@ impl MySqlSession {
             }
         }
 
+        let cancel_handle = Arc::new(MySqlCancelHandle {
+            host: control_host,
+            port: control_port,
+            user: control_user,
+            password: control_password,
+            tls_policy: control_tls_policy,
+            target_pid: connection_id,
+            expected_server_uuid: server_uuid.clone(),
+            session_gen,
+        });
+
         tracing::info!(
             phase = "connect",
             session_gen = session_gen.0,
@@ -165,9 +295,13 @@ impl MySqlSession {
         Ok(Self {
             conn,
             connection_id,
+            server_uuid,
             session_gen,
+            purpose,
             session_tz,
             safety_profile: params.safety_profile,
+            protocol_dirty: false,
+            cancel_handle,
         })
     }
 
@@ -204,8 +338,6 @@ impl MySqlSession {
     /// Executes a SQL statement (including stored procedures returning multiple result sets),
     /// preserving any completed earlier result sets if a subsequent result set returns an error.
     pub async fn query_multi(&mut self, sql: &str) -> Result<MySqlMultiResult, EngineError> {
-        use futures_util::StreamExt;
-
         let mut result_sets = Vec::new();
         let mut query_result =
             self.conn.query_iter(sql).await.map_err(|err| {
@@ -278,6 +410,319 @@ impl MySqlSession {
             .disconnect()
             .await
             .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))
+    }
+}
+
+impl DriverSession for MySqlSession {
+    fn dialect(&self) -> Dialect {
+        Dialect::MySql84
+    }
+
+    fn session_gen(&self) -> SessionGeneration {
+        self.session_gen
+    }
+
+    fn purpose(&self) -> SessionPurpose {
+        self.purpose
+    }
+
+    fn session_tz(&self) -> &str {
+        &self.session_tz
+    }
+
+    fn backend_id(&self) -> String {
+        format!("mysql:{}:{}", self.server_uuid, self.connection_id)
+    }
+
+    fn transaction_state(&self) -> TransactionState {
+        TransactionState::AutoCommit
+    }
+
+    fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle> {
+        Arc::clone(&self.cancel_handle) as Arc<dyn DriverCancelHandle>
+    }
+
+    fn execute_streaming<'a>(
+        &'a mut self,
+        sql: &'a str,
+        limits: BatchLimits,
+        sink: &'a mut dyn BatchSink,
+    ) -> BoxFuture<'a, Result<StreamFinishSummary, EngineError>> {
+        Box::pin(async move {
+            let row_cap = limits.max_rows.clamp(1, 512);
+            let byte_cap = limits.max_bytes.clamp(1024, 1024 * 1024);
+            let session_tz = self.session_tz.clone();
+
+            let mut query_result = self.conn.query_iter(sql).await.map_err(|err| {
+                let mapped = map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None);
+                if mapped.category == ErrorCategory::Network
+                    || mapped.category == ErrorCategory::Protocol
+                {
+                    self.protocol_dirty = true;
+                }
+                mapped
+            })?;
+
+            let cols = columns_to_meta(query_result.columns_ref());
+            let mut batch_seq: u64 = 0;
+            let mut total_rows: u64 = 0;
+            let mut truncated = false;
+            let mut cancelled = false;
+            let mut pending_rows: Vec<TypedRow> = Vec::with_capacity(row_cap.min(64));
+            let mut pending_bytes: usize = 0;
+            let mut stop_early = false;
+
+            if let Some(mut row_stream) = query_result.stream::<Row>().await.map_err(|err| {
+                self.protocol_dirty = true;
+                map_mysql_error(&err, ExecutionPhase::Stream, KnownEffect::Partial)
+            })? {
+                while let Some(item) = row_stream.next().await {
+                    let raw_row = match item {
+                        Ok(r) => r,
+                        Err(err) => {
+                            let mapped =
+                                map_mysql_error(&err, ExecutionPhase::Stream, KnownEffect::Partial);
+                            if mapped.category != ErrorCategory::Cancelled {
+                                self.protocol_dirty = true;
+                            }
+                            return Err(mapped);
+                        }
+                    };
+
+                    if let Some(max_total) = limits.max_total_rows
+                        && total_rows >= max_total
+                    {
+                        truncated = true;
+                        stop_early = true;
+                        break;
+                    }
+
+                    let typed_row = decode_row_with_threshold(
+                        &raw_row,
+                        &session_tz,
+                        limits.preview_threshold_bytes,
+                    );
+                    let row_bytes = typed_row.approx_byte_len();
+
+                    if !pending_rows.is_empty()
+                        && (pending_rows.len() >= row_cap
+                            || pending_bytes.saturating_add(row_bytes) > byte_cap)
+                    {
+                        let batch = TypedBatch {
+                            batch_seq,
+                            columns: if batch_seq == 0 {
+                                cols.clone()
+                            } else {
+                                Vec::new()
+                            },
+                            rows: std::mem::take(&mut pending_rows),
+                            approx_bytes: pending_bytes as u64,
+                            is_last: false,
+                        };
+                        batch_seq += 1;
+                        pending_bytes = 0;
+
+                        match sink.send_batch(batch).await? {
+                            BatchFlow::Continue => {}
+                            BatchFlow::StopTruncated => {
+                                truncated = true;
+                                stop_early = true;
+                                break;
+                            }
+                            BatchFlow::StopCancelled => {
+                                cancelled = true;
+                                stop_early = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    pending_bytes = pending_bytes.saturating_add(row_bytes);
+                    pending_rows.push(typed_row);
+                    total_rows += 1;
+                }
+            }
+
+            // Emit final batch (including empty-table column metadata when 0 rows arrived).
+            if !cancelled && (!pending_rows.is_empty() || batch_seq == 0) {
+                let final_batch = TypedBatch {
+                    batch_seq,
+                    columns: if batch_seq == 0 { cols } else { Vec::new() },
+                    rows: pending_rows,
+                    approx_bytes: pending_bytes as u64,
+                    is_last: true,
+                };
+                match sink.send_batch(final_batch).await? {
+                    BatchFlow::Continue => {}
+                    BatchFlow::StopTruncated => {
+                        truncated = true;
+                        stop_early = true;
+                    }
+                    BatchFlow::StopCancelled => {
+                        cancelled = true;
+                        stop_early = true;
+                    }
+                }
+            }
+
+            // Drain remaining protocol packets with a strict timeout on early stop.
+            if stop_early {
+                let drain =
+                    tokio::time::timeout(Duration::from_millis(400), query_result.drop_result())
+                        .await;
+                match drain {
+                    Ok(Ok(())) => {}
+                    _ => {
+                        self.protocol_dirty = true;
+                    }
+                }
+            } else if let Err(err) = query_result.drop_result().await {
+                let mapped = map_mysql_error(&err, ExecutionPhase::Stream, KnownEffect::Partial);
+                if mapped.category != ErrorCategory::Cancelled {
+                    self.protocol_dirty = true;
+                }
+                return Err(mapped);
+            }
+
+            Ok(StreamFinishSummary {
+                total_rows,
+                truncated,
+                cancelled,
+                protocol_dirty: self.protocol_dirty,
+            })
+        })
+    }
+
+    fn fetch_cell_full_value<'a>(
+        &'a mut self,
+        row_id: &'a RowIdentity,
+        column_name: &'a str,
+        max_bytes: usize,
+    ) -> BoxFuture<'a, Result<TypedValue, EngineError>> {
+        Box::pin(async move {
+            if row_id.pk_values.is_empty() {
+                return Err(EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    "Cannot fetch full cell value without primary key RowIdentity.",
+                    "Only tables with a primary key support on-demand cell reload.",
+                ));
+            }
+            validate_sql_identifier(&row_id.target.database, "database")?;
+            validate_sql_identifier(&row_id.target.object_name, "table")?;
+            validate_sql_identifier(column_name, "column")?;
+
+            let mut where_clauses = Vec::with_capacity(row_id.pk_values.len());
+            let mut params = Vec::with_capacity(row_id.pk_values.len());
+            for pk in &row_id.pk_values {
+                validate_sql_identifier(&pk.column_name, "primary key column")?;
+                where_clauses.push(format!("{} = ?", quote_mysql_ident(&pk.column_name)));
+                params.push(typed_value_to_mysql_param(&pk.value)?);
+            }
+
+            let sql = format!(
+                "SELECT {} FROM {}.{} WHERE {} LIMIT 1",
+                quote_mysql_ident(column_name),
+                quote_mysql_ident(&row_id.target.database),
+                quote_mysql_ident(&row_id.target.object_name),
+                where_clauses.join(" AND ")
+            );
+
+            let row: Option<Row> = self
+                .conn
+                .exec_first(sql, Params::Positional(params))
+                .await
+                .map_err(|err| {
+                    map_mysql_error(&err, ExecutionPhase::Readback, KnownEffect::None)
+                })?;
+
+            let Some(raw_row) = row else {
+                return Err(EngineError::new(
+                    ErrorCategory::Conflict,
+                    ExecutionPhase::Readback,
+                    KnownEffect::None,
+                    false,
+                    "Target row no longer exists when fetching full cell value.",
+                    "Refresh the table to view the latest rows.",
+                ));
+            };
+
+            let decoded = decode_row_with_threshold(&raw_row, &self.session_tz, usize::MAX);
+            let value = decoded
+                .values
+                .into_iter()
+                .next()
+                .unwrap_or(TypedValue::Null);
+
+            let byte_size = value.approx_byte_len();
+            if byte_size > max_bytes.saturating_add(64) {
+                return Err(EngineError::new(
+                    ErrorCategory::Constraint,
+                    ExecutionPhase::Readback,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "Cell payload ({byte_size} bytes) exceeds on-demand fetch ceiling ({max_bytes} bytes)."
+                    ),
+                    "Export the row or column to a local file instead of loading inline.",
+                ));
+            }
+
+            Ok(value)
+        })
+    }
+
+    fn probe_reusable<'a>(&'a mut self) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            if self.protocol_dirty {
+                return false;
+            }
+            match tokio::time::timeout(
+                Duration::from_secs(2),
+                self.conn.query_first::<u8, _>("SELECT 1"),
+            )
+            .await
+            {
+                Ok(Ok(Some(1))) => true,
+                _ => {
+                    self.protocol_dirty = true;
+                    false
+                }
+            }
+        })
+    }
+
+    fn close(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {
+        Box::pin(async move { (*self).close().await })
+    }
+}
+
+fn quote_mysql_ident(ident: &str) -> String {
+    format!("`{}`", ident.replace('`', "``"))
+}
+
+fn typed_value_to_mysql_param(val: &TypedValue) -> Result<Value, EngineError> {
+    match val {
+        TypedValue::Int64(v) => Ok(Value::Int(*v)),
+        TypedValue::UInt64(v) => Ok(Value::UInt(*v)),
+        TypedValue::Decimal { raw, .. } => Ok(Value::Bytes(raw.as_bytes().to_vec())),
+        TypedValue::Text(s) => Ok(Value::Bytes(s.as_bytes().to_vec())),
+        TypedValue::EmptyString => Ok(Value::Bytes(Vec::new())),
+        TypedValue::Temporal { raw, .. } => Ok(Value::Bytes(raw.as_bytes().to_vec())),
+        TypedValue::Blob { bytes, .. } => Ok(Value::Bytes(bytes.clone())),
+        TypedValue::Unknown { raw_bytes, .. } => Ok(Value::Bytes(raw_bytes.clone())),
+        TypedValue::Null | TypedValue::Unloaded { .. } | TypedValue::DbDefault => {
+            Err(EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                "Primary key value cannot be Null, Unloaded, or DbDefault.",
+                "Reload the row before fetching full cell values.",
+            ))
+        }
     }
 }
 

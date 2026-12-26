@@ -1,17 +1,22 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use tableray_domain::{
-    ColumnMeta, EngineError, EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect,
-    SafetyProfile, SessionGeneration, TlsPolicy, TransactionState, TypedRow,
+    BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome, ColumnMeta,
+    DatabaseDriver, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
+    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, RowIdentity, SafetyProfile,
+    SessionConnectRequest, SessionGeneration, SessionPurpose, StreamFinishSummary, TlsPolicy,
+    TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
 };
 use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
 use tokio::task::JoinHandle;
 use tokio_postgres::config::SslMode;
+use tokio_postgres::types::ToSql;
 use tokio_postgres::{CancelToken, Client, Config, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
-use crate::decode::{columns_to_meta, decode_row};
+use crate::decode::{columns_to_meta, decode_row, decode_row_with_threshold};
 
 /// Connection parameters for a single physical PostgreSQL 17 session.
 #[derive(Debug, Clone)]
@@ -32,6 +37,38 @@ pub struct PostgresResultSet {
     pub rows: Vec<TypedRow>,
 }
 
+/// Compile-time PostgreSQL 17 driver implementing `tableray_domain::DatabaseDriver`.
+#[derive(Debug, Default)]
+pub struct PostgresDriver;
+
+impl DatabaseDriver for PostgresDriver {
+    fn descriptor(&self) -> DriverDescriptor {
+        crate::descriptor()
+    }
+
+    fn connect<'a>(
+        &'a self,
+        req: SessionConnectRequest,
+        session_gen: SessionGeneration,
+    ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>> {
+        Box::pin(async move {
+            let purpose = req.purpose;
+            let params = PostgresConnectParams {
+                host: req.host,
+                port: req.port,
+                user: req.username,
+                password: req.credential,
+                database: req.database.unwrap_or_else(|| "postgres".to_owned()),
+                tls_policy: req.tls_policy,
+                safety_profile: req.safety_profile,
+            };
+            let session =
+                PostgresSession::connect_with_purpose(params, session_gen, purpose).await?;
+            Ok(Box::new(session) as Box<dyn DriverSession>)
+        })
+    }
+}
+
 /// Isolated physical PostgreSQL 17 session bound to `SessionGeneration`, `pg_backend_pid()`,
 /// native protocol `CancelToken`, and four-state `TransactionState`.
 pub struct PostgresSession {
@@ -39,16 +76,26 @@ pub struct PostgresSession {
     conn_task: JoinHandle<()>,
     backend_pid: i32,
     session_gen: SessionGeneration,
+    purpose: SessionPurpose,
     session_tz: String,
     tls_plan: TlsClientPlan,
     safety_profile: SafetyProfile,
     tx_state: TransactionState,
+    protocol_dirty: bool,
 }
 
 impl PostgresSession {
     pub async fn connect(
         params: PostgresConnectParams,
         session_gen: SessionGeneration,
+    ) -> Result<Self, EngineError> {
+        Self::connect_with_purpose(params, session_gen, SessionPurpose::Query).await
+    }
+
+    pub async fn connect_with_purpose(
+        params: PostgresConnectParams,
+        session_gen: SessionGeneration,
+        purpose: SessionPurpose,
     ) -> Result<Self, EngineError> {
         validate_tls_policy_for_host(&params.tls_policy, &params.host)?;
         let tls_plan = build_tls_client_plan(&params.tls_policy)?;
@@ -113,7 +160,9 @@ impl PostgresSession {
         let backend_pid: i32 = meta_row.get(0);
         let session_tz: String = meta_row.get(1);
 
-        if params.safety_profile == SafetyProfile::ReadOnlyGuard {
+        if params.safety_profile == SafetyProfile::ReadOnlyGuard
+            && purpose != SessionPurpose::Control
+        {
             client
                 .batch_execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
                 .await
@@ -149,10 +198,12 @@ impl PostgresSession {
             conn_task,
             backend_pid,
             session_gen,
+            purpose,
             session_tz,
             tls_plan,
             safety_profile: params.safety_profile,
             tx_state: TransactionState::AutoCommit,
+            protocol_dirty: false,
         })
     }
 
@@ -186,6 +237,8 @@ impl PostgresSession {
         PostgresCancelHandle {
             token: self.client.cancel_token(),
             tls_plan: self.tls_plan.clone(),
+            session_gen: self.session_gen,
+            backend_pid: self.backend_pid,
         }
     }
 
@@ -215,7 +268,7 @@ impl PostgresSession {
         };
 
         let columns = columns_to_meta(stmt.columns());
-        let empty_params: [&(dyn tokio_postgres::types::ToSql + Sync); 0] = [];
+        let empty_params: [&(dyn ToSql + Sync); 0] = [];
         let row_stream = match self.client.query_raw(&stmt, empty_params).await {
             Ok(s) => s,
             Err(err) => {
@@ -283,11 +336,316 @@ impl PostgresSession {
     }
 }
 
+impl DriverSession for PostgresSession {
+    fn dialect(&self) -> Dialect {
+        Dialect::Postgres17
+    }
+
+    fn session_gen(&self) -> SessionGeneration {
+        self.session_gen
+    }
+
+    fn purpose(&self) -> SessionPurpose {
+        self.purpose
+    }
+
+    fn session_tz(&self) -> &str {
+        &self.session_tz
+    }
+
+    fn backend_id(&self) -> String {
+        format!("postgres:{}", self.backend_pid)
+    }
+
+    fn transaction_state(&self) -> TransactionState {
+        self.tx_state
+    }
+
+    fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle> {
+        Arc::new(self.cancel_handle()) as Arc<dyn DriverCancelHandle>
+    }
+
+    fn execute_streaming<'a>(
+        &'a mut self,
+        sql: &'a str,
+        limits: BatchLimits,
+        sink: &'a mut dyn BatchSink,
+    ) -> BoxFuture<'a, Result<StreamFinishSummary, EngineError>> {
+        Box::pin(async move {
+            let row_cap = limits.max_rows.clamp(1, 512);
+            let byte_cap = limits.max_bytes.clamp(1024, 1024 * 1024);
+
+            let stmt = match self.client.prepare(sql).await {
+                Ok(s) => s,
+                Err(err) => {
+                    let mapped = map_pg_error(&err, ExecutionPhase::Prepare, KnownEffect::None);
+                    self.update_tx_state_on_error(&mapped);
+                    if mapped.category == ErrorCategory::Network {
+                        self.protocol_dirty = true;
+                    }
+                    return Err(mapped);
+                }
+            };
+
+            let cols = columns_to_meta(stmt.columns());
+            let empty_params: [&(dyn ToSql + Sync); 0] = [];
+            let row_stream = match self.client.query_raw(&stmt, empty_params).await {
+                Ok(s) => s,
+                Err(err) => {
+                    let mapped = map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None);
+                    self.update_tx_state_on_error(&mapped);
+                    if mapped.category == ErrorCategory::Network {
+                        self.protocol_dirty = true;
+                    }
+                    return Err(mapped);
+                }
+            };
+
+            let mut batch_seq: u64 = 0;
+            let mut total_rows: u64 = 0;
+            let mut truncated = false;
+            let mut cancelled = false;
+            let mut pending_rows: Vec<TypedRow> = Vec::with_capacity(row_cap.min(64));
+            let mut pending_bytes: usize = 0;
+            let mut stop_early = false;
+
+            {
+                futures_util::pin_mut!(row_stream);
+                while let Some(item) = row_stream.try_next().await.transpose() {
+                    let raw_row = match item {
+                        Ok(r) => r,
+                        Err(err) => {
+                            let mapped =
+                                map_pg_error(&err, ExecutionPhase::Stream, KnownEffect::Partial);
+                            self.update_tx_state_on_error(&mapped);
+                            if mapped.category == ErrorCategory::Network {
+                                self.protocol_dirty = true;
+                            }
+                            return Err(mapped);
+                        }
+                    };
+
+                    if let Some(max_total) = limits.max_total_rows
+                        && total_rows >= max_total
+                    {
+                        truncated = true;
+                        stop_early = true;
+                        break;
+                    }
+
+                    let typed_row = decode_row_with_threshold(
+                        &raw_row,
+                        &self.session_tz,
+                        limits.preview_threshold_bytes,
+                    );
+                    let row_bytes = typed_row.approx_byte_len();
+
+                    if !pending_rows.is_empty()
+                        && (pending_rows.len() >= row_cap
+                            || pending_bytes.saturating_add(row_bytes) > byte_cap)
+                    {
+                        let batch = TypedBatch {
+                            batch_seq,
+                            columns: if batch_seq == 0 {
+                                cols.clone()
+                            } else {
+                                Vec::new()
+                            },
+                            rows: std::mem::take(&mut pending_rows),
+                            approx_bytes: pending_bytes as u64,
+                            is_last: false,
+                        };
+                        batch_seq += 1;
+                        pending_bytes = 0;
+
+                        match sink.send_batch(batch).await? {
+                            BatchFlow::Continue => {}
+                            BatchFlow::StopTruncated => {
+                                truncated = true;
+                                stop_early = true;
+                                break;
+                            }
+                            BatchFlow::StopCancelled => {
+                                cancelled = true;
+                                stop_early = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    pending_bytes = pending_bytes.saturating_add(row_bytes);
+                    pending_rows.push(typed_row);
+                    total_rows += 1;
+                }
+            }
+
+            if !cancelled && (!pending_rows.is_empty() || batch_seq == 0) {
+                let final_batch = TypedBatch {
+                    batch_seq,
+                    columns: if batch_seq == 0 { cols } else { Vec::new() },
+                    rows: pending_rows,
+                    approx_bytes: pending_bytes as u64,
+                    is_last: true,
+                };
+                match sink.send_batch(final_batch).await? {
+                    BatchFlow::Continue => {}
+                    BatchFlow::StopTruncated => {
+                        truncated = true;
+                        stop_early = true;
+                    }
+                    BatchFlow::StopCancelled => {
+                        cancelled = true;
+                        stop_early = true;
+                    }
+                }
+            }
+
+            if stop_early {
+                // Verify the connection drained cleanly within bounded time; otherwise mark dirty so runtime rebuilds.
+                let probe = tokio::time::timeout(
+                    Duration::from_millis(400),
+                    self.client.query_one("SELECT 1::int4", &[]),
+                )
+                .await;
+                if !matches!(probe, Ok(Ok(_))) {
+                    self.protocol_dirty = true;
+                }
+            } else {
+                self.update_tx_state_on_success(sql);
+            }
+
+            Ok(StreamFinishSummary {
+                total_rows,
+                truncated,
+                cancelled,
+                protocol_dirty: self.protocol_dirty,
+            })
+        })
+    }
+
+    fn fetch_cell_full_value<'a>(
+        &'a mut self,
+        row_id: &'a RowIdentity,
+        column_name: &'a str,
+        max_bytes: usize,
+    ) -> BoxFuture<'a, Result<TypedValue, EngineError>> {
+        Box::pin(async move {
+            if row_id.pk_values.is_empty() {
+                return Err(EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    "Cannot fetch full cell value without primary key RowIdentity.",
+                    "Only tables with a primary key support on-demand cell reload.",
+                ));
+            }
+            let schema_name = row_id.target.schema.as_deref().unwrap_or("public");
+            validate_sql_identifier(schema_name, "schema")?;
+            validate_sql_identifier(&row_id.target.object_name, "table")?;
+            validate_sql_identifier(column_name, "column")?;
+
+            let mut where_clauses = Vec::with_capacity(row_id.pk_values.len());
+            let mut owned_params: Vec<PgParamValue> = Vec::with_capacity(row_id.pk_values.len());
+            for (idx, pk) in row_id.pk_values.iter().enumerate() {
+                validate_sql_identifier(&pk.column_name, "primary key column")?;
+                let param_index = idx + 1;
+                let (cast_suffix, param) = typed_value_to_pg_param(&pk.value)?;
+                where_clauses.push(format!(
+                    "{} = ${param_index}{cast_suffix}",
+                    quote_pg_ident(&pk.column_name)
+                ));
+                owned_params.push(param);
+            }
+
+            let sql = format!(
+                "SELECT {} FROM {}.{} WHERE {} LIMIT 1",
+                quote_pg_ident(column_name),
+                quote_pg_ident(schema_name),
+                quote_pg_ident(&row_id.target.object_name),
+                where_clauses.join(" AND ")
+            );
+
+            let param_refs: Vec<&(dyn ToSql + Sync)> =
+                owned_params.iter().map(PgParamValue::as_to_sql).collect();
+
+            let row = self
+                .client
+                .query_opt(&sql, &param_refs)
+                .await
+                .map_err(|err| map_pg_error(&err, ExecutionPhase::Readback, KnownEffect::None))?;
+
+            let Some(raw_row) = row else {
+                return Err(EngineError::new(
+                    ErrorCategory::Conflict,
+                    ExecutionPhase::Readback,
+                    KnownEffect::None,
+                    false,
+                    "Target row no longer exists when fetching full cell value.",
+                    "Refresh the table to view the latest rows.",
+                ));
+            };
+
+            let decoded = decode_row_with_threshold(&raw_row, &self.session_tz, usize::MAX);
+            let value = decoded
+                .values
+                .into_iter()
+                .next()
+                .unwrap_or(TypedValue::Null);
+
+            let byte_size = value.approx_byte_len();
+            if byte_size > max_bytes.saturating_add(64) {
+                return Err(EngineError::new(
+                    ErrorCategory::Constraint,
+                    ExecutionPhase::Readback,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "Cell payload ({byte_size} bytes) exceeds on-demand fetch ceiling ({max_bytes} bytes)."
+                    ),
+                    "Export the row or column to a local file instead of loading inline.",
+                ));
+            }
+
+            Ok(value)
+        })
+    }
+
+    fn probe_reusable<'a>(&'a mut self) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            if self.protocol_dirty || self.client.is_closed() {
+                return false;
+            }
+            match tokio::time::timeout(
+                Duration::from_secs(2),
+                self.client.query_one("SELECT 1::int4", &[]),
+            )
+            .await
+            {
+                Ok(Ok(row)) => row.get::<_, i32>(0) == 1,
+                _ => {
+                    self.protocol_dirty = true;
+                    false
+                }
+            }
+        })
+    }
+
+    fn close(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {
+        Box::pin(async move {
+            (*self).close().await;
+            Ok(())
+        })
+    }
+}
+
 /// Protocol-level PostgreSQL cancel handle sending `(backend_pid, secret_key)` over the matching TLS policy.
 #[derive(Clone)]
 pub struct PostgresCancelHandle {
     token: CancelToken,
     tls_plan: TlsClientPlan,
+    session_gen: SessionGeneration,
+    backend_pid: i32,
 }
 
 impl PostgresCancelHandle {
@@ -300,6 +658,72 @@ impl PostgresCancelHandle {
             }
         }
         .map_err(|err| map_pg_error(&err, ExecutionPhase::Cancel, KnownEffect::Unknown))
+    }
+}
+
+impl DriverCancelHandle for PostgresCancelHandle {
+    fn session_gen(&self) -> SessionGeneration {
+        self.session_gen
+    }
+
+    fn backend_id(&self) -> String {
+        format!("postgres:{}", self.backend_pid)
+    }
+
+    fn cancel_in_flight<'a>(&'a self) -> BoxFuture<'a, Result<CancelDispatchOutcome, EngineError>> {
+        Box::pin(async move {
+            self.cancel_query().await?;
+            Ok(CancelDispatchOutcome::Dispatched)
+        })
+    }
+}
+
+enum PgParamValue {
+    Int64(i64),
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+impl PgParamValue {
+    fn as_to_sql(&self) -> &(dyn ToSql + Sync) {
+        match self {
+            Self::Int64(v) => v,
+            Self::Text(v) => v,
+            Self::Bytes(v) => v,
+        }
+    }
+}
+
+fn quote_pg_ident(ident: &str) -> String {
+    format!("\"{}\"", ident.replace('"', "\"\""))
+}
+
+fn typed_value_to_pg_param(val: &TypedValue) -> Result<(&'static str, PgParamValue), EngineError> {
+    match val {
+        TypedValue::Int64(v) => Ok(("", PgParamValue::Int64(*v))),
+        TypedValue::UInt64(v) => {
+            if let Ok(i) = i64::try_from(*v) {
+                Ok(("", PgParamValue::Int64(i)))
+            } else {
+                Ok(("::text::numeric", PgParamValue::Text(v.to_string())))
+            }
+        }
+        TypedValue::Decimal { raw, .. } => Ok(("::text::numeric", PgParamValue::Text(raw.clone()))),
+        TypedValue::Text(s) => Ok(("", PgParamValue::Text(s.clone()))),
+        TypedValue::EmptyString => Ok(("", PgParamValue::Text(String::new()))),
+        TypedValue::Temporal { raw, .. } => Ok(("", PgParamValue::Text(raw.clone()))),
+        TypedValue::Blob { bytes, .. } => Ok(("", PgParamValue::Bytes(bytes.clone()))),
+        TypedValue::Unknown { raw_bytes, .. } => Ok(("", PgParamValue::Bytes(raw_bytes.clone()))),
+        TypedValue::Null | TypedValue::Unloaded { .. } | TypedValue::DbDefault => {
+            Err(EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                "Primary key value cannot be Null, Unloaded, or DbDefault.",
+                "Reload the row before fetching full cell values.",
+            ))
+        }
     }
 }
 

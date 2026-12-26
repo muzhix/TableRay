@@ -6,6 +6,7 @@
 pub(crate) mod error;
 pub(crate) mod identity;
 pub(crate) mod session;
+pub(crate) mod spi;
 pub(crate) mod value;
 
 pub use error::{EngineError, ErrorCategory, ExecutionPhase, KnownEffect};
@@ -14,4 +15,10 @@ pub use identity::{
     SafetyProfile, SessionGeneration, TlsPolicy,
 };
 pub use session::{DriverDescriptor, RunEvent, RunState, SessionPurpose, TransactionState};
+pub use spi::{
+    BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome,
+    DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DriverCancelHandle, DriverSession,
+    NamedTypedValue, RowIdentity, SessionConnectRequest, StreamFinishSummary,
+    validate_sql_identifier,
+};
 pub use value::{ColumnMeta, DEFAULT_PREVIEW_THRESHOLD_BYTES, TypedBatch, TypedRow, TypedValue};

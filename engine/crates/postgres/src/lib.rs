@@ -5,10 +5,12 @@
 pub(crate) mod decode;
 pub(crate) mod session;
 
-use tableray_domain::{Dialect, DriverDescriptor};
+use std::sync::Arc;
+
+use tableray_domain::{DatabaseDriver, Dialect, DriverDescriptor};
 
 pub use session::{
-    PostgresCancelHandle, PostgresConnectParams, PostgresResultSet, PostgresSession,
+    PostgresCancelHandle, PostgresConnectParams, PostgresDriver, PostgresResultSet, PostgresSession,
 };
 
 #[must_use]
@@ -18,4 +20,9 @@ pub fn descriptor() -> DriverDescriptor {
         driver_crate: "tableray-postgres".to_owned(),
         target_server_baseline: "postgres:17.2".to_owned(),
     }
+}
+
+#[must_use]
+pub fn driver() -> Arc<dyn DatabaseDriver> {
+    Arc::new(PostgresDriver)
 }

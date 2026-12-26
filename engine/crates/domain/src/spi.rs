@@ -1,0 +1,180 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES, Dialect, DriverDescriptor, EngineError,
+    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, ObjectIdentity, SafetyProfile,
+    SessionGeneration, SessionPurpose, TlsPolicy, TransactionState, TypedBatch, TypedValue,
+};
+
+/// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Default safety ceiling when fetching a single `Unloaded` cell on demand (`16 MiB`).
+pub const DEFAULT_MAX_LARGE_CELL_BYTES: usize = 16 * 1024 * 1024;
+
+/// Named strongly-typed value used for primary-key row identification (`RowIdentity`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedTypedValue {
+    pub column_name: String,
+    pub value: TypedValue,
+}
+
+/// Unique primary-key row locator bound to an `ObjectIdentity`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowIdentity {
+    pub target: ObjectIdentity,
+    pub pk_values: Vec<NamedTypedValue>,
+}
+
+/// Single-handshake physical session connection parameters.
+#[derive(Debug, Clone)]
+pub struct SessionConnectRequest {
+    pub connection_id: ConnectionId,
+    pub config_revision: u64,
+    pub dialect: Dialect,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub credential: EphemeralCredential,
+    pub database: Option<String>,
+    pub schema: Option<String>,
+    pub tls_policy: TlsPolicy,
+    pub safety_profile: SafetyProfile,
+    pub purpose: SessionPurpose,
+    pub timezone_policy: Option<String>,
+}
+
+/// Streaming batch and preview limits enforced uniformly across drivers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatchLimits {
+    pub max_rows: usize,
+    pub max_bytes: usize,
+    pub max_total_rows: Option<u64>,
+    pub preview_threshold_bytes: usize,
+}
+
+impl Default for BatchLimits {
+    fn default() -> Self {
+        Self {
+            max_rows: 512,
+            max_bytes: 1024 * 1024,
+            max_total_rows: Some(10_000),
+            preview_threshold_bytes: DEFAULT_PREVIEW_THRESHOLD_BYTES,
+        }
+    }
+}
+
+/// Backpressure control signal returned by `BatchSink::send_batch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchFlow {
+    Continue,
+    StopTruncated,
+    StopCancelled,
+}
+
+/// Terminal summary produced by `DriverSession::execute_streaming`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamFinishSummary {
+    pub total_rows: u64,
+    pub truncated: bool,
+    pub cancelled: bool,
+    pub protocol_dirty: bool,
+}
+
+/// Outcome of dispatching an out-of-band server cancel command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CancelDispatchOutcome {
+    Dispatched,
+    AlreadyFinished,
+    BlockedByPolicy { reason: String },
+}
+
+/// Backpressure-aware batch receiver implemented by `tableray-runtime` (bounded `mpsc(2)`).
+pub trait BatchSink: Send {
+    fn send_batch<'a>(
+        &'a mut self,
+        batch: TypedBatch,
+    ) -> BoxFuture<'a, Result<BatchFlow, EngineError>>;
+}
+
+/// Generation-bound cancellation handle for an active physical database session.
+pub trait DriverCancelHandle: Send + Sync {
+    fn session_gen(&self) -> SessionGeneration;
+    fn backend_id(&self) -> String;
+    fn cancel_in_flight<'a>(&'a self) -> BoxFuture<'a, Result<CancelDispatchOutcome, EngineError>>;
+}
+
+/// Single isolated physical database session managed exclusively by `tableray-runtime`.
+pub trait DriverSession: Send {
+    fn dialect(&self) -> Dialect;
+    fn session_gen(&self) -> SessionGeneration;
+    fn purpose(&self) -> SessionPurpose;
+    fn session_tz(&self) -> &str;
+    fn backend_id(&self) -> String;
+    fn transaction_state(&self) -> TransactionState;
+    fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle>;
+
+    /// Executes a read-only SQL query streaming bounded `TypedBatch` chunks into `sink`.
+    fn execute_streaming<'a>(
+        &'a mut self,
+        sql: &'a str,
+        limits: BatchLimits,
+        sink: &'a mut dyn BatchSink,
+    ) -> BoxFuture<'a, Result<StreamFinishSummary, EngineError>>;
+
+    /// Fetches the complete raw `TypedValue` for an `Unloaded` cell by exact `RowIdentity`.
+    fn fetch_cell_full_value<'a>(
+        &'a mut self,
+        row_id: &'a RowIdentity,
+        column_name: &'a str,
+        max_bytes: usize,
+    ) -> BoxFuture<'a, Result<TypedValue, EngineError>>;
+
+    /// Verifies the underlying protocol stream is clean and ready for the next query.
+    fn probe_reusable<'a>(&'a mut self) -> BoxFuture<'a, bool>;
+
+    /// Gracefully closes the physical session and releases server resources.
+    fn close(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>>;
+}
+
+/// Compile-time registered database driver factory injected by `tableray-ffi` / `tableray-acceptance`.
+pub trait DatabaseDriver: Send + Sync {
+    fn descriptor(&self) -> DriverDescriptor;
+    fn connect<'a>(
+        &'a self,
+        req: SessionConnectRequest,
+        session_gen: SessionGeneration,
+    ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>>;
+}
+
+/// Validates a SQL identifier before dialect quoting (rejects empty names and NUL bytes).
+pub fn validate_sql_identifier(identifier: &str, label: &str) -> Result<(), EngineError> {
+    if identifier.is_empty() || identifier.contains('\0') {
+        return Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!("Invalid SQL {label} identifier."),
+            "Select a valid table or column object before retrying.",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_sql_identifiers_against_empty_and_nul() {
+        assert!(validate_sql_identifier("orders", "table").is_ok());
+        assert!(validate_sql_identifier("order`item", "column").is_ok());
+        assert!(validate_sql_identifier("", "table").is_err());
+        assert!(validate_sql_identifier("bad\0name", "column").is_err());
+    }
+}

@@ -1,5 +1,6 @@
 //! Headless dual-engine acceptance runner for TableRay (zero UI/AppKit/Keychain dependency).
 
+mod d02_boundary;
 mod mysql_s3a;
 mod postgres_s3b;
 mod s2_bench;
@@ -71,6 +72,13 @@ async fn main() {
         && let Err(err) = postgres_s3b::run_postgres_s3b_suite(pg_port, &cert_dir).await
     {
         eprintln!("[S3b] FAIL: {err}");
+        failed = true;
+    }
+
+    if (suite == "d02" || suite == "all")
+        && let Err(err) = d02_boundary::run_d02_boundary_suite(mysql_port, pg_port, &cert_dir).await
+    {
+        eprintln!("[D02] FAIL: {err}");
         failed = true;
     }
 

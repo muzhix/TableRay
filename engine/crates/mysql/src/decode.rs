@@ -1,6 +1,6 @@
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::{Column, Row, Value};
-use tableray_domain::{ColumnMeta, TypedRow, TypedValue};
+use tableray_domain::{ColumnMeta, DEFAULT_PREVIEW_THRESHOLD_BYTES, TypedRow, TypedValue};
 
 /// Converts MySQL column descriptors into positional `ColumnMeta`.
 #[must_use]
@@ -17,15 +17,25 @@ pub fn columns_to_meta(columns: &[Column]) -> Vec<ColumnMeta> {
         .collect()
 }
 
-/// Losslessly decodes a MySQL protocol row into `TypedRow` without formatting round-trips.
+/// Losslessly decodes a MySQL protocol row into `TypedRow` using the default 4 KiB preview threshold.
 #[must_use]
 pub fn decode_row(row: &Row, session_tz: &str) -> TypedRow {
+    decode_row_with_threshold(row, session_tz, DEFAULT_PREVIEW_THRESHOLD_BYTES)
+}
+
+/// Losslessly decodes a MySQL protocol row into `TypedRow` with an explicit preview threshold.
+#[must_use]
+pub fn decode_row_with_threshold(
+    row: &Row,
+    session_tz: &str,
+    preview_threshold: usize,
+) -> TypedRow {
     let cols = row.columns_ref();
     let mut values = Vec::with_capacity(cols.len());
 
     for (idx, col) in cols.iter().enumerate() {
         let val = match row.as_ref(idx) {
-            Some(v) => decode_cell(v, col, session_tz),
+            Some(v) => decode_cell(v, col, session_tz, preview_threshold),
             None => TypedValue::Null,
         };
         values.push(val);
@@ -34,7 +44,12 @@ pub fn decode_row(row: &Row, session_tz: &str) -> TypedRow {
     TypedRow { values }
 }
 
-fn decode_cell(value: &Value, col: &Column, session_tz: &str) -> TypedValue {
+fn decode_cell(
+    value: &Value,
+    col: &Column,
+    session_tz: &str,
+    preview_threshold: usize,
+) -> TypedValue {
     match value {
         Value::NULL => TypedValue::Null,
         Value::Int(i) => TypedValue::Int64(*i),
@@ -84,11 +99,16 @@ fn decode_cell(value: &Value, col: &Column, session_tz: &str) -> TypedValue {
                 tz_context: "none".to_owned(),
             }
         }
-        Value::Bytes(bytes) => decode_bytes_cell(bytes, col, session_tz),
+        Value::Bytes(bytes) => decode_bytes_cell(bytes, col, session_tz, preview_threshold),
     }
 }
 
-fn decode_bytes_cell(bytes: &[u8], col: &Column, session_tz: &str) -> TypedValue {
+fn decode_bytes_cell(
+    bytes: &[u8],
+    col: &Column,
+    session_tz: &str,
+    preview_threshold: usize,
+) -> TypedValue {
     let col_type = col.column_type();
     let flags = col.flags();
     let is_unsigned = flags.contains(ColumnFlags::UNSIGNED_FLAG);
@@ -161,7 +181,7 @@ fn decode_bytes_cell(bytes: &[u8], col: &Column, session_tz: &str) -> TypedValue
             }
         }
         ColumnType::MYSQL_TYPE_JSON => match std::str::from_utf8(bytes) {
-            Ok(text) => TypedValue::from_text(text.to_owned()),
+            Ok(text) => TypedValue::from_text_with_threshold(text.to_owned(), preview_threshold),
             Err(_) => TypedValue::Unknown {
                 raw_bytes: bytes.to_vec(),
                 dialect_type: "JSON".to_owned(),
@@ -176,7 +196,9 @@ fn decode_bytes_cell(bytes: &[u8], col: &Column, session_tz: &str) -> TypedValue
                 }
             } else {
                 match std::str::from_utf8(bytes) {
-                    Ok(text) => TypedValue::from_text(text.to_owned()),
+                    Ok(text) => {
+                        TypedValue::from_text_with_threshold(text.to_owned(), preview_threshold)
+                    }
                     Err(_) => TypedValue::Unknown {
                         raw_bytes: bytes.to_vec(),
                         dialect_type: format!("{col_type:?}"),
