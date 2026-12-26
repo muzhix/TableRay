@@ -3,16 +3,27 @@
 //! Boundary: `CLOSED` crate. Must never depend on `tableray-mysql`,
 //! `tableray-postgres`, `tableray-transport`, or Apple platform frameworks.
 
+pub(crate) mod query;
+pub(crate) mod session;
 pub(crate) mod synthetic_stream;
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use tableray_domain::{
-    DriverDescriptor, EngineError, ErrorCategory, ExecutionPhase, KnownEffect, RunEvent, TypedBatch,
+    BatchLimits, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DriverDescriptor, EngineError,
+    ErrorCategory, ExecutionPhase, KnownEffect, RowIdentity, RunEvent, SessionConnectRequest,
+    TypedBatch, TypedValue,
 };
 
+use crate::query::RunRegistry;
+use crate::session::SessionRegistry;
 use crate::synthetic_stream::SyntheticStreamRegistry;
+
+pub use query::RunHandle;
+pub use session::{CancelReceipt, CloseOutcome, SessionHandle};
 
 /// Explicit initialization configuration supplied by the host shell or headless runner.
 #[derive(Debug, Clone)]
@@ -22,6 +33,7 @@ pub struct CoreEngineConfig {
     pub batch_max_rows: usize,
     pub batch_max_bytes: usize,
     pub max_inflight_batches: usize,
+    pub result_cache_cap_rows: u64,
 }
 
 impl CoreEngineConfig {
@@ -33,6 +45,7 @@ impl CoreEngineConfig {
             batch_max_rows: 512,
             batch_max_bytes: 1024 * 1024,
             max_inflight_batches: 2,
+            result_cache_cap_rows: 10_000,
         }
     }
 }
@@ -47,18 +60,46 @@ pub struct EngineInfo {
 }
 
 /// Top-level headless core engine facade.
-#[derive(Debug)]
 pub struct CoreEngineFacade {
     config: CoreEngineConfig,
     drivers: Vec<DriverDescriptor>,
     synthetic_streams: SyntheticStreamRegistry,
+    runs: Arc<RunRegistry>,
+    sessions: SessionRegistry,
+}
+
+impl std::fmt::Debug for CoreEngineFacade {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoreEngineFacade")
+            .field("config", &self.config)
+            .field("drivers", &self.drivers)
+            .field("active_sessions", &self.sessions.active_session_count())
+            .finish()
+    }
 }
 
 impl CoreEngineFacade {
-    /// Initializes the runtime with an explicit `data_dir` and creates it with `0700` permissions on Unix.
+    /// Initializes the runtime with static driver descriptors (lightweight tests / metadata-only).
     pub fn initialize(
         config: CoreEngineConfig,
         drivers: Vec<DriverDescriptor>,
+    ) -> Result<Self, EngineError> {
+        Self::init_internal(config, drivers, Vec::new())
+    }
+
+    /// Initializes the runtime with compile-time injected `DatabaseDriver` implementations.
+    pub fn initialize_with_drivers(
+        config: CoreEngineConfig,
+        driver_impls: Vec<Arc<dyn DatabaseDriver>>,
+    ) -> Result<Self, EngineError> {
+        let descriptors = driver_impls.iter().map(|d| d.descriptor()).collect();
+        Self::init_internal(config, descriptors, driver_impls)
+    }
+
+    fn init_internal(
+        config: CoreEngineConfig,
+        drivers: Vec<DriverDescriptor>,
+        driver_impls: Vec<Arc<dyn DatabaseDriver>>,
     ) -> Result<Self, EngineError> {
         if config.data_dir.as_os_str().is_empty() {
             return Err(EngineError::new(
@@ -104,10 +145,16 @@ impl CoreEngineFacade {
             "tableray-runtime initialized"
         );
 
+        let runs = Arc::new(RunRegistry::new());
+        let sessions =
+            SessionRegistry::new(driver_impls, Arc::clone(&runs), config.max_inflight_batches);
+
         Ok(Self {
             config,
             drivers,
             synthetic_streams: SyntheticStreamRegistry::new(),
+            runs,
+            sessions,
         })
     }
 
@@ -126,6 +173,89 @@ impl CoreEngineFacade {
         &self.config
     }
 
+    #[must_use]
+    pub fn active_session_count(&self) -> usize {
+        self.sessions.active_session_count()
+    }
+
+    // --- Live Dual-Engine Session & Streaming API (M1 D03 / D04) ---
+
+    pub async fn open_session(
+        &self,
+        req: SessionConnectRequest,
+    ) -> Result<SessionHandle, EngineError> {
+        self.sessions.open_session(req).await
+    }
+
+    pub async fn close_session(&self, session_id: u64) -> Result<CloseOutcome, EngineError> {
+        self.sessions.close_session(session_id).await
+    }
+
+    pub fn start_query(
+        &self,
+        session_id: u64,
+        sql: String,
+        row_cap: Option<u64>,
+    ) -> Result<RunHandle, EngineError> {
+        let limits = BatchLimits {
+            max_rows: self.config.batch_max_rows,
+            max_bytes: self.config.batch_max_bytes,
+            max_total_rows: row_cap,
+            preview_threshold_bytes: tableray_domain::DEFAULT_PREVIEW_THRESHOLD_BYTES,
+        };
+        self.sessions.start_query(session_id, sql, limits)
+    }
+
+    pub async fn cancel_run(&self, run_id: u64) -> Result<CancelReceipt, EngineError> {
+        self.sessions.cancel_run(run_id).await
+    }
+
+    pub async fn next_live_events(
+        &self,
+        run_id: u64,
+        last_seq: u64,
+    ) -> Result<Vec<RunEvent>, EngineError> {
+        let run = self.runs.require_run(run_id)?;
+        Ok(run.next_events(last_seq, Duration::from_secs(5)).await)
+    }
+
+    pub async fn read_next_live_batch(
+        &self,
+        run_id: u64,
+    ) -> Result<Option<TypedBatch>, EngineError> {
+        let run = self.runs.require_run(run_id)?;
+        Ok(run.read_next_batch().await)
+    }
+
+    pub fn live_run_error(&self, run_id: u64) -> Option<EngineError> {
+        self.runs.get(run_id).and_then(|r| r.terminal_error())
+    }
+
+    pub async fn fetch_cell_full_value(
+        &self,
+        session_id: u64,
+        row_id: RowIdentity,
+        column_name: String,
+    ) -> Result<TypedValue, EngineError> {
+        self.sessions
+            .fetch_cell_full_value(
+                session_id,
+                row_id,
+                column_name,
+                DEFAULT_MAX_LARGE_CELL_BYTES,
+            )
+            .await
+    }
+
+    pub fn close_result(&self, run_id: u64) -> bool {
+        if self.runs.close_run(run_id) {
+            return true;
+        }
+        self.synthetic_streams.close_stream(run_id)
+    }
+
+    // --- Synthetic S2 Stream API (preserved for benchmarks & offline tests) ---
+
     pub fn start_synthetic_stream(
         &self,
         total_rows: u64,
@@ -140,6 +270,9 @@ impl CoreEngineFacade {
         run_id: u64,
         last_seq: u64,
     ) -> Result<Vec<RunEvent>, EngineError> {
+        if self.runs.get(run_id).is_some() {
+            return self.next_live_events(run_id, last_seq).await;
+        }
         self.synthetic_streams.next_events(run_id, last_seq).await
     }
 
@@ -155,7 +288,7 @@ impl CoreEngineFacade {
     }
 
     pub fn close_synthetic_stream(&self, run_id: u64) -> bool {
-        self.synthetic_streams.close_stream(run_id)
+        self.close_result(run_id)
     }
 }
 

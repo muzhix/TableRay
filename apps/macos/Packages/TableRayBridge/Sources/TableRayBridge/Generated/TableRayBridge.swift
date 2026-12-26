@@ -416,6 +416,22 @@ fileprivate struct FfiConverterUInt8: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -552,21 +568,43 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
  */
 public protocol CoreEngineHandleProtocol : AnyObject {
     
+    func cancelRun(runId: UInt64) async throws  -> FfiCancelReceipt
+    
+    func closeResult(runId: UInt64)  -> Bool
+    
+    func closeSession(sessionId: UInt64) async throws  -> FfiCloseOutcome
+    
     func closeStream(runId: UInt64)  -> Bool
     
     func engineInfo()  -> FfiEngineInfo
     
     /**
-     * Pull-based long-poll event stream (ADR-0003).
+     * On-demand full cell value reload by `RowIdentity` (bypasses 4 KiB preview truncation).
+     */
+    func fetchCellFullValue(sessionId: UInt64, rowId: FfiRowIdentity, columnName: String) async throws  -> FfiTypedValue
+    
+    func liveRunError(runId: UInt64)  -> FfiError?
+    
+    /**
+     * Pull-based long-poll event stream (ADR-0003) supporting both live & synthetic runs.
      */
     func nextEvents(runId: UInt64, lastSeq: UInt64) async throws  -> [FfiRunEvent]
+    
+    func openSession(req: FfiSessionConnectRequest) async throws  -> FfiSessionHandle
     
     func ping()  -> String
     
     /**
-     * Bounded batch transfer (`<= 512 rows` or `<= 1 MiB` whichever comes first).
+     * Bounded batch transfer (`<= 512 rows` or `<= 1 MiB` whichever comes first) for synthetic streams.
      */
     func readBatch(runId: UInt64, cursor: UInt64, maxRows: UInt32, maxBytes: UInt64) throws  -> FfiTypedBatch
+    
+    /**
+     * Backpressure-aware next batch pull for live dual-engine `QueryRun`s (`None` on EOF).
+     */
+    func readNextLiveBatch(runId: UInt64) async throws  -> FfiTypedBatch?
+    
+    func startQuery(sessionId: UInt64, sql: String, rowCap: UInt64?) throws  -> FfiRunHandle
     
     func startSyntheticStream(totalRows: UInt64, columnCount: UInt32) throws  -> UInt64
     
@@ -633,6 +671,48 @@ public convenience init(dataDir: String)throws  {
     
 
     
+open func cancelRun(runId: UInt64)async throws  -> FfiCancelReceipt {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_cancel_run(
+                    self.uniffiClonePointer(),
+                    FfiConverterUInt64.lower(runId)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFfiCancelReceipt.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
+open func closeResult(runId: UInt64) -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_close_result(self.uniffiClonePointer(),
+        FfiConverterUInt64.lower(runId),$0
+    )
+})
+}
+    
+open func closeSession(sessionId: UInt64)async throws  -> FfiCloseOutcome {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_close_session(
+                    self.uniffiClonePointer(),
+                    FfiConverterUInt64.lower(sessionId)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFfiCloseOutcome.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
 open func closeStream(runId: UInt64) -> Bool {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_tableray_ffi_fn_method_coreenginehandle_close_stream(self.uniffiClonePointer(),
@@ -649,7 +729,35 @@ open func engineInfo() -> FfiEngineInfo {
 }
     
     /**
-     * Pull-based long-poll event stream (ADR-0003).
+     * On-demand full cell value reload by `RowIdentity` (bypasses 4 KiB preview truncation).
+     */
+open func fetchCellFullValue(sessionId: UInt64, rowId: FfiRowIdentity, columnName: String)async throws  -> FfiTypedValue {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_fetch_cell_full_value(
+                    self.uniffiClonePointer(),
+                    FfiConverterUInt64.lower(sessionId),FfiConverterTypeFfiRowIdentity.lower(rowId),FfiConverterString.lower(columnName)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFfiTypedValue.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
+open func liveRunError(runId: UInt64) -> FfiError? {
+    return try!  FfiConverterOptionTypeFfiError.lift(try! rustCall() {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_live_run_error(self.uniffiClonePointer(),
+        FfiConverterUInt64.lower(runId),$0
+    )
+})
+}
+    
+    /**
+     * Pull-based long-poll event stream (ADR-0003) supporting both live & synthetic runs.
      */
 open func nextEvents(runId: UInt64, lastSeq: UInt64)async throws  -> [FfiRunEvent] {
     return
@@ -668,6 +776,23 @@ open func nextEvents(runId: UInt64, lastSeq: UInt64)async throws  -> [FfiRunEven
         )
 }
     
+open func openSession(req: FfiSessionConnectRequest)async throws  -> FfiSessionHandle {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_open_session(
+                    self.uniffiClonePointer(),
+                    FfiConverterTypeFfiSessionConnectRequest.lower(req)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFfiSessionHandle.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
 open func ping() -> String {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_tableray_ffi_fn_method_coreenginehandle_ping(self.uniffiClonePointer(),$0
@@ -676,7 +801,7 @@ open func ping() -> String {
 }
     
     /**
-     * Bounded batch transfer (`<= 512 rows` or `<= 1 MiB` whichever comes first).
+     * Bounded batch transfer (`<= 512 rows` or `<= 1 MiB` whichever comes first) for synthetic streams.
      */
 open func readBatch(runId: UInt64, cursor: UInt64, maxRows: UInt32, maxBytes: UInt64)throws  -> FfiTypedBatch {
     return try  FfiConverterTypeFfiTypedBatch.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
@@ -685,6 +810,36 @@ open func readBatch(runId: UInt64, cursor: UInt64, maxRows: UInt32, maxBytes: UI
         FfiConverterUInt64.lower(cursor),
         FfiConverterUInt32.lower(maxRows),
         FfiConverterUInt64.lower(maxBytes),$0
+    )
+})
+}
+    
+    /**
+     * Backpressure-aware next batch pull for live dual-engine `QueryRun`s (`None` on EOF).
+     */
+open func readNextLiveBatch(runId: UInt64)async throws  -> FfiTypedBatch? {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_read_next_live_batch(
+                    self.uniffiClonePointer(),
+                    FfiConverterUInt64.lower(runId)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeFfiTypedBatch.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
+open func startQuery(sessionId: UInt64, sql: String, rowCap: UInt64?)throws  -> FfiRunHandle {
+    return try  FfiConverterTypeFfiRunHandle.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_start_query(self.uniffiClonePointer(),
+        FfiConverterUInt64.lower(sessionId),
+        FfiConverterString.lower(sql),
+        FfiConverterOptionUInt64.lower(rowCap),$0
     )
 })
 }
@@ -750,6 +905,154 @@ public func FfiConverterTypeCoreEngineHandle_lift(_ pointer: UnsafeMutableRawPoi
 #endif
 public func FfiConverterTypeCoreEngineHandle_lower(_ value: CoreEngineHandle) -> UnsafeMutableRawPointer {
     return FfiConverterTypeCoreEngineHandle.lower(value)
+}
+
+
+public struct FfiCancelReceipt {
+    public let runId: UInt64
+    public let sessionGen: UInt64
+    public let state: FfiRunState
+    public let outcome: FfiCancelDispatchOutcome
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(runId: UInt64, sessionGen: UInt64, state: FfiRunState, outcome: FfiCancelDispatchOutcome) {
+        self.runId = runId
+        self.sessionGen = sessionGen
+        self.state = state
+        self.outcome = outcome
+    }
+}
+
+
+
+extension FfiCancelReceipt: Equatable, Hashable {
+    public static func ==(lhs: FfiCancelReceipt, rhs: FfiCancelReceipt) -> Bool {
+        if lhs.runId != rhs.runId {
+            return false
+        }
+        if lhs.sessionGen != rhs.sessionGen {
+            return false
+        }
+        if lhs.state != rhs.state {
+            return false
+        }
+        if lhs.outcome != rhs.outcome {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(runId)
+        hasher.combine(sessionGen)
+        hasher.combine(state)
+        hasher.combine(outcome)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiCancelReceipt: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCancelReceipt {
+        return
+            try FfiCancelReceipt(
+                runId: FfiConverterUInt64.read(from: &buf), 
+                sessionGen: FfiConverterUInt64.read(from: &buf), 
+                state: FfiConverterTypeFfiRunState.read(from: &buf), 
+                outcome: FfiConverterTypeFfiCancelDispatchOutcome.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiCancelReceipt, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.runId, into: &buf)
+        FfiConverterUInt64.write(value.sessionGen, into: &buf)
+        FfiConverterTypeFfiRunState.write(value.state, into: &buf)
+        FfiConverterTypeFfiCancelDispatchOutcome.write(value.outcome, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCancelReceipt_lift(_ buf: RustBuffer) throws -> FfiCancelReceipt {
+    return try FfiConverterTypeFfiCancelReceipt.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCancelReceipt_lower(_ value: FfiCancelReceipt) -> RustBuffer {
+    return FfiConverterTypeFfiCancelReceipt.lower(value)
+}
+
+
+public struct FfiCloseOutcome {
+    public let sessionId: UInt64
+    public let closed: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sessionId: UInt64, closed: Bool) {
+        self.sessionId = sessionId
+        self.closed = closed
+    }
+}
+
+
+
+extension FfiCloseOutcome: Equatable, Hashable {
+    public static func ==(lhs: FfiCloseOutcome, rhs: FfiCloseOutcome) -> Bool {
+        if lhs.sessionId != rhs.sessionId {
+            return false
+        }
+        if lhs.closed != rhs.closed {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sessionId)
+        hasher.combine(closed)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiCloseOutcome: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCloseOutcome {
+        return
+            try FfiCloseOutcome(
+                sessionId: FfiConverterUInt64.read(from: &buf), 
+                closed: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiCloseOutcome, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.sessionId, into: &buf)
+        FfiConverterBool.write(value.closed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCloseOutcome_lift(_ buf: RustBuffer) throws -> FfiCloseOutcome {
+    return try FfiConverterTypeFfiCloseOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCloseOutcome_lower(_ value: FfiCloseOutcome) -> RustBuffer {
+    return FfiConverterTypeFfiCloseOutcome.lower(value)
 }
 
 
@@ -991,6 +1294,244 @@ public func FfiConverterTypeFfiEngineInfo_lower(_ value: FfiEngineInfo) -> RustB
 }
 
 
+public struct FfiNamedTypedValue {
+    public let columnName: String
+    public let value: FfiTypedValue
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(columnName: String, value: FfiTypedValue) {
+        self.columnName = columnName
+        self.value = value
+    }
+}
+
+
+
+extension FfiNamedTypedValue: Equatable, Hashable {
+    public static func ==(lhs: FfiNamedTypedValue, rhs: FfiNamedTypedValue) -> Bool {
+        if lhs.columnName != rhs.columnName {
+            return false
+        }
+        if lhs.value != rhs.value {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(columnName)
+        hasher.combine(value)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiNamedTypedValue: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiNamedTypedValue {
+        return
+            try FfiNamedTypedValue(
+                columnName: FfiConverterString.read(from: &buf), 
+                value: FfiConverterTypeFfiTypedValue.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiNamedTypedValue, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.columnName, into: &buf)
+        FfiConverterTypeFfiTypedValue.write(value.value, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiNamedTypedValue_lift(_ buf: RustBuffer) throws -> FfiNamedTypedValue {
+    return try FfiConverterTypeFfiNamedTypedValue.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiNamedTypedValue_lower(_ value: FfiNamedTypedValue) -> RustBuffer {
+    return FfiConverterTypeFfiNamedTypedValue.lower(value)
+}
+
+
+public struct FfiObjectIdentity {
+    public let connectionId: String
+    public let configRevision: UInt64
+    public let accountContext: String
+    public let database: String
+    public let schema: String?
+    public let objectType: FfiObjectType
+    public let objectName: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(connectionId: String, configRevision: UInt64, accountContext: String, database: String, schema: String?, objectType: FfiObjectType, objectName: String) {
+        self.connectionId = connectionId
+        self.configRevision = configRevision
+        self.accountContext = accountContext
+        self.database = database
+        self.schema = schema
+        self.objectType = objectType
+        self.objectName = objectName
+    }
+}
+
+
+
+extension FfiObjectIdentity: Equatable, Hashable {
+    public static func ==(lhs: FfiObjectIdentity, rhs: FfiObjectIdentity) -> Bool {
+        if lhs.connectionId != rhs.connectionId {
+            return false
+        }
+        if lhs.configRevision != rhs.configRevision {
+            return false
+        }
+        if lhs.accountContext != rhs.accountContext {
+            return false
+        }
+        if lhs.database != rhs.database {
+            return false
+        }
+        if lhs.schema != rhs.schema {
+            return false
+        }
+        if lhs.objectType != rhs.objectType {
+            return false
+        }
+        if lhs.objectName != rhs.objectName {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(connectionId)
+        hasher.combine(configRevision)
+        hasher.combine(accountContext)
+        hasher.combine(database)
+        hasher.combine(schema)
+        hasher.combine(objectType)
+        hasher.combine(objectName)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiObjectIdentity: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiObjectIdentity {
+        return
+            try FfiObjectIdentity(
+                connectionId: FfiConverterString.read(from: &buf), 
+                configRevision: FfiConverterUInt64.read(from: &buf), 
+                accountContext: FfiConverterString.read(from: &buf), 
+                database: FfiConverterString.read(from: &buf), 
+                schema: FfiConverterOptionString.read(from: &buf), 
+                objectType: FfiConverterTypeFfiObjectType.read(from: &buf), 
+                objectName: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiObjectIdentity, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.connectionId, into: &buf)
+        FfiConverterUInt64.write(value.configRevision, into: &buf)
+        FfiConverterString.write(value.accountContext, into: &buf)
+        FfiConverterString.write(value.database, into: &buf)
+        FfiConverterOptionString.write(value.schema, into: &buf)
+        FfiConverterTypeFfiObjectType.write(value.objectType, into: &buf)
+        FfiConverterString.write(value.objectName, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiObjectIdentity_lift(_ buf: RustBuffer) throws -> FfiObjectIdentity {
+    return try FfiConverterTypeFfiObjectIdentity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiObjectIdentity_lower(_ value: FfiObjectIdentity) -> RustBuffer {
+    return FfiConverterTypeFfiObjectIdentity.lower(value)
+}
+
+
+public struct FfiRowIdentity {
+    public let target: FfiObjectIdentity
+    public let pkValues: [FfiNamedTypedValue]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(target: FfiObjectIdentity, pkValues: [FfiNamedTypedValue]) {
+        self.target = target
+        self.pkValues = pkValues
+    }
+}
+
+
+
+extension FfiRowIdentity: Equatable, Hashable {
+    public static func ==(lhs: FfiRowIdentity, rhs: FfiRowIdentity) -> Bool {
+        if lhs.target != rhs.target {
+            return false
+        }
+        if lhs.pkValues != rhs.pkValues {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(target)
+        hasher.combine(pkValues)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiRowIdentity: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiRowIdentity {
+        return
+            try FfiRowIdentity(
+                target: FfiConverterTypeFfiObjectIdentity.read(from: &buf), 
+                pkValues: FfiConverterSequenceTypeFfiNamedTypedValue.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiRowIdentity, into buf: inout [UInt8]) {
+        FfiConverterTypeFfiObjectIdentity.write(value.target, into: &buf)
+        FfiConverterSequenceTypeFfiNamedTypedValue.write(value.pkValues, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRowIdentity_lift(_ buf: RustBuffer) throws -> FfiRowIdentity {
+    return try FfiConverterTypeFfiRowIdentity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRowIdentity_lower(_ value: FfiRowIdentity) -> RustBuffer {
+    return FfiConverterTypeFfiRowIdentity.lower(value)
+}
+
+
 public struct FfiRunEvent {
     public let sessionGen: UInt64
     public let runId: UInt64
@@ -1086,6 +1627,332 @@ public func FfiConverterTypeFfiRunEvent_lift(_ buf: RustBuffer) throws -> FfiRun
 #endif
 public func FfiConverterTypeFfiRunEvent_lower(_ value: FfiRunEvent) -> RustBuffer {
     return FfiConverterTypeFfiRunEvent.lower(value)
+}
+
+
+public struct FfiRunHandle {
+    public let runId: UInt64
+    public let sessionId: UInt64
+    public let sessionGen: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(runId: UInt64, sessionId: UInt64, sessionGen: UInt64) {
+        self.runId = runId
+        self.sessionId = sessionId
+        self.sessionGen = sessionGen
+    }
+}
+
+
+
+extension FfiRunHandle: Equatable, Hashable {
+    public static func ==(lhs: FfiRunHandle, rhs: FfiRunHandle) -> Bool {
+        if lhs.runId != rhs.runId {
+            return false
+        }
+        if lhs.sessionId != rhs.sessionId {
+            return false
+        }
+        if lhs.sessionGen != rhs.sessionGen {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(runId)
+        hasher.combine(sessionId)
+        hasher.combine(sessionGen)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiRunHandle: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiRunHandle {
+        return
+            try FfiRunHandle(
+                runId: FfiConverterUInt64.read(from: &buf), 
+                sessionId: FfiConverterUInt64.read(from: &buf), 
+                sessionGen: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiRunHandle, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.runId, into: &buf)
+        FfiConverterUInt64.write(value.sessionId, into: &buf)
+        FfiConverterUInt64.write(value.sessionGen, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRunHandle_lift(_ buf: RustBuffer) throws -> FfiRunHandle {
+    return try FfiConverterTypeFfiRunHandle.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRunHandle_lower(_ value: FfiRunHandle) -> RustBuffer {
+    return FfiConverterTypeFfiRunHandle.lower(value)
+}
+
+
+public struct FfiSessionConnectRequest {
+    public let connectionId: String
+    public let configRevision: UInt64
+    public let dialect: FfiDialect
+    public let host: String
+    public let port: UInt16
+    public let username: String
+    public let password: String
+    public let database: String?
+    public let schema: String?
+    public let tlsPolicy: FfiTlsPolicy
+    public let safetyProfile: FfiSafetyProfile
+    public let purpose: FfiSessionPurpose
+    public let timezonePolicy: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(connectionId: String, configRevision: UInt64, dialect: FfiDialect, host: String, port: UInt16, username: String, password: String, database: String?, schema: String?, tlsPolicy: FfiTlsPolicy, safetyProfile: FfiSafetyProfile, purpose: FfiSessionPurpose, timezonePolicy: String?) {
+        self.connectionId = connectionId
+        self.configRevision = configRevision
+        self.dialect = dialect
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
+        self.database = database
+        self.schema = schema
+        self.tlsPolicy = tlsPolicy
+        self.safetyProfile = safetyProfile
+        self.purpose = purpose
+        self.timezonePolicy = timezonePolicy
+    }
+}
+
+
+
+extension FfiSessionConnectRequest: Equatable, Hashable {
+    public static func ==(lhs: FfiSessionConnectRequest, rhs: FfiSessionConnectRequest) -> Bool {
+        if lhs.connectionId != rhs.connectionId {
+            return false
+        }
+        if lhs.configRevision != rhs.configRevision {
+            return false
+        }
+        if lhs.dialect != rhs.dialect {
+            return false
+        }
+        if lhs.host != rhs.host {
+            return false
+        }
+        if lhs.port != rhs.port {
+            return false
+        }
+        if lhs.username != rhs.username {
+            return false
+        }
+        if lhs.password != rhs.password {
+            return false
+        }
+        if lhs.database != rhs.database {
+            return false
+        }
+        if lhs.schema != rhs.schema {
+            return false
+        }
+        if lhs.tlsPolicy != rhs.tlsPolicy {
+            return false
+        }
+        if lhs.safetyProfile != rhs.safetyProfile {
+            return false
+        }
+        if lhs.purpose != rhs.purpose {
+            return false
+        }
+        if lhs.timezonePolicy != rhs.timezonePolicy {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(connectionId)
+        hasher.combine(configRevision)
+        hasher.combine(dialect)
+        hasher.combine(host)
+        hasher.combine(port)
+        hasher.combine(username)
+        hasher.combine(password)
+        hasher.combine(database)
+        hasher.combine(schema)
+        hasher.combine(tlsPolicy)
+        hasher.combine(safetyProfile)
+        hasher.combine(purpose)
+        hasher.combine(timezonePolicy)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSessionConnectRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSessionConnectRequest {
+        return
+            try FfiSessionConnectRequest(
+                connectionId: FfiConverterString.read(from: &buf), 
+                configRevision: FfiConverterUInt64.read(from: &buf), 
+                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                host: FfiConverterString.read(from: &buf), 
+                port: FfiConverterUInt16.read(from: &buf), 
+                username: FfiConverterString.read(from: &buf), 
+                password: FfiConverterString.read(from: &buf), 
+                database: FfiConverterOptionString.read(from: &buf), 
+                schema: FfiConverterOptionString.read(from: &buf), 
+                tlsPolicy: FfiConverterTypeFfiTlsPolicy.read(from: &buf), 
+                safetyProfile: FfiConverterTypeFfiSafetyProfile.read(from: &buf), 
+                purpose: FfiConverterTypeFfiSessionPurpose.read(from: &buf), 
+                timezonePolicy: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiSessionConnectRequest, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.connectionId, into: &buf)
+        FfiConverterUInt64.write(value.configRevision, into: &buf)
+        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterString.write(value.host, into: &buf)
+        FfiConverterUInt16.write(value.port, into: &buf)
+        FfiConverterString.write(value.username, into: &buf)
+        FfiConverterString.write(value.password, into: &buf)
+        FfiConverterOptionString.write(value.database, into: &buf)
+        FfiConverterOptionString.write(value.schema, into: &buf)
+        FfiConverterTypeFfiTlsPolicy.write(value.tlsPolicy, into: &buf)
+        FfiConverterTypeFfiSafetyProfile.write(value.safetyProfile, into: &buf)
+        FfiConverterTypeFfiSessionPurpose.write(value.purpose, into: &buf)
+        FfiConverterOptionString.write(value.timezonePolicy, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSessionConnectRequest_lift(_ buf: RustBuffer) throws -> FfiSessionConnectRequest {
+    return try FfiConverterTypeFfiSessionConnectRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSessionConnectRequest_lower(_ value: FfiSessionConnectRequest) -> RustBuffer {
+    return FfiConverterTypeFfiSessionConnectRequest.lower(value)
+}
+
+
+public struct FfiSessionHandle {
+    public let sessionId: UInt64
+    public let sessionGen: UInt64
+    public let dialect: FfiDialect
+    public let purpose: FfiSessionPurpose
+    public let sessionTz: String
+    public let backendId: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sessionId: UInt64, sessionGen: UInt64, dialect: FfiDialect, purpose: FfiSessionPurpose, sessionTz: String, backendId: String) {
+        self.sessionId = sessionId
+        self.sessionGen = sessionGen
+        self.dialect = dialect
+        self.purpose = purpose
+        self.sessionTz = sessionTz
+        self.backendId = backendId
+    }
+}
+
+
+
+extension FfiSessionHandle: Equatable, Hashable {
+    public static func ==(lhs: FfiSessionHandle, rhs: FfiSessionHandle) -> Bool {
+        if lhs.sessionId != rhs.sessionId {
+            return false
+        }
+        if lhs.sessionGen != rhs.sessionGen {
+            return false
+        }
+        if lhs.dialect != rhs.dialect {
+            return false
+        }
+        if lhs.purpose != rhs.purpose {
+            return false
+        }
+        if lhs.sessionTz != rhs.sessionTz {
+            return false
+        }
+        if lhs.backendId != rhs.backendId {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sessionId)
+        hasher.combine(sessionGen)
+        hasher.combine(dialect)
+        hasher.combine(purpose)
+        hasher.combine(sessionTz)
+        hasher.combine(backendId)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSessionHandle: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSessionHandle {
+        return
+            try FfiSessionHandle(
+                sessionId: FfiConverterUInt64.read(from: &buf), 
+                sessionGen: FfiConverterUInt64.read(from: &buf), 
+                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                purpose: FfiConverterTypeFfiSessionPurpose.read(from: &buf), 
+                sessionTz: FfiConverterString.read(from: &buf), 
+                backendId: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiSessionHandle, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.sessionId, into: &buf)
+        FfiConverterUInt64.write(value.sessionGen, into: &buf)
+        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiSessionPurpose.write(value.purpose, into: &buf)
+        FfiConverterString.write(value.sessionTz, into: &buf)
+        FfiConverterString.write(value.backendId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSessionHandle_lift(_ buf: RustBuffer) throws -> FfiSessionHandle {
+    return try FfiConverterTypeFfiSessionHandle.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSessionHandle_lower(_ value: FfiSessionHandle) -> RustBuffer {
+    return FfiConverterTypeFfiSessionHandle.lower(value)
 }
 
 
@@ -1235,6 +2102,80 @@ public func FfiConverterTypeFfiTypedRow_lift(_ buf: RustBuffer) throws -> FfiTyp
 public func FfiConverterTypeFfiTypedRow_lower(_ value: FfiTypedRow) -> RustBuffer {
     return FfiConverterTypeFfiTypedRow.lower(value)
 }
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiCancelDispatchOutcome {
+    
+    case dispatched
+    case alreadyFinished
+    case blockedByPolicy(reason: String
+    )
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiCancelDispatchOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = FfiCancelDispatchOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCancelDispatchOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .dispatched
+        
+        case 2: return .alreadyFinished
+        
+        case 3: return .blockedByPolicy(reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiCancelDispatchOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .dispatched:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .alreadyFinished:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .blockedByPolicy(reason):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCancelDispatchOutcome_lift(_ buf: RustBuffer) throws -> FfiCancelDispatchOutcome {
+    return try FfiConverterTypeFfiCancelDispatchOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCancelDispatchOutcome_lower(_ value: FfiCancelDispatchOutcome) -> RustBuffer {
+    return FfiConverterTypeFfiCancelDispatchOutcome.lower(value)
+}
+
+
+
+extension FfiCancelDispatchOutcome: Equatable, Hashable {}
+
+
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
@@ -1671,6 +2612,91 @@ extension FfiKnownEffect: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum FfiObjectType {
+    
+    case table
+    case view
+    case index
+    case routine
+    case schema
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiObjectType: FfiConverterRustBuffer {
+    typealias SwiftType = FfiObjectType
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiObjectType {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .table
+        
+        case 2: return .view
+        
+        case 3: return .index
+        
+        case 4: return .routine
+        
+        case 5: return .schema
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiObjectType, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .table:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .view:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .index:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .routine:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .schema:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiObjectType_lift(_ buf: RustBuffer) throws -> FfiObjectType {
+    return try FfiConverterTypeFfiObjectType.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiObjectType_lower(_ value: FfiObjectType) -> RustBuffer {
+    return FfiConverterTypeFfiObjectType.lower(value)
+}
+
+
+
+extension FfiObjectType: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum FfiRunState {
     
     case queued
@@ -1778,6 +2804,246 @@ public func FfiConverterTypeFfiRunState_lower(_ value: FfiRunState) -> RustBuffe
 
 
 extension FfiRunState: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiSafetyProfile {
+    
+    case standard
+    case protected
+    case readOnlyGuard
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSafetyProfile: FfiConverterRustBuffer {
+    typealias SwiftType = FfiSafetyProfile
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSafetyProfile {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .standard
+        
+        case 2: return .protected
+        
+        case 3: return .readOnlyGuard
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiSafetyProfile, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .standard:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .protected:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .readOnlyGuard:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSafetyProfile_lift(_ buf: RustBuffer) throws -> FfiSafetyProfile {
+    return try FfiConverterTypeFfiSafetyProfile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSafetyProfile_lower(_ value: FfiSafetyProfile) -> RustBuffer {
+    return FfiConverterTypeFfiSafetyProfile.lower(value)
+}
+
+
+
+extension FfiSafetyProfile: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiSessionPurpose {
+    
+    case browse
+    case query
+    case metadata
+    case apply
+    case control
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSessionPurpose: FfiConverterRustBuffer {
+    typealias SwiftType = FfiSessionPurpose
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSessionPurpose {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .browse
+        
+        case 2: return .query
+        
+        case 3: return .metadata
+        
+        case 4: return .apply
+        
+        case 5: return .control
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiSessionPurpose, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .browse:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .query:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .metadata:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .apply:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .control:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSessionPurpose_lift(_ buf: RustBuffer) throws -> FfiSessionPurpose {
+    return try FfiConverterTypeFfiSessionPurpose.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSessionPurpose_lower(_ value: FfiSessionPurpose) -> RustBuffer {
+    return FfiConverterTypeFfiSessionPurpose.lower(value)
+}
+
+
+
+extension FfiSessionPurpose: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiTlsPolicy {
+    
+    case verifyFull(customCaPem: String?
+    )
+    case verifyCa(customCaPem: String?
+    )
+    case requiredNoVerify
+    case disabled
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiTlsPolicy: FfiConverterRustBuffer {
+    typealias SwiftType = FfiTlsPolicy
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiTlsPolicy {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .verifyFull(customCaPem: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 2: return .verifyCa(customCaPem: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 3: return .requiredNoVerify
+        
+        case 4: return .disabled
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiTlsPolicy, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .verifyFull(customCaPem):
+            writeInt(&buf, Int32(1))
+            FfiConverterOptionString.write(customCaPem, into: &buf)
+            
+        
+        case let .verifyCa(customCaPem):
+            writeInt(&buf, Int32(2))
+            FfiConverterOptionString.write(customCaPem, into: &buf)
+            
+        
+        case .requiredNoVerify:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .disabled:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiTlsPolicy_lift(_ buf: RustBuffer) throws -> FfiTlsPolicy {
+    return try FfiConverterTypeFfiTlsPolicy.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiTlsPolicy_lower(_ value: FfiTlsPolicy) -> RustBuffer {
+    return FfiConverterTypeFfiTlsPolicy.lower(value)
+}
+
+
+
+extension FfiTlsPolicy: Equatable, Hashable {}
 
 
 
@@ -1965,6 +3231,30 @@ fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
+    typealias SwiftType = UInt64?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt64.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt64.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -1981,6 +3271,54 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFfiTypedBatch: FfiConverterRustBuffer {
+    typealias SwiftType = FfiTypedBatch?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiTypedBatch.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiTypedBatch.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFfiError: FfiConverterRustBuffer {
+    typealias SwiftType = FfiError?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiError.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiError.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -2031,6 +3369,31 @@ fileprivate struct FfiConverterSequenceTypeFfiDriverDescriptor: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFfiDriverDescriptor.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiNamedTypedValue: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiNamedTypedValue]
+
+    public static func write(_ value: [FfiNamedTypedValue], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiNamedTypedValue.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiNamedTypedValue] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiNamedTypedValue]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiNamedTypedValue.read(from: &buf))
         }
         return seq
     }
@@ -2172,19 +3535,43 @@ private var initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_cancel_run() != 58935) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_close_result() != 62800) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_close_session() != 42965) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_close_stream() != 23054) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_engine_info() != 60488) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_next_events() != 4982) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_fetch_cell_full_value() != 7819) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_live_run_error() != 30489) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_next_events() != 8027) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_open_session() != 13358) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_ping() != 5990) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_read_batch() != 13253) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_read_batch() != 52067) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_read_next_live_batch() != 37622) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_start_query() != 40345) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_start_synthetic_stream() != 44154) {

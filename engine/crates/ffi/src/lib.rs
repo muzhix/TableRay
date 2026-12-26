@@ -5,10 +5,15 @@
 use std::sync::Arc;
 
 use tableray_domain::{
-    ColumnMeta, Dialect, DriverDescriptor, EngineError, ErrorCategory, ExecutionPhase, KnownEffect,
-    RunEvent, RunState, TypedBatch, TypedRow, TypedValue,
+    CancelDispatchOutcome, ColumnMeta, ConnectionId, Dialect, DriverDescriptor, EngineError,
+    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, NamedTypedValue,
+    ObjectIdentity, ObjectType, RowIdentity, RunEvent, RunState, SafetyProfile,
+    SessionConnectRequest, SessionPurpose, TlsPolicy, TypedBatch, TypedRow, TypedValue,
 };
-use tableray_runtime::{CoreEngineConfig, CoreEngineFacade, EngineInfo};
+use tableray_runtime::{
+    CancelReceipt, CloseOutcome, CoreEngineConfig, CoreEngineFacade, EngineInfo, RunHandle,
+    SessionHandle,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -16,6 +21,117 @@ uniffi::setup_scaffolding!();
 pub enum FfiDialect {
     MySql84,
     Postgres17,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiSessionPurpose {
+    Browse,
+    Query,
+    Metadata,
+    Apply,
+    Control,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiSafetyProfile {
+    Standard,
+    Protected,
+    ReadOnlyGuard,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiTlsPolicy {
+    VerifyFull { custom_ca_pem: Option<String> },
+    VerifyCa { custom_ca_pem: Option<String> },
+    RequiredNoVerify,
+    Disabled,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiObjectType {
+    Table,
+    View,
+    Index,
+    Routine,
+    Schema,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiObjectIdentity {
+    pub connection_id: String,
+    pub config_revision: u64,
+    pub account_context: String,
+    pub database: String,
+    pub schema: Option<String>,
+    pub object_type: FfiObjectType,
+    pub object_name: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiNamedTypedValue {
+    pub column_name: String,
+    pub value: FfiTypedValue,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiRowIdentity {
+    pub target: FfiObjectIdentity,
+    pub pk_values: Vec<FfiNamedTypedValue>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiSessionConnectRequest {
+    pub connection_id: String,
+    pub config_revision: u64,
+    pub dialect: FfiDialect,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+    pub database: Option<String>,
+    pub schema: Option<String>,
+    pub tls_policy: FfiTlsPolicy,
+    pub safety_profile: FfiSafetyProfile,
+    pub purpose: FfiSessionPurpose,
+    pub timezone_policy: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiSessionHandle {
+    pub session_id: u64,
+    pub session_gen: u64,
+    pub dialect: FfiDialect,
+    pub purpose: FfiSessionPurpose,
+    pub session_tz: String,
+    pub backend_id: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiRunHandle {
+    pub run_id: u64,
+    pub session_id: u64,
+    pub session_gen: u64,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiCancelDispatchOutcome {
+    Dispatched,
+    AlreadyFinished,
+    BlockedByPolicy { reason: String },
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCancelReceipt {
+    pub run_id: u64,
+    pub session_gen: u64,
+    pub state: FfiRunState,
+    pub outcome: FfiCancelDispatchOutcome,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCloseOutcome {
+    pub session_id: u64,
+    pub closed: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -174,13 +290,12 @@ pub struct CoreEngineHandle {
 impl CoreEngineHandle {
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>, FfiError> {
-        let drivers = vec![
-            tableray_mysql::descriptor(),
-            tableray_postgres::descriptor(),
-        ];
-        let facade =
-            CoreEngineFacade::initialize(CoreEngineConfig::with_data_dir(data_dir), drivers)
-                .map_err(FfiError::from)?;
+        let drivers = vec![tableray_mysql::driver(), tableray_postgres::driver()];
+        let facade = CoreEngineFacade::initialize_with_drivers(
+            CoreEngineConfig::with_data_dir(data_dir),
+            drivers,
+        )
+        .map_err(FfiError::from)?;
         Ok(Arc::new(Self { facade }))
     }
 
@@ -192,17 +307,52 @@ impl CoreEngineHandle {
         format!("tableray_ffi_v1:{}", self.facade.info().engine_version)
     }
 
-    pub fn start_synthetic_stream(
+    // --- Live Dual-Engine Session & Query Streaming API ---
+
+    pub async fn open_session(
         &self,
-        total_rows: u64,
-        column_count: u32,
-    ) -> Result<u64, FfiError> {
-        self.facade
-            .start_synthetic_stream(total_rows, column_count)
-            .map_err(FfiError::from)
+        req: FfiSessionConnectRequest,
+    ) -> Result<FfiSessionHandle, FfiError> {
+        let handle = self
+            .facade
+            .open_session(req.into())
+            .await
+            .map_err(FfiError::from)?;
+        Ok(handle.into())
     }
 
-    /// Pull-based long-poll event stream (ADR-0003).
+    pub async fn close_session(&self, session_id: u64) -> Result<FfiCloseOutcome, FfiError> {
+        let outcome = self
+            .facade
+            .close_session(session_id)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(outcome.into())
+    }
+
+    pub fn start_query(
+        &self,
+        session_id: u64,
+        sql: String,
+        row_cap: Option<u64>,
+    ) -> Result<FfiRunHandle, FfiError> {
+        let handle = self
+            .facade
+            .start_query(session_id, sql, row_cap)
+            .map_err(FfiError::from)?;
+        Ok(handle.into())
+    }
+
+    pub async fn cancel_run(&self, run_id: u64) -> Result<FfiCancelReceipt, FfiError> {
+        let receipt = self
+            .facade
+            .cancel_run(run_id)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(receipt.into())
+    }
+
+    /// Pull-based long-poll event stream (ADR-0003) supporting both live & synthetic runs.
     pub async fn next_events(
         &self,
         run_id: u64,
@@ -216,7 +366,55 @@ impl CoreEngineHandle {
         Ok(events.into_iter().map(FfiRunEvent::from).collect())
     }
 
-    /// Bounded batch transfer (`<= 512 rows` or `<= 1 MiB` whichever comes first).
+    /// Backpressure-aware next batch pull for live dual-engine `QueryRun`s (`None` on EOF).
+    pub async fn read_next_live_batch(
+        &self,
+        run_id: u64,
+    ) -> Result<Option<FfiTypedBatch>, FfiError> {
+        let batch = self
+            .facade
+            .read_next_live_batch(run_id)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(batch.map(FfiTypedBatch::from))
+    }
+
+    pub fn live_run_error(&self, run_id: u64) -> Option<FfiError> {
+        self.facade.live_run_error(run_id).map(FfiError::from)
+    }
+
+    /// On-demand full cell value reload by `RowIdentity` (bypasses 4 KiB preview truncation).
+    pub async fn fetch_cell_full_value(
+        &self,
+        session_id: u64,
+        row_id: FfiRowIdentity,
+        column_name: String,
+    ) -> Result<FfiTypedValue, FfiError> {
+        let val = self
+            .facade
+            .fetch_cell_full_value(session_id, row_id.into(), column_name)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(val.into())
+    }
+
+    pub fn close_result(&self, run_id: u64) -> bool {
+        self.facade.close_result(run_id)
+    }
+
+    // --- Synthetic S2 Stream API ---
+
+    pub fn start_synthetic_stream(
+        &self,
+        total_rows: u64,
+        column_count: u32,
+    ) -> Result<u64, FfiError> {
+        self.facade
+            .start_synthetic_stream(total_rows, column_count)
+            .map_err(FfiError::from)
+    }
+
+    /// Bounded batch transfer (`<= 512 rows` or `<= 1 MiB` whichever comes first) for synthetic streams.
     pub fn read_batch(
         &self,
         run_id: u64,
@@ -238,11 +436,8 @@ impl CoreEngineHandle {
 
 /// Rust-side helper for headless tests and benchmarks.
 pub fn assemble_engine(data_dir: String) -> Result<CoreEngineFacade, EngineError> {
-    let drivers = vec![
-        tableray_mysql::descriptor(),
-        tableray_postgres::descriptor(),
-    ];
-    CoreEngineFacade::initialize(CoreEngineConfig::with_data_dir(data_dir), drivers)
+    let drivers = vec![tableray_mysql::driver(), tableray_postgres::driver()];
+    CoreEngineFacade::initialize_with_drivers(CoreEngineConfig::with_data_dir(data_dir), drivers)
 }
 
 impl From<Dialect> for FfiDialect {
@@ -250,6 +445,209 @@ impl From<Dialect> for FfiDialect {
         match value {
             Dialect::MySql84 => Self::MySql84,
             Dialect::Postgres17 => Self::Postgres17,
+        }
+    }
+}
+
+impl From<FfiDialect> for Dialect {
+    fn from(value: FfiDialect) -> Self {
+        match value {
+            FfiDialect::MySql84 => Self::MySql84,
+            FfiDialect::Postgres17 => Self::Postgres17,
+        }
+    }
+}
+
+impl From<SessionPurpose> for FfiSessionPurpose {
+    fn from(value: SessionPurpose) -> Self {
+        match value {
+            SessionPurpose::Browse => Self::Browse,
+            SessionPurpose::Query => Self::Query,
+            SessionPurpose::Metadata => Self::Metadata,
+            SessionPurpose::Apply => Self::Apply,
+            SessionPurpose::Control => Self::Control,
+        }
+    }
+}
+
+impl From<FfiSessionPurpose> for SessionPurpose {
+    fn from(value: FfiSessionPurpose) -> Self {
+        match value {
+            FfiSessionPurpose::Browse => Self::Browse,
+            FfiSessionPurpose::Query => Self::Query,
+            FfiSessionPurpose::Metadata => Self::Metadata,
+            FfiSessionPurpose::Apply => Self::Apply,
+            FfiSessionPurpose::Control => Self::Control,
+        }
+    }
+}
+
+impl From<FfiSafetyProfile> for SafetyProfile {
+    fn from(value: FfiSafetyProfile) -> Self {
+        match value {
+            FfiSafetyProfile::Standard => Self::Standard,
+            FfiSafetyProfile::Protected => Self::Protected,
+            FfiSafetyProfile::ReadOnlyGuard => Self::ReadOnlyGuard,
+        }
+    }
+}
+
+impl From<FfiTlsPolicy> for TlsPolicy {
+    fn from(value: FfiTlsPolicy) -> Self {
+        match value {
+            FfiTlsPolicy::VerifyFull { custom_ca_pem } => Self::VerifyFull { custom_ca_pem },
+            FfiTlsPolicy::VerifyCa { custom_ca_pem } => Self::VerifyCa { custom_ca_pem },
+            FfiTlsPolicy::RequiredNoVerify => Self::RequiredNoVerify,
+            FfiTlsPolicy::Disabled => Self::Disabled,
+        }
+    }
+}
+
+impl From<FfiObjectType> for ObjectType {
+    fn from(value: FfiObjectType) -> Self {
+        match value {
+            FfiObjectType::Table => Self::Table,
+            FfiObjectType::View => Self::View,
+            FfiObjectType::Index => Self::Index,
+            FfiObjectType::Routine => Self::Routine,
+            FfiObjectType::Schema => Self::Schema,
+        }
+    }
+}
+
+impl From<FfiObjectIdentity> for ObjectIdentity {
+    fn from(v: FfiObjectIdentity) -> Self {
+        Self {
+            connection_id: ConnectionId(v.connection_id),
+            config_revision: v.config_revision,
+            account_context: v.account_context,
+            database: v.database,
+            schema: v.schema,
+            object_type: v.object_type.into(),
+            object_name: v.object_name,
+        }
+    }
+}
+
+impl From<FfiTypedValue> for TypedValue {
+    fn from(v: FfiTypedValue) -> Self {
+        match v {
+            FfiTypedValue::Null => Self::Null,
+            FfiTypedValue::EmptyString => Self::EmptyString,
+            FfiTypedValue::Unloaded { byte_len, preview } => Self::Unloaded { byte_len, preview },
+            FfiTypedValue::DbDefault => Self::DbDefault,
+            FfiTypedValue::Int64 { value } => Self::Int64(value),
+            FfiTypedValue::UInt64 { value } => Self::UInt64(value),
+            FfiTypedValue::Decimal { raw, scale } => Self::Decimal { raw, scale },
+            FfiTypedValue::Text { value } => Self::Text(value),
+            FfiTypedValue::Temporal {
+                raw,
+                precision,
+                tz_context,
+            } => Self::Temporal {
+                raw,
+                precision,
+                tz_context,
+            },
+            FfiTypedValue::Blob { bytes, total_len } => Self::Blob { bytes, total_len },
+            FfiTypedValue::Unknown {
+                raw_bytes,
+                dialect_type,
+            } => Self::Unknown {
+                raw_bytes,
+                dialect_type,
+            },
+        }
+    }
+}
+
+impl From<FfiNamedTypedValue> for NamedTypedValue {
+    fn from(v: FfiNamedTypedValue) -> Self {
+        Self {
+            column_name: v.column_name,
+            value: v.value.into(),
+        }
+    }
+}
+
+impl From<FfiRowIdentity> for RowIdentity {
+    fn from(v: FfiRowIdentity) -> Self {
+        Self {
+            target: v.target.into(),
+            pk_values: v.pk_values.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<FfiSessionConnectRequest> for SessionConnectRequest {
+    fn from(v: FfiSessionConnectRequest) -> Self {
+        Self {
+            connection_id: ConnectionId(v.connection_id),
+            config_revision: v.config_revision,
+            dialect: v.dialect.into(),
+            host: v.host,
+            port: v.port,
+            username: v.username,
+            credential: EphemeralCredential::new(v.password),
+            database: v.database,
+            schema: v.schema,
+            tls_policy: v.tls_policy.into(),
+            safety_profile: v.safety_profile.into(),
+            purpose: v.purpose.into(),
+            timezone_policy: v.timezone_policy,
+        }
+    }
+}
+
+impl From<SessionHandle> for FfiSessionHandle {
+    fn from(h: SessionHandle) -> Self {
+        Self {
+            session_id: h.session_id,
+            session_gen: h.session_gen.0,
+            dialect: h.dialect.into(),
+            purpose: h.purpose.into(),
+            session_tz: h.session_tz,
+            backend_id: h.backend_id,
+        }
+    }
+}
+
+impl From<RunHandle> for FfiRunHandle {
+    fn from(h: RunHandle) -> Self {
+        Self {
+            run_id: h.run_id,
+            session_id: h.session_id,
+            session_gen: h.session_gen.0,
+        }
+    }
+}
+
+impl From<CancelDispatchOutcome> for FfiCancelDispatchOutcome {
+    fn from(o: CancelDispatchOutcome) -> Self {
+        match o {
+            CancelDispatchOutcome::Dispatched => Self::Dispatched,
+            CancelDispatchOutcome::AlreadyFinished => Self::AlreadyFinished,
+            CancelDispatchOutcome::BlockedByPolicy { reason } => Self::BlockedByPolicy { reason },
+        }
+    }
+}
+
+impl From<CancelReceipt> for FfiCancelReceipt {
+    fn from(r: CancelReceipt) -> Self {
+        Self {
+            run_id: r.run_id,
+            session_gen: r.session_gen.0,
+            state: r.state.into(),
+            outcome: r.outcome.into(),
+        }
+    }
+}
+
+impl From<CloseOutcome> for FfiCloseOutcome {
+    fn from(o: CloseOutcome) -> Self {
+        Self {
+            session_id: o.session_id,
+            closed: o.closed,
         }
     }
 }
