@@ -1,6 +1,7 @@
 //! Headless dual-engine acceptance runner for TableRay (zero UI/AppKit/Keychain dependency).
 
 mod mysql_s3a;
+mod postgres_s3b;
 
 use std::env;
 use std::path::PathBuf;
@@ -40,6 +41,10 @@ async fn main() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(13306);
+    let pg_port: u16 = env::var("TABLERAY_TEST_PG_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(15432);
     let cert_dir = env::var("TABLERAY_TEST_CERT_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("fixtures/.generated/certs"));
@@ -54,7 +59,10 @@ async fn main() {
     }
 
     if suite == "postgres" || suite == "all" {
-        println!("[S3b] PostgreSQL 17.2 suite pending M0-05 implementation.");
+        if let Err(err) = postgres_s3b::run_postgres_s3b_suite(pg_port, &cert_dir).await {
+            eprintln!("[S3b] FAIL: {err}");
+            failed = true;
+        }
     }
 
     if failed {

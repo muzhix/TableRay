@@ -7,7 +7,9 @@ no-default-features = false
 
 [advisories]
 version = 2
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0385", reason = "Transitive via tokio-postgres 0.7.19 -> postgres-protocol 0.6.13 -> digest 0.11 -> ctutils 0.4.2; ctutils >=0.4.4 requires rustc 1.87+ while TableRay pins rustc 1.85.0. Tracked in ADR-0008 for removal on next toolchain bump; TableRay targets 64-bit hosts only." },
+]
 
 [licenses]
 version = 2

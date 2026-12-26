@@ -2,7 +2,14 @@
 //!
 //! Boundary: `CLOSED` crate. May only depend on `tableray-domain` and `tableray-transport`.
 
+pub(crate) mod decode;
+pub(crate) mod session;
+
 use tableray_domain::{Dialect, DriverDescriptor};
+
+pub use session::{
+    PostgresCancelHandle, PostgresConnectParams, PostgresResultSet, PostgresSession,
+};
 
 #[must_use]
 pub fn descriptor() -> DriverDescriptor {
