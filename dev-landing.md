@@ -275,8 +275,7 @@ TableRay/
     ├── adr/                              # 架构决策记录（0001+, M0 S1–S6 结论均落此）
     ├── acceptance/                       # 按 T01–T06 留存的评审记录、截图索引与实测数据
     ├── agents/                           # 细分领域 Agent 指南（由 AGENTS.md 指向）
-    ├── ops/                              # 签名、公证、迁移救援与发布清单
-    └── status.md                         # 当前阶段、最近可运行提交、阻断项与下一任务
+    └── ops/                              # 签名、公证、迁移救援与发布清单
 ```
 
 ---
@@ -599,7 +598,7 @@ apps/macos/Packages/TableRayApp/
 #### M0 工程交付
 - 初始化 `engine/` Rust Workspace（`domain`、`transport`、`runtime`、`mysql`、`postgres`、`ffi`、`acceptance` 最小骨架）与薄 `apps/macos/TableRay.xcodeproj` + `Packages/TableRayApp` / `TableRayBridge` 可启动原生空窗口（三渠道 Bundle ID / 数据目录隔离自 M0 生效）；
 - 接入 `icon/TableRayUI.xcassets`（欢迎页/关于窗 `TableRayArtwork` + 菜单栏三态模板，经 `AppAssets.swift` 从 `Bundle.main` 读取）及 `S1` 判定的主图标方案；
-- 创建 `AGENTS.md`（固化文档权威顺序 `blueprint.md > DESIGN.md > dev-landing.md > plan-*.md > code`、红线规则与脚本入口）、`docs/status.md` 与 `docs/agents/` 指针；
+- 创建 `AGENTS.md`（固化文档权威顺序 `blueprint.md > DESIGN.md > dev-landing.md > plan-*.md > code`、红线规则与脚本入口）与 `docs/agents/` 指针；
 - 落地 `scripts/doctor.sh`、`scripts/dev-dbs.sh`、`scripts/gen-bindings.sh`、`scripts/check-boundaries.sh`、`scripts/check.sh`、`scripts/build-macos.sh` 及 `.github/workflows/ci.yml` 双轨 CI。
 
 #### 技术验证尖刺（按 Just-In-Time 准入分级，每项结论必落 `docs/adr/`）

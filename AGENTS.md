@@ -7,7 +7,6 @@
 
 ## 上下文指针（按分支按需读取）
 
-- **当前进度与下一任务**：开工前先读 [docs/status.md](docs/status.md)。
 - **产品语义、状态机、数据与服务契约、里程碑验收**：读 [blueprint.md](blueprint.md)。
 - **统一领域术语与禁用同义词**：命名代码、文档或接口前读 [GLOSSARY.md](GLOSSARY.md)。
 - **品牌、图标资产（`icon/`）、语义色、快捷键、IME、菜单栏与 UI 文案**：读 [DESIGN.md](DESIGN.md)。
@@ -23,4 +22,18 @@
 - **数据保真与写入安全**：写入语句与并发复核只基于原始 `TypedValue`，绝不由格式化显示文本反推；图形修改先本地暂存再经带环境名的显式提交，`⌘S` 仅保存本地文件或草稿；未知提交进入持久化 `VerificationItem`，绝不自动重放。
 - **测试数据隔离**：所有开发、测试与基准仅使用 `fixtures/` 合成数据及本机 Docker 临时容器（`mysql:8.4.4` / `postgres:17.2`），严禁访问个人数据库、读取个人 Keychain，也严禁将真实凭据、真实截图或 `.gitignore` 中的 `TableRay-Light-Dark/` 原包纳入代码或提交。
 - **诚实交付**：每次聚焦单张开发卡或单个技术尖刺；交付前运行 `./scripts/check.sh`（涉及数据库时加跑 `./scripts/test-dbs.sh`），缺失实机/容器环境如实标为「未验证」，绝不伪造输出、跳过门禁或删除失败样本。
-- **工作结束闭环**：每轮完成后更新 [docs/status.md](docs/status.md)（最新状态、实测证据、阻断项与下一步）；未经用户明确指令，不自行推送远端或执行发布动作。
+- **工作结束闭环**：每轮完成后在当前阶段计划文档（`plan-*.md`）更新完成状态、实测证据与阻断项；未经用户明确指令，不自行推送远端或执行发布动作。
+
+## Agent skills
+
+### Issue tracker
+
+Local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
