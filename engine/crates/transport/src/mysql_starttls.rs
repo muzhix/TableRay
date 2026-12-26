@@ -198,10 +198,10 @@ pub fn extract_first_san_from_der(der: &[u8]) -> Option<String> {
     let mut rest = &der[oid_pos + SAN_OID_TLV.len()..];
 
     // Optional critical BOOLEAN (tag 0x01)
-    if let Some((tag, _, after)) = read_tlv(rest) {
-        if tag == 0x01 {
-            rest = after;
-        }
+    if let Some((tag, _, after)) = read_tlv(rest)
+        && tag == 0x01
+    {
+        rest = after;
     }
 
     // Extension extnValue is an OCTET STRING (tag 0x04) wrapping a GeneralNames SEQUENCE (tag 0x30)
@@ -219,10 +219,10 @@ pub fn extract_first_san_from_der(der: &[u8]) -> Option<String> {
         match gn_tag {
             // [2] dNSName (IA5String)
             0x82 => {
-                if let Ok(dns) = std::str::from_utf8(gn_val) {
-                    if !dns.is_empty() {
-                        return Some(dns.to_owned());
-                    }
+                if let Ok(dns) = std::str::from_utf8(gn_val)
+                    && !dns.is_empty()
+                {
+                    return Some(dns.to_owned());
                 }
             }
             // [7] iPAddress (4 bytes IPv4 or 16 bytes IPv6)

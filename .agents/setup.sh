@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-RUST_VERSION="1.85.0"
+RUST_VERSION="1.101.0"
 CARGO_DENY_VERSION="0.22.3"
 DOCKER_DB_IMAGES=("mysql:8.4.4" "postgres:17.2")
 

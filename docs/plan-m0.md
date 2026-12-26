@@ -29,7 +29,7 @@
 |---|---|---|
 | 权威规范与协作规则 | `blueprint.md`、`DESIGN.md`、`dev-landing.md`、`GLOSSARY.md`、`AGENTS.md`、`docs/agents/*`、`docs/adr/0001–0004` | 增补 `.gitignore` 工程产物忽略规则；新建 `docs/ops/third-party-licenses.md`、`docs/acceptance/D00.md` 与 `docs/adr/0005–0009` |
 | 图标与品牌资产 | `icon/TableRay.icon/`、`icon/Classic.xcassets/`、`icon/TableRayUI.xcassets/`、`icon/Mark/` | 接入 `TableRay.xcodeproj` 主 target（`Bundle.main`），完成 `S1` 主图标方案判定与 `AppAssets.swift` 封装 |
-| 远程环境脚本 | `.agents/setup.sh`（锁定 Rust `1.85.0`、`cargo-deny 0.22.3`、预拉双库镜像） | 落地仓库根目录 `rust-toolchain.toml`、`engine/deny.toml`、`.swiftformat`、`.swiftlint.yml` 与全套 `scripts/*.sh` |
+| 远程环境脚本 | `.agents/setup.sh`（锁定 Rust `1.101.0`、`cargo-deny 0.22.3`、预拉双库镜像） | 落地仓库根目录 `rust-toolchain.toml`、`engine/deny.toml`、`.swiftformat`、`.swiftlint.yml` 与全套 `scripts/*.sh` |
 | Rust 核心引擎 | 尚未初始化 | 搭建 7-crate Workspace 最小骨架、`tableray-domain` 最小契约、`tableray-transport` 四档 `rustls`、`S3a/S3b` 双库尖刺与 `check-boundaries.sh` |
 | macOS 原生壳层 | 尚未初始化 | 搭建薄 `TableRay.xcodeproj` + 三渠道 `.xcconfig` + `Packages/TableRayApp` + `Packages/TableRayBridge` + `S1/S2/S4` 实机验证 |
 | 自动化 CI | 尚未初始化 | 落地 `.github/workflows/ci.yml`（`engine-linux` + `macos-app` 双轨门禁） |
@@ -96,7 +96,7 @@ flowchart LR
 #### 3.1.1 仓库级配置文件
 
 1. **`rust-toolchain.toml`**（仓库根目录）：
-   - 锁定 `channel = "1.85.0"`（Edition 2024）、`profile = "minimal"`；
+   - 锁定 `channel = "1.101.0"`（Edition 2024）、`profile = "minimal"`；
    - `components = ["rustfmt", "clippy"]`；
    - macOS 实机构建额外校验 `aarch64-apple-darwin` target（不把 macOS target 强塞进 `rust-toolchain.toml` 导致 Linux CI 无谓下载，而是在 `scripts/doctor.sh` 与 `scripts/gen-bindings.sh` 按宿主机平台校验）。
 2. **`engine/deny.toml`**（许可证与漏洞守卫）：
@@ -137,7 +137,7 @@ flowchart LR
 
 #### 3.2.1 Workspace 拓扑与锁定依赖
 
-在 `engine/Cargo.toml` 中声明 7 个成员 crate（`resolver = "2"`，全部采用 `edition = "2024"`、`rust-version = "1.85.0"`），遵循「骨架阶段不引入无调用方的外部依赖」原则，M0 实际引入以下在 M0 骨架与尖刺中**真实被调用**的依赖（其余如 `rusqlite`、`csv`、`sqlparser` 保留在 `dev-landing.md §2.2` 清单中，待 M1/M2/M3 对应模块启动时按锁定版本引入）：
+在 `engine/Cargo.toml` 中声明 7 个成员 crate（`resolver = "3"`，全部采用 `edition = "2024"`、`rust-version = "1.101.0"`），遵循「骨架阶段不引入无调用方的外部依赖」原则，M0 实际引入以下在 M0 骨架与尖刺中**真实被调用**的依赖（其余如 `rusqlite`、`csv`、`sqlparser` 保留在 `dev-landing.md §2.2` 清单中，待 M1/M2/M3 对应模块启动时按锁定版本引入）：
 
 | Crate | M0 角色与最小公开内容 | 允许的内部依赖 | 禁止依赖（CI 阻断） |
 |---|---|---|---|
@@ -414,7 +414,7 @@ apps/macos/
 
 | 风险 | 触发信号 | M0 内应对动作 |
 |---|---|---|
-| `uniffi 0.28.x` 在 Rust `1.85` / Edition 2024 或 Swift `6.0` 严格并发下产生编译警告或 `Sendable` 冲突 | `M0-07` 生成代码在 Swift 6 模式下报并发错误 | 在 `M0-07` 锁定兼容补丁版（或评估 `uniffi 0.29.x` 并同步更新 `dev-landing.md §2.2`），在 `TableRayBridge` 包配置最小显式 `@preconcurrency` 隔离，绝不放宽 `TableRayApp` 的 Swift 6 严格并发模式 |
+| `uniffi 0.28.x` 在 Rust `1.101.0` / Edition 2024 或 Swift `6.0` 严格并发下产生编译警告或 `Sendable` 冲突 | `M0-07` 生成代码在 Swift 6 模式下报并发错误 | 在 `M0-07` 锁定兼容补丁版（或评估 `uniffi 0.29.x` 并同步更新 `dev-landing.md §2.2`），在 `TableRayBridge` 包配置最小显式 `@preconcurrency` 隔离，绝不放宽 `TableRayApp` 的 Swift 6 严格并发模式 |
 | `mysql_async 0.34.x` 与 `tokio-postgres-rustls 0.13.x` 依赖不同主版本的 `rustls`（例如 `0.22` vs `0.23`）导致 `tableray-transport` 无法共用同一个 `ClientConfig` | `M0-03` / `M0-04` 编译报 `rustls` 类型不匹配 | 在 `M0-03` 落地前先用 `cargo tree -p rustls` 核对双驱动依赖的 `rustls` 主版本；必要时在 `dev-landing.md §2.2` 同步锁定相互兼容的驱动补丁版本（如 `mysql_async 0.35+`），确保 `tableray-transport` 只有单一 `rustls` 版本 |
 | CI `ubuntu-latest` 的 GitHub `services:` 容器默认未启用自定义 TLS 证书，导致 `S3a/S3b` 的 `VerifyFull`/`VerifyCA` 负例在 `services:` 模式难直接跑通 | `M0-09` CI 联调 TLS 用例失败 | `engine-linux` 轨道内直接使用 `scripts/dev-dbs.sh up`（`ubuntu-latest` 自带 Docker daemon）挂载 `fixtures/.generated/certs/` 启动带自定义证书的双库容器，或在 `services:` 之外单独跑 TLS 测试阶段，确保本地与 CI 测试语义 100% 一致 |
 | 缺少 macOS 实机导致 `S1/S2/S4` 暂挂 | 仅在 Linux 环境推进完 `M0-01`～`M0-05` | 在第 7 节台账如实标为「待 macOS 实机验证」，不越级开发 M1 UI，等实机完成 `M0-06`～`M0-08` 后再开启 M1 |
@@ -442,8 +442,9 @@ apps/macos/
 
 ### 7.2 实测环境与指标汇总
 
-- **Linux 引擎验证环境**：`Linux x86_64`（Ubuntu 24.04 DevBox），`rustc 1.85.0`（Edition 2024），`cargo 1.85.0`，`cargo-deny 0.22.3`，`Docker 29.10.0`（`mysql:8.4.4` + `postgres:17.2`）。
-- **macOS 实机验证环境**：`未验证（待 Apple Silicon macOS 15+ 实机运行 ./scripts/doctor.sh 填写）`。
+- **Linux 引擎验证环境（历史基线）**：`Linux x86_64`（Ubuntu 24.04 DevBox），`rustc 1.85.0`（Edition 2024），`cargo 1.85.0`，`cargo-deny 0.22.3`，`Docker 29.10.0`（`mysql:8.4.4` + `postgres:17.2`）。
+- **Rust `1.101.0` 升级复验环境（`2026-12-26`）**：Apple Silicon `arm64`（macOS `26.2`），`rustc 1.101.0 (4fe83d837 2026-12-22)`，`cargo 1.101.0`；已实测通过 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`./scripts/check-boundaries.sh`、`./scripts/gen-bindings.sh --check`（顺带修复 macOS Bash 3.2 空数组展开兼容性）、`cargo test --workspace`（14/14 通过）；`cargo deny check`（本机未安装 `cargo-deny`）与双库容器集成（`./scripts/test-dbs.sh`）在 `1.101.0` 上**未验证**。
+- **macOS 实机 UI/Xcode 验证环境**：`未验证（待补齐 cargo-deny 及 M0-06～M0-09 后填写完整 ./scripts/doctor.sh 与构建结果）`。
 - **尖刺实测关键指标**：
   - `S1` 主图标方案：`未验证（待 macOS 实机）`
   - `S2` 首批跨 FFI 耗时（目标 `P95 ≤ 40 ms`）：Rust 侧组批实测 **`P50 = 0.98 ms / P95 = 1.37 ms / Max = 2.42 ms`**（Release，20 轮，196 批/轮）；Swift 跨 FFI 解码 `未验证（待 macOS 实机）`
@@ -454,4 +455,4 @@ apps/macos/
 ### 7.3 当前阻断项与风险记录
 
 1. **M0 准出唯一环境阻断项**：本轮在 Linux x86_64 环境已将全部 Rust 引擎、双库 Docker 集成（`S3a`、`S3b`）、UniFFI Swift 绑定生成与漂移守卫、双轨 CI 及 `S2` Rust 侧基准 100% 跑通；进入 M1 前必须在 **Apple Silicon macOS 15+ 实机**依次补齐 `M0-06 (S1)` → `M0-07 Swift 端 (S2)` → `M0-08 (S4)` → `M0-09 (build-macos.sh)` 并落盘 `ADR-0005` / `ADR-0006` / `ADR-0009`。
-2. **工具链追踪项**：锁定 `rustc 1.85.0` 期间，`tokio-postgres 0.7.19` 传递依赖 `ctutils 0.4.2` 触发 `RUSTSEC-2026-0385`（修复版 `0.4.4+` 需 `rustc 1.87+`），且 `mysql_async 0.37+` 需 `rustc 1.88+`。已按 [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md) 与 [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md) 登记追踪，待后续统一升级 Rust 工具链至 `1.88+` 时一并清理。
+2. **工具链追踪项**：已于 `2026-12-26` 将项目锁定 Rust 工具链由 `1.85.0` 升级至 `1.101.0`（同步清理 Cargo 1.101 `unused_workspace_dependencies` 与 Clippy 1.101 `collapsible_if` 告警）；原受 `rustc 1.85.0` 约束的 `ctutils 0.4.2`（`RUSTSEC-2026-0385`）与 `mysql_async 0.36.2` 现已解除 MSRV 限制，留待后续专门依赖升级卡更新 `Cargo.lock` 并移除 `engine/deny.toml` 豁免。

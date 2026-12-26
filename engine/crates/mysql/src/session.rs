@@ -249,14 +249,14 @@ impl MySqlSession {
             }
         }
 
-        if partial_err.is_none() {
-            if let Err(err) = query_result.drop_result().await {
-                partial_err = Some(map_mysql_error(
-                    &err,
-                    ExecutionPhase::Stream,
-                    KnownEffect::Partial,
-                ));
-            }
+        if partial_err.is_none()
+            && let Err(err) = query_result.drop_result().await
+        {
+            partial_err = Some(map_mysql_error(
+                &err,
+                ExecutionPhase::Stream,
+                KnownEffect::Partial,
+            ));
         }
 
         Ok(MySqlMultiResult {

@@ -60,18 +60,18 @@ async fn main() {
 
     let mut failed = false;
 
-    if suite == "mysql" || suite == "all" {
-        if let Err(err) = mysql_s3a::run_mysql_s3a_suite(mysql_port, &cert_dir).await {
-            eprintln!("[S3a] FAIL: {err}");
-            failed = true;
-        }
+    if (suite == "mysql" || suite == "all")
+        && let Err(err) = mysql_s3a::run_mysql_s3a_suite(mysql_port, &cert_dir).await
+    {
+        eprintln!("[S3a] FAIL: {err}");
+        failed = true;
     }
 
-    if suite == "postgres" || suite == "all" {
-        if let Err(err) = postgres_s3b::run_postgres_s3b_suite(pg_port, &cert_dir).await {
-            eprintln!("[S3b] FAIL: {err}");
-            failed = true;
-        }
+    if (suite == "postgres" || suite == "all")
+        && let Err(err) = postgres_s3b::run_postgres_s3b_suite(pg_port, &cert_dir).await
+    {
+        eprintln!("[S3b] FAIL: {err}");
+        failed = true;
     }
 
     if failed {
@@ -82,10 +82,10 @@ async fn main() {
 fn parse_suite_arg(args: &[String]) -> String {
     let mut iter = args.iter().skip(1);
     while let Some(arg) = iter.next() {
-        if arg == "--suite" {
-            if let Some(val) = iter.next() {
-                return val.clone();
-            }
+        if arg == "--suite"
+            && let Some(val) = iter.next()
+        {
+            return val.clone();
         }
     }
     "smoke".to_owned()

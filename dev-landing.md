@@ -117,10 +117,10 @@ flowchart LR
 
 | 类别 | 选型与锁定版本 | 选用原因与约束 |
 |---|---|---|
-| 工具链与版本 | **Rust `1.85.0`（Edition 2024）**，`rust-toolchain.toml` 锁定 | 稳定支持异步 trait、严格借用检查与现代标准库；全员/CI 零漂移 |
+| 工具链与版本 | **Rust `1.101.0`（Edition 2024）**，`rust-toolchain.toml` 锁定 | 稳定支持异步 trait、严格借用检查与现代标准库；全员/CI 零漂移 |
 | 异步运行时 | **`tokio` `1.43.x`**（`rt-multi-thread`, `net`, `time`, `sync`, `fs`） | 成熟的多线程异步调度与背压通道（`mpsc` 有界队列） |
 | FFI 绑定 | **`uniffi` `0.28.x`**（proc-macro 模式 + `uniffi-bindgen`） | 自动生成类型安全 Swift 6 绑定与 `Sendable` 契约，支持 `async` 回调，省去手写 C ABI 内存风险；仅当 `S2` 实测证明序列化成主瓶颈时才对热点批次引入局部字节缓冲 |
-| MySQL 驱动 | **`mysql_async` `0.36.x`**（`minimal-rust` + `rustls-tls` + `ring` + `tls12`） | 纯 Rust TLS 校验（共用 `rustls 0.23` 精确落地四档 `tls_policy` 并支持 `disable_built_in_roots`；兼容锁定 Rust `1.85.0`，`0.37.x` 依赖 Rust `1.88+` 暂不升级），原生支持流式 `QueryResult` 与多结果集；`S3a` 实测 MySQL 8.4 认证、取消与精度 |
+| MySQL 驱动 | **`mysql_async` `0.36.x`**（`minimal-rust` + `rustls-tls` + `ring` + `tls12`） | 纯 Rust TLS 校验（共用 `rustls 0.23` 精确落地四档 `tls_policy` 并支持 `disable_built_in_roots`；`S3a` 已在 `0.36.x` 实测通过并锁定，`0.37.x` 待后续按需评估升级），原生支持流式 `QueryResult` 与多结果集；`S3a` 实测 MySQL 8.4 认证、取消与精度 |
 | PostgreSQL 驱动 | **`tokio-postgres` `0.7.x`** + **`tokio-postgres-rustls` `0.13.x`**（共用 `rustls` `0.23.x`） | 细粒度控制流式 `RowStream`、动态未知 OID 原始字节解码、协议级 `CancelToken`、事务中止态（`InTransactionAborted`）与共用四档 `rustls` 校验；`S3b` 实测 PostgreSQL 17 全特性 |
 | 本地状态库 | **`rusqlite` `0.33.x`**（`bundled` SQLite `3.47+`） | 零外部系统 SQLite 版本差异，同步短事务由专用阻塞线程池/单写通道托管，易于管控 WAL 与 `PRAGMA user_version` |
 | SQL 词法与切分 | 自研确定性双引擎词法切分器（MySQL 8.4 + PostgreSQL 17）+ **`sqlparser` `0.53.x`**（辅助只读解析） | 严格处理引号、反斜杠、PostgreSQL 美元引号（`$$...$$`）与嵌套块注释及多字节 UTF-8 偏移，不可确认边界时停拆提示选区（`蓝图 §5.2`） |
@@ -518,7 +518,7 @@ apps/macos/Packages/TableRayApp/
 |---|---|---|
 | macOS | `15.0+`（Apple Silicon） | 运行、签名与 UI 实机验证环境 |
 | Xcode / Swift | Xcode `16.2+`（双外观 `.icon` 需 `26+`），Swift `6.0` | 由 `scripts/doctor.sh` 检测并输出主图标方案建议 |
-| Rust / Cargo | `1.85.0`（`rust-toolchain.toml` 锁定） | 附带 `rustfmt`、`clippy`、`aarch64-apple-darwin` target |
+| Rust / Cargo | `1.101.0`（`rust-toolchain.toml` 锁定） | 附带 `rustfmt`、`clippy`、`aarch64-apple-darwin` target |
 | Docker / OrbStack | 任意稳定版 + 镜像 `mysql:8.4.4` & `postgres:17.2` | 仅用于 `test-dbs.sh` 与基准测试 |
 | 质量工具 | `cargo-deny`、`swiftformat`、`swiftlint` | 由 `scripts/doctor.sh` 校验版本 |
 

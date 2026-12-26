@@ -37,4 +37,4 @@
 
 | Advisory ID | 受影响传递依赖 | 状态与退出条件 |
 |---|---|---|
-| `RUSTSEC-2026-0385` | `ctutils 0.4.2`（经 `tokio-postgres 0.7.19 → postgres-protocol 0.6.13 → digest 0.11`） | 已在 `engine/deny.toml` 显式登记带原因豁免；`ctutils >= 0.4.4` 要求 `rustc 1.87+` 而当前锁定 `rustc 1.85.0`；详见 [ADR-0008](../adr/0008-postgres-17-driver-and-extended-query.md)，下次工具链升至 `rustc 1.88+` 时同步升级并移除豁免。 |
+| `RUSTSEC-2026-0385` | `ctutils 0.4.2`（经 `tokio-postgres 0.7.19 → postgres-protocol 0.6.13 → digest 0.11`） | 已在 `engine/deny.toml` 显式登记带原因豁免；初建时受 `rustc 1.85.0` MSRV 约束（`ctutils >= 0.4.4` 要求 `rustc 1.87+`），现工具链已升至 `rustc 1.101.0`，待后续更新 `Cargo.lock` 升级 `ctutils` 时同步移除豁免（详见 [ADR-0008](../adr/0008-postgres-17-driver-and-extended-query.md)）。 |

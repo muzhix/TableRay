@@ -21,4 +21,4 @@ tableray-postgres.workspace = true
 tableray-runtime.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-uniffi = { version = "0.28", features = ["cli", "tokio"] }
+uniffi = { workspace = true, features = ["cli"] }

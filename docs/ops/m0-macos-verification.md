@@ -45,7 +45,7 @@ git pull --ff-only origin main
    xcodebuild -version
    swift --version
    ```
-2. **Rust `1.85.0` 与 `aarch64-apple-darwin` target**（仓库根目录已含 `rust-toolchain.toml`，`rustup` 会自动识别）：
+2. **Rust `1.101.0` 与 `aarch64-apple-darwin` target**（仓库根目录已含 `rust-toolchain.toml`，`rustup` 会自动识别）：
    ```bash
    rustup show
    rustup target add aarch64-apple-darwin
@@ -79,7 +79,7 @@ git pull --ff-only origin main
 ```
 
 **验收要点**：
-- 输出 `Apple Silicon arm64 host detected`、`Pinned Rust 1.85.0 active`、`aarch64-apple-darwin target installed`、`cargo-deny installed (cargo-deny 0.22.3)`；
+- 输出 `Apple Silicon arm64 host detected`、`Pinned Rust 1.101.0 active`、`aarch64-apple-darwin target installed`、`cargo-deny installed (cargo-deny 0.22.3)`；
 - 输出本机 Xcode / Swift / `swiftformat` / `swiftlint` 版本，以及 `icon/` 7 项资产全部 `[OK]`；
 - 记录 Xcode 主版本对应的 `S1` 建议（Xcode 26+ 优先验证 `icon/TableRay.icon`，Xcode 16.x 提前准备 `icon/Classic.xcassets` 兜底）；
 - 末尾显示 `doctor.sh completed with 0 blocking issues.`。
@@ -185,7 +185,7 @@ gh run list --limit 5
 1. **`xcodebuild: error: tool 'xcodebuild' requires Xcode, but active developer directory '/Library/Developer/CommandLineTools' is a command line tools instance`**
    - 执行 `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`，再重跑 `./scripts/doctor.sh` 与 `./scripts/gen-bindings.sh`。
 2. **`aarch64-apple-darwin` target 缺失导致 `./scripts/gen-bindings.sh` 失败**
-   - 执行 `rustup target add aarch64-apple-darwin`（确保针对锁定工具链 `1.85.0` 安装）。
+   - 执行 `rustup target add aarch64-apple-darwin`（确保针对锁定工具链 `1.101.0` 安装）。
 3. **本机 `13306` 或 `15432` 端口已被其他服务占用**
    - 可在启停与测试时通过环境变量临时覆盖端口：
      ```bash
@@ -208,7 +208,7 @@ gh run list --limit 5
 - **macOS 实机验证环境**：
   - 芯片与系统：Apple M_ / macOS 15.x (`uname -m`: arm64)
   - Xcode / Swift：Xcode __.__ / Swift 6.__
-  - Rust / cargo-deny：rustc 1.85.0 / cargo-deny 0.22.3
+  - Rust / cargo-deny：rustc 1.101.0 / cargo-deny 0.22.3
   - 容器环境：OrbStack / Docker Desktop __.__
 - **第一波本地复验结果**：
   - `./scripts/doctor.sh`：通过 / 失败（附说明）

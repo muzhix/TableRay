@@ -33,16 +33,16 @@ else
   check_warn "Unsupported host OS: $OS_NAME"
 fi
 
-tr_section "Rust Toolchain (Pinned 1.85.0 / Edition 2024)"
+tr_section "Rust Toolchain (Pinned 1.101.0 / Edition 2024)"
 if tr_has_cmd rustc && tr_has_cmd cargo; then
   RUSTC_VER="$(rustc --version)"
   CARGO_VER="$(cargo --version)"
   printf '  rustc: %s\n' "$RUSTC_VER"
   printf '  cargo: %s\n' "$CARGO_VER"
-  if [[ "$RUSTC_VER" == *"1.85.0"* ]]; then
-    check_pass "Pinned Rust 1.85.0 active"
+  if [[ "$RUSTC_VER" == *"1.101.0"* ]]; then
+    check_pass "Pinned Rust 1.101.0 active"
   else
-    check_fail "Expected Rust 1.85.0 (rust-toolchain.toml), found: $RUSTC_VER"
+    check_fail "Expected Rust 1.101.0 (rust-toolchain.toml), found: $RUSTC_VER"
   fi
 else
   check_fail "rustc/cargo not found"
