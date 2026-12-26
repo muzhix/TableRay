@@ -1,0 +1,21 @@
+{
+  "images": [
+    {
+      "filename": "TableRayBusyTemplate.png",
+      "idiom": "mac",
+      "scale": "1x"
+    },
+    {
+      "filename": "TableRayBusyTemplate@2x.png",
+      "idiom": "mac",
+      "scale": "2x"
+    }
+  ],
+  "properties": {
+    "template-rendering-intent": "template"
+  },
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

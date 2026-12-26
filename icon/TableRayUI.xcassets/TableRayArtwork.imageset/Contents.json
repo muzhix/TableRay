@@ -1,0 +1,40 @@
+{
+  "images": [
+    {
+      "idiom": "mac",
+      "filename": "TableRay-Light.png",
+      "scale": "1x"
+    },
+    {
+      "idiom": "mac",
+      "filename": "TableRay-Light@2x.png",
+      "scale": "2x"
+    },
+    {
+      "idiom": "mac",
+      "filename": "TableRay-Dark.png",
+      "scale": "1x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    },
+    {
+      "idiom": "mac",
+      "filename": "TableRay-Dark@2x.png",
+      "scale": "2x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "images": [
+    {
+      "filename": "TableRayMenuTemplate.png",
+      "idiom": "mac",
+      "scale": "1x"
+    },
+    {
+      "filename": "TableRayMenuTemplate@2x.png",
+      "idiom": "mac",
+      "scale": "2x"
+    }
+  ],
+  "properties": {
+    "template-rendering-intent": "template"
+  },
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

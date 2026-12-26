@@ -1,0 +1,26 @@
+# TableRay Agent 协作约定
+
+## 文档权威与同步
+
+权威顺序：`blueprint.md > DESIGN.md > dev-landing.md > plan-*.md > code`。
+改动产品语义或契约前，先同步上游文档与对应 `docs/adr/`，再改代码；改动技术选型、目录或依赖拓扑前，先同步 `dev-landing.md`。
+
+## 上下文指针（按分支按需读取）
+
+- **当前进度与下一任务**：开工前先读 [docs/status.md](docs/status.md)。
+- **产品语义、状态机、数据与服务契约、里程碑验收**：读 [blueprint.md](blueprint.md)。
+- **统一领域术语与禁用同义词**：命名代码、文档或接口前读 [GLOSSARY.md](GLOSSARY.md)。
+- **品牌、图标资产（`icon/`）、语义色、快捷键、IME、菜单栏与 UI 文案**：读 [DESIGN.md](DESIGN.md)。
+- **技术栈版本、目录结构、Crate DAG、脚本入口与 M0–M6 工程方案**：读 [dev-landing.md](dev-landing.md)。
+- **不可逆架构决策**：涉及并发复核、待核实门控、UniFFI 事件/批次、薄壳 SwiftPM 架构时读 [docs/adr/](docs/adr/)。
+- **修改 Rust 核心引擎、驱动、传输层、SQLite 迁移或 UniFFI**：读 [docs/agents/rust-engine.md](docs/agents/rust-engine.md)。
+- **修改 macOS 壳层、SwiftUI/AppKit 视图、`icon/`、菜单栏或 SwiftLint 规则**：读 [docs/agents/macos-app.md](docs/agents/macos-app.md)。
+- **编写测试、执行 `M0` 技术尖刺、运行双库故障注入或评审变更**：读 [docs/agents/verification.md](docs/agents/verification.md)。
+
+## 全局硬护栏
+
+- **品牌与身份**：品牌固定写 `TableRay`；一切展示、草稿、比较与提交计划必须绑定完整 `ObjectIdentity`（含 PostgreSQL 可选 `schema`），凭 `config_revision` / `snapshot_revision` 校验一致性。
+- **数据保真与写入安全**：写入语句与并发复核只基于原始 `TypedValue`，绝不由格式化显示文本反推；图形修改先本地暂存再经带环境名的显式提交，`⌘S` 仅保存本地文件或草稿；未知提交进入持久化 `VerificationItem`，绝不自动重放。
+- **测试数据隔离**：所有开发、测试与基准仅使用 `fixtures/` 合成数据及本机 Docker 临时容器（`mysql:8.4.4` / `postgres:17.2`），严禁访问个人数据库、读取个人 Keychain，也严禁将真实凭据、真实截图或 `.gitignore` 中的 `TableRay-Light-Dark/` 原包纳入代码或提交。
+- **诚实交付**：每次聚焦单张开发卡或单个技术尖刺；交付前运行 `./scripts/check.sh`（涉及数据库时加跑 `./scripts/test-dbs.sh`），缺失实机/容器环境如实标为「未验证」，绝不伪造输出、跳过门禁或删除失败样本。
+- **工作结束闭环**：每轮完成后更新 [docs/status.md](docs/status.md)（最新状态、实测证据、阻断项与下一步）；未经用户明确指令，不自行推送远端或执行发布动作。
