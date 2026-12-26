@@ -1,0 +1,94 @@
+name: TableRay Dual-Track CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine-linux:
+    name: Engine Linux (Rust + Dual-DB S3a/S3b)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Install pinned cargo-deny
+        run: |
+          CARGO_DENY_VERSION="0.22.3"
+          TMPDIR="$(mktemp -d)"
+          curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" | tar -xz -C "$TMPDIR"
+          install -m 0755 "$TMPDIR/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
+          rm -rf "$TMPDIR"
+
+      - name: Environment diagnostics
+        run: ./scripts/doctor.sh
+
+      - name: Run authoritative engine gate
+        run: ./scripts/check.sh --engine-only
+
+      - name: Start pinned MySQL 8.4.4 & PostgreSQL 17.2 TLS containers
+        run: ./scripts/dev-dbs.sh up
+
+      - name: Run live dual-engine acceptance suite (S3a + S3b)
+        run: ./scripts/test-dbs.sh --all
+
+      - name: Run S2 Rust-side synthetic batch smoke benchmark
+        run: cargo run --manifest-path engine/Cargo.toml -p tableray-acceptance -- --suite s2-rust
+
+      - name: Tear down ephemeral test containers
+        if: always()
+        run: ./scripts/dev-dbs.sh down
+
+  macos-app:
+    name: macOS App (Apple Silicon Swift + XCFramework)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & arm64 target
+        uses: dtolnay/rust-toolchain@master
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Install quality tools (cargo-deny, swiftformat, swiftlint)
+        run: |
+          CARGO_DENY_VERSION="0.22.3"
+          TMPDIR="$(mktemp -d)"
+          curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-aarch64-apple-darwin.tar.gz" | tar -xz -C "$TMPDIR"
+          install -m 0755 "$TMPDIR/cargo-deny-${CARGO_DENY_VERSION}-aarch64-apple-darwin/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
+          rm -rf "$TMPDIR"
+          brew install swiftformat swiftlint
+
+      - name: Environment diagnostics
+        run: ./scripts/doctor.sh
+
+      - name: Verify UniFFI binding drift & Rust checks
+        run: ./scripts/check.sh --engine-only
+
+      - name: Run Swift lint, unit tests, and macOS build (when TableRay.xcodeproj is present)
+        run: |
+          if [[ -d "apps/macos/TableRay.xcodeproj" ]]; then
+            ./scripts/check.sh
+            ./scripts/build-macos.sh
+          else
+            echo "::warning::apps/macos/TableRay.xcodeproj not yet created (pending M0-06 on Apple Silicon macOS); Swift/Xcode build stage deferred."
+          fi

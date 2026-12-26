@@ -11,7 +11,7 @@
 | **依据文档** | [blueprint.md](../blueprint.md)（V1.2） · [DESIGN.md](../DESIGN.md)（V1.1） · [dev-landing.md](../dev-landing.md)（V1.2） · [GLOSSARY.md](../GLOSSARY.md) · [AGENTS.md](../AGENTS.md) |
 | **关联 ADR** | [ADR-0001](adr/0001-row-level-loaded-column-conflict-verification.md) · [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) |
 | **参考工时** | `20～35 h`（双引擎基线，按单人 + AI 协作口径估算） |
-| **阶段状态** | `未开始（待执行 M0-01）` |
+| **阶段状态** | `进行中（Linux 引擎与双库轨道 M0-01～M0-05 及 M0-07/M0-09 引擎侧已通过；待 Apple Silicon macOS 实机完成 M0-06/S1、M0-07 Swift 端/S2、M0-08/S4 与 macOS 构建）` |
 
 > 本文档受 `AGENTS.md` 约束，既是 M0 的详细技术方案，也是本阶段的动态执行台账；每完成一张开发卡或尖刺，须在本文件第 7 节同步更新完成状态、实测证据、ADR 链接与阻断项。
 
@@ -430,27 +430,28 @@ apps/macos/
 
 | 卡号 | 任务名称 | 状态 | 完成日期 | 关键产出 / ADR | 实测命令与结果摘要 | 阻断项 / 备注 |
 |---|---|---|---|---|---|---|
-| `M0-01` | 工具链锁定与 `doctor.sh` | `待开始` | — | — | — | 下一张待执行卡 |
-| `M0-02` | Rust 7-Crate 骨架与边界守卫 | `待开始` | — | — | — | 依赖 M0-01 |
-| `M0-03` | 双库 Docker 基座与共用 `rustls` | `待开始` | — | — | — | 依赖 M0-02 |
-| `M0-04` | `S3a` MySQL 8.4.4 驱动尖刺 | `待开始` | — | 拟落 `docs/adr/0007-*.md` | — | 依赖 M0-03 |
-| `M0-05` | `S3b` PostgreSQL 17.2 驱动尖刺 | `待开始` | — | 拟落 `docs/adr/0008-*.md` | — | 依赖 M0-03 |
-| `M0-06` | `D00d` + `S1` macOS 薄壳与主图标尖刺 | `待开始` | — | 拟落 `docs/adr/0005-*.md` | — | 需 Apple Silicon macOS 15+ 实机 |
-| `M0-07` | `D00e` + `S2` UniFFI 绑定与宽表批次尖刺 | `待开始` | — | 拟落 `docs/adr/0006-*.md` | — | Swift 端实测需 macOS 实机 |
-| `M0-08` | `S4` `NSTableView` 200 列滚动尖刺 | `待开始` | — | 拟落 `docs/adr/0009-*.md` | — | 需 Apple Silicon macOS 15+ 实机 |
-| `M0-09` | 统一 `check.sh`、双轨 CI 与 `D00` 收口 | `待开始` | — | 拟落 `docs/acceptance/D00.md` | — | 依赖 M0-04/05/07/08 |
+| `M0-01` | 工具链锁定与 `doctor.sh` | `已完成` | `2026-12-26` | `rust-toolchain.toml`、`engine/deny.toml`、`.swiftformat`、`.swiftlint.yml`、`scripts/lib.sh`、`scripts/doctor.sh`（commit `4e01639`） | `./scripts/doctor.sh` 0 blocking issues（Linux 引擎环境就绪，macOS/Xcode 标 N/A） | 无 |
+| `M0-02` | Rust 7-Crate 骨架与边界守卫 | `已完成` | `2026-12-26` | `engine/` 7-crate 骨架、`tableray-domain` 契约与单测、`scripts/check-boundaries.sh`（commit `88c3ade`） | `fmt` / `clippy -D warnings` / `cargo test` / `cargo-deny` / `check-boundaries.sh` 全绿 | 无 |
+| `M0-03` | 双库 Docker 基座与共用 `rustls` | `已完成` | `2026-12-26` | `fixtures/m0/*`、`scripts/dev-dbs.sh`、`scripts/test-dbs.sh`、`tableray-transport` 四档 `rustls`（commit `d9c73a8`） | `./scripts/dev-dbs.sh up` 启动 `mysql:8.4.4` + `postgres:17.2` TLS 容器成功，`cargo-deny` 与单测全绿 | 无 |
+| `M0-04` | `S3a` MySQL 8.4.4 驱动尖刺 | `已完成` | `2026-12-26` | `tableray-mysql`、`mysql_starttls.rs`、`mysql_s3a.rs`、[ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md)（commit `06ed116`） | `./scripts/test-dbs.sh --mysql` 5/5 矩阵全部通过（`1.08s`，含四档 TLS 6 组正反例、精度/多结果集部分失败、`KILL QUERY` 20 轮、`ReadOnlyGuard` 1792） | 无（已同步 `dev-landing.md` 锁定 `mysql_async 0.36.x`） |
+| `M0-05` | `S3b` PostgreSQL 17.2 驱动尖刺 | `已完成` | `2026-12-26` | `tableray-postgres`、`postgres_s3b.rs`、[ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md)（commit `988788d`） | `./scripts/test-dbs.sh --pg` 5/5 矩阵全部通过（`2.71s`，含四档 TLS 6 组、Extended Query + 未知 OID、`CancelToken` 20 轮 + `pg_cancel_backend`、`InTransactionAborted 25P02`、`ReadOnlyGuard 25006`） | `RUSTSEC-2026-0385`（`ctutils 0.4.2`）受 `rustc 1.85.0` MSRV 约束，已在 `engine/deny.toml` 与 `ADR-0008` 显式登记追踪 |
+| `M0-06` | `D00d` + `S1` macOS 薄壳与主图标尖刺 | `未验证（待 macOS 实机）` | — | 拟落 `apps/macos/TableRay.xcodeproj`、`TableRayApp`、`docs/adr/0005-*.md` | — | **阻断**：当前环境为 Linux x86_64，需 Apple Silicon macOS 15+ 与 Xcode 实机创建 `.xcodeproj` 并实测 `icon/TableRay.icon` |
+| `M0-07` | `D00e` + `S2` UniFFI 绑定与宽表批次尖刺 | `部分完成（Rust/绑定已完成；Swift 实机待验）` | `2026-12-26` | `tableray-ffi` UniFFI v1、`SyntheticStreamRegistry`、`scripts/gen-bindings.sh`、`Packages/TableRayBridge/`、`s2_bench.rs`（commit `2fcb324`） | `./scripts/gen-bindings.sh --check` 零漂移；`--suite s2-rust` Release 首批 Rust 侧 `P50=0.98ms / P95=1.37ms`（20 轮） | **阻断**：需 macOS 实机编译 `TableRayCoreFFI.xcframework` 并实测 Swift 侧跨 FFI 解码 `P95 ≤ 40ms` 与零泄漏，随后落盘 `docs/adr/0006-*.md` |
+| `M0-08` | `S4` `NSTableView` 200 列滚动尖刺 | `未验证（待 macOS 实机）` | — | 拟落 `docs/adr/0009-*.md` | — | **阻断**：需 Apple Silicon macOS 15+ 实机运行 AppKit `NSTableView` 60 Hz 30 s 滚动采样 |
+| `M0-09` | 统一 `check.sh`、双轨 CI 与 `D00` 收口 | `部分完成（Linux 轨道完成；macOS 轨道待验）` | `2026-12-26` | `scripts/check.sh`、`scripts/build-macos.sh`、`.github/workflows/ci.yml`、[third-party-licenses.md](ops/third-party-licenses.md)、[D00.md](acceptance/D00.md) | `./scripts/check.sh`（引擎全绿）与 `./scripts/test-dbs.sh --all` 全绿 | 待 macOS 实机跑通完整 `check.sh`、`build-macos.sh` 及 `macos-app` CI 轨道 |
 
-### 7.2 实测环境与指标汇总（待填入）
+### 7.2 实测环境与指标汇总
 
-- **Linux 引擎验证环境**：待 `M0-01` 执行 `./scripts/doctor.sh` 填写。
-- **macOS 实机验证环境**：待 `M0-06` 执行 `./scripts/doctor.sh` 填写（芯片、macOS 版本、Xcode 版本、Swift 版本）。
+- **Linux 引擎验证环境**：`Linux x86_64`（Ubuntu 24.04 DevBox），`rustc 1.85.0`（Edition 2024），`cargo 1.85.0`，`cargo-deny 0.22.3`，`Docker 29.10.0`（`mysql:8.4.4` + `postgres:17.2`）。
+- **macOS 实机验证环境**：`未验证（待 Apple Silicon macOS 15+ 实机运行 ./scripts/doctor.sh 填写）`。
 - **尖刺实测关键指标**：
-  - `S1` 主图标方案：`未验证`
-  - `S2` 首批跨 FFI 耗时（目标 `P95 ≤ 40 ms`）：`未验证`
-  - `S3a` MySQL 8.4.4 矩阵通过率：`未验证`
-  - `S3b` PostgreSQL 17.2 矩阵通过率：`未验证`
-  - `S4` `NSTableView` 60 Hz 30 s 滚动帧耗时（目标 `P95 ≤ 20 ms`，最大停顿 `≤ 100 ms`）：`未验证`
+  - `S1` 主图标方案：`未验证（待 macOS 实机）`
+  - `S2` 首批跨 FFI 耗时（目标 `P95 ≤ 40 ms`）：Rust 侧组批实测 **`P50 = 0.98 ms / P95 = 1.37 ms / Max = 2.42 ms`**（Release，20 轮，196 批/轮）；Swift 跨 FFI 解码 `未验证（待 macOS 实机）`
+  - `S3a` MySQL 8.4.4 矩阵通过率：**`5/5 (100%)`**（`1.08s`，见 [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md)）
+  - `S3b` PostgreSQL 17.2 矩阵通过率：**`5/5 (100%)`**（`2.71s`，见 [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md)）
+  - `S4` `NSTableView` 60 Hz 30 s 滚动帧耗时（目标 `P95 ≤ 20 ms`，最大停顿 `≤ 100 ms`）：`未验证（待 macOS 实机）`
 
 ### 7.3 当前阻断项与风险记录
 
-- 暂无代码阻断项；待按序启动 `M0-01`（建议先在当前 Linux + Docker 环境连续推进 `M0-01`～`M0-05`，再在 Apple Silicon macOS 实机闭环 `M0-06`～`M0-09`）。
+1. **M0 准出唯一环境阻断项**：本轮在 Linux x86_64 环境已将全部 Rust 引擎、双库 Docker 集成（`S3a`、`S3b`）、UniFFI Swift 绑定生成与漂移守卫、双轨 CI 及 `S2` Rust 侧基准 100% 跑通；进入 M1 前必须在 **Apple Silicon macOS 15+ 实机**依次补齐 `M0-06 (S1)` → `M0-07 Swift 端 (S2)` → `M0-08 (S4)` → `M0-09 (build-macos.sh)` 并落盘 `ADR-0005` / `ADR-0006` / `ADR-0009`。
+2. **工具链追踪项**：锁定 `rustc 1.85.0` 期间，`tokio-postgres 0.7.19` 传递依赖 `ctutils 0.4.2` 触发 `RUSTSEC-2026-0385`（修复版 `0.4.4+` 需 `rustc 1.87+`），且 `mysql_async 0.37+` 需 `rustc 1.88+`。已按 [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md) 与 [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md) 登记追踪，待后续统一升级 Rust 工具链至 `1.88+` 时一并清理。
