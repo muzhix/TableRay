@@ -1,0 +1,43 @@
+# cargo-deny configuration for TableRay core engine
+# Enforces commercial-safe permissive licenses, zero GPL/AGPL, and rustls-only TLS.
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+version = 2
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "BSL-1.0",
+    "CC0-1.0",
+]
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+deny = [
+    # Enforce pure-Rust rustls across both MySQL and PostgreSQL drivers
+    { name = "openssl-sys", reason = "TableRay standardizes on rustls via tableray-transport; OpenSSL is forbidden" },
+    { name = "native-tls", reason = "TableRay standardizes on rustls via tableray-transport; native-tls is forbidden" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

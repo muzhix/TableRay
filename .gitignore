@@ -1,2 +1,18 @@
 TableRay-Light-Dark/
 .DS_Store
+
+# Rust build artifacts
+/engine/target/
+
+# macOS / SwiftPM / Xcode build artifacts
+apps/macos/.build/
+apps/macos/Packages/*/.build/
+apps/macos/Packages/TableRayBridge/Binaries/*.xcframework/
+apps/macos/build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Local scratch and generated test fixtures (certs, temp DB volumes)
+.scratch/
+fixtures/.generated/

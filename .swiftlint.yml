@@ -1,0 +1,56 @@
+# TableRay SwiftLint configuration + DESIGN.md automated design guards
+
+included:
+  - apps/macos/TableRayShell
+  - apps/macos/Packages/TableRayApp/Sources
+  - apps/macos/Packages/TableRayApp/Tests
+
+excluded:
+  - apps/macos/Packages/TableRayBridge/Sources/TableRayBridge/Generated
+  - apps/macos/Packages/TableRayBridge/Binaries
+  - apps/macos/build
+  - apps/macos/.build
+
+disabled_rules:
+  - trailing_comma
+
+line_length:
+  warning: 120
+  error: 140
+  ignores_comments: true
+  ignores_urls: true
+
+custom_rules:
+  no_raw_color_literals:
+    name: "No Raw Color Literals (DESIGN.md §3.1)"
+    regex: '(Color\s*\(\s*(red|hex|#|\.sRGB)|NSColor\s*\(\s*(calibratedRed|srgbRed|deviceRed|red):)'
+    match_kinds:
+      - identifier
+      - keyword
+    excluded:
+      - ".*/DesignSystem/.*"
+      - ".*/Tests/.*"
+    message: "Business views must use macOS system semantic colors via DesignSystem tokens, never raw RGB/Hex literals."
+    severity: error
+
+  no_cmd_s_for_db_commit:
+    name: "No Cmd+S for DB Commit (DESIGN.md §6.1)"
+    regex: '(\.keyboardShortcut\s*\(\s*"s"\s*,\s*modifiers:\s*\.command\s*\).*(commit|apply|submit|execute|write)|(commit|apply|submit|execute|write).*\.keyboardShortcut\s*\(\s*"s"\s*,\s*modifiers:\s*\.command\s*\))'
+    message: "⌘S is strictly reserved for saving local files or local drafts; database writes require an explicit environment-named commit action."
+    severity: error
+
+  no_direct_dock_icon_override:
+    name: "No Direct Dock Icon Override (DESIGN.md §2.2)"
+    regex: '(NSApp|NSApplication\.shared)\.applicationIconImage\s*='
+    excluded:
+      - ".*/App/TableRayDockAppearance\\.swift"
+    message: "Only App/TableRayDockAppearance.swift (when Classic.xcassets fallback is selected) may assign applicationIconImage."
+    severity: error
+
+  no_sensitive_menubar_interpolation:
+    name: "No Sensitive Data in MenuBar (DESIGN.md §7)"
+    included:
+      - ".*/MenuBar/.*"
+    regex: '\\\([^)]*(host|port|database|schema|table|sql|credential|password|secret)[^)]*\)'
+    message: "MenuBar titles, tooltips, and accessibility labels must never expose hosts, databases, tables, SQL, or credentials."
+    severity: error

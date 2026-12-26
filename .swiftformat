@@ -1,0 +1,11 @@
+--swiftversion 6.0
+--indent 4
+--indentcase false
+--trimwhitespace always
+--maxwidth 120
+--wraparguments before-first
+--wrapparameters before-first
+--wrapcollections before-first
+--importgrouping testable-bottom
+--exclude apps/macos/Packages/TableRayBridge/Sources/TableRayBridge/Generated
+--exclude apps/macos/Packages/TableRayBridge/Binaries
