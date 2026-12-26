@@ -482,8 +482,6 @@ async fn run_session_actor(
                 let mut sink = BoundedChannelSink::new(batch_tx, Arc::clone(&run));
                 let exec_res = sess.execute_streaming(&sql, limits, &mut sink).await;
                 let rows_forwarded = sink.rows_forwarded();
-                // Drop sink immediately so batch_rx sees EOF.
-                drop(sink);
                 run.set_cancel_handle(None);
 
                 let (terminal_state, terminal_rows, terminal_msg, terminal_err, need_rebuild) =
@@ -555,6 +553,7 @@ async fn run_session_actor(
                 }
 
                 clear_run_guards(&active_run, &busy, &dispatch_frozen);
+                drop(sink);
 
                 if let Some(err) = terminal_err {
                     run.emit_failed(terminal_rows, err);

@@ -2,6 +2,7 @@
 
 mod d02_boundary;
 mod d04_cancel;
+mod d05_bench;
 mod mysql_s3a;
 mod postgres_s3b;
 mod s2_bench;
@@ -87,6 +88,47 @@ async fn main() {
         && let Err(err) = d04_cancel::run_d04_cancel_suite(mysql_port, pg_port, &cert_dir).await
     {
         eprintln!("[D04] FAIL: {err}");
+        failed = true;
+    }
+
+    if suite == "d05-export-1m"
+        && let Err(err) =
+            d05_bench::run_d05_export_1m_suite(None, mysql_port, pg_port, &cert_dir).await
+    {
+        eprintln!("[D05-Export-1M] FAIL: {err}");
+        failed = true;
+    }
+
+    if suite == "d05-export-1m-mysql"
+        && let Err(err) = d05_bench::run_d05_export_1m_suite(
+            Some(tableray_domain::Dialect::MySql84),
+            mysql_port,
+            pg_port,
+            &cert_dir,
+        )
+        .await
+    {
+        eprintln!("[D05-Export-1M/MySQL] FAIL: {err}");
+        failed = true;
+    }
+
+    if suite == "d05-export-1m-pg"
+        && let Err(err) = d05_bench::run_d05_export_1m_suite(
+            Some(tableray_domain::Dialect::Postgres17),
+            mysql_port,
+            pg_port,
+            &cert_dir,
+        )
+        .await
+    {
+        eprintln!("[D05-Export-1M/PG] FAIL: {err}");
+        failed = true;
+    }
+
+    if suite == "d05-wide"
+        && let Err(err) = d05_bench::run_d05_wide_suite(mysql_port, pg_port, &cert_dir).await
+    {
+        eprintln!("[D05-Wide] FAIL: {err}");
         failed = true;
     }
 

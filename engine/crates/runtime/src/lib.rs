@@ -6,10 +6,12 @@
 pub(crate) mod query;
 pub(crate) mod session;
 pub(crate) mod synthetic_stream;
+pub(crate) mod transfer;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use tableray_domain::{
@@ -24,6 +26,7 @@ use crate::synthetic_stream::SyntheticStreamRegistry;
 
 pub use query::RunHandle;
 pub use session::{CancelReceipt, CloseOutcome, SessionHandle};
+pub use transfer::{ExportBenchSummary, write_csv_field_rfc4180};
 
 /// Explicit initialization configuration supplied by the host shell or headless runner.
 #[derive(Debug, Clone)]
@@ -204,6 +207,33 @@ impl CoreEngineFacade {
             preview_threshold_bytes: tableray_domain::DEFAULT_PREVIEW_THRESHOLD_BYTES,
         };
         self.sessions.start_query(session_id, sql, limits)
+    }
+
+    pub fn start_query_with_limits(
+        &self,
+        session_id: u64,
+        sql: String,
+        limits: BatchLimits,
+    ) -> Result<RunHandle, EngineError> {
+        self.sessions.start_query(session_id, sql, limits)
+    }
+
+    /// Streams a read-only query directly to an atomic `0600` RFC 4180 CSV file (M1 D05 benchmark kernel).
+    pub async fn export_query_to_csv_atomic(
+        &self,
+        session_id: u64,
+        sql: String,
+        target_path: &Path,
+        cancel_flag: Option<Arc<AtomicBool>>,
+    ) -> Result<ExportBenchSummary, EngineError> {
+        transfer::bench_export::stream_query_to_csv_atomic(
+            self,
+            session_id,
+            sql,
+            target_path,
+            cancel_flag,
+        )
+        .await
     }
 
     pub async fn cancel_run(&self, run_id: u64) -> Result<CancelReceipt, EngineError> {
