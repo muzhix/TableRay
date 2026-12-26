@@ -1,8 +1,17 @@
 //! Headless dual-engine acceptance runner for TableRay (zero UI/AppKit/Keychain dependency).
 
+mod mysql_s3a;
+
+use std::env;
+use std::path::PathBuf;
+
 use tableray_runtime::{CoreEngineConfig, CoreEngineFacade};
 
-fn main() {
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = env::args().collect();
+    let suite = parse_suite_arg(&args);
+
     let dir = tempfile::tempdir().expect("create isolated temporary data_dir");
     let drivers = vec![
         tableray_mysql::descriptor(),
@@ -13,7 +22,7 @@ fn main() {
 
     let info = facade.info();
     println!(
-        "tableray-acceptance ok | version={} | namespace={} | drivers={}",
+        "tableray-acceptance | version={} | namespace={} | drivers={}",
         info.engine_version,
         info.contract_namespace,
         info.drivers
@@ -22,4 +31,45 @@ fn main() {
             .collect::<Vec<_>>()
             .join(", ")
     );
+
+    if suite == "smoke" {
+        return;
+    }
+
+    let mysql_port: u16 = env::var("TABLERAY_TEST_MYSQL_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(13306);
+    let cert_dir = env::var("TABLERAY_TEST_CERT_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("fixtures/.generated/certs"));
+
+    let mut failed = false;
+
+    if suite == "mysql" || suite == "all" {
+        if let Err(err) = mysql_s3a::run_mysql_s3a_suite(mysql_port, &cert_dir).await {
+            eprintln!("[S3a] FAIL: {err}");
+            failed = true;
+        }
+    }
+
+    if suite == "postgres" || suite == "all" {
+        println!("[S3b] PostgreSQL 17.2 suite pending M0-05 implementation.");
+    }
+
+    if failed {
+        std::process::exit(1);
+    }
+}
+
+fn parse_suite_arg(args: &[String]) -> String {
+    let mut iter = args.iter().skip(1);
+    while let Some(arg) = iter.next() {
+        if arg == "--suite" {
+            if let Some(val) = iter.next() {
+                return val.clone();
+            }
+        }
+    }
+    "smoke".to_owned()
 }

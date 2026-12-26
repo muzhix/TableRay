@@ -12,10 +12,17 @@ use tableray_domain::{EngineError, ErrorCategory, ExecutionPhase, KnownEffect, T
 
 static CRYPTO_INIT: OnceLock<()> = OnceLock::new();
 
+#[allow(deprecated)]
+fn ring_provider() -> CryptoProvider {
+    // TableRay intentionally standardizes on pure-Rust/ring rather than aws-lc-rs
+    // to avoid CMake/C++ native build dependencies in the core static library.
+    rustls::crypto::ring::default_provider()
+}
+
 /// Installs the process-wide `ring` crypto provider for `rustls 0.23` idempotently.
 pub fn ensure_crypto_provider() {
     CRYPTO_INIT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = ring_provider().install_default();
     });
 }
 
@@ -68,7 +75,10 @@ pub fn build_tls_client_plan(policy: &TlsPolicy) -> Result<TlsClientPlan, Engine
         TlsPolicy::Disabled => Ok(TlsClientPlan::Disabled),
         TlsPolicy::VerifyFull { custom_ca_pem } => {
             let root_store = build_root_store(custom_ca_pem.as_deref())?;
-            let config = ClientConfig::builder()
+            let provider = Arc::new(ring_provider());
+            let config = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .map_err(|err| tls_config_err("protocol versions", err))?
                 .with_root_certificates(root_store)
                 .with_no_client_auth();
             Ok(TlsClientPlan::Enabled {
@@ -80,7 +90,7 @@ pub fn build_tls_client_plan(policy: &TlsPolicy) -> Result<TlsClientPlan, Engine
         }
         TlsPolicy::VerifyCa { custom_ca_pem } => {
             let root_store = build_root_store(custom_ca_pem.as_deref())?;
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let provider = Arc::new(ring_provider());
             let inner = WebPkiServerVerifier::builder_with_provider(
                 Arc::new(root_store),
                 Arc::clone(&provider),
@@ -111,7 +121,7 @@ pub fn build_tls_client_plan(policy: &TlsPolicy) -> Result<TlsClientPlan, Engine
             })
         }
         TlsPolicy::RequiredNoVerify => {
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let provider = Arc::new(ring_provider());
             let verifier = NoIdentityServerCertVerifier {
                 provider: Arc::clone(&provider),
             };

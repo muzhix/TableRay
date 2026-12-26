@@ -2,10 +2,12 @@
 //!
 //! Boundary: `CLOSED` crate. May only depend on `tableray-domain`.
 
+pub(crate) mod mysql_starttls;
 pub(crate) mod tls;
 
 use tableray_domain::{EngineError, ErrorCategory, ExecutionPhase, KnownEffect, TlsPolicy};
 
+pub use mysql_starttls::{extract_first_san_from_der, verify_mysql_starttls_and_extract_san};
 pub use tls::{
     TlsClientPlan, build_tls_client_plan, ensure_crypto_provider, parse_pem_certificates,
 };

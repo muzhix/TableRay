@@ -9,4 +9,6 @@ publish.workspace = true
 [dependencies]
 rustls.workspace = true
 tableray-domain.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
 webpki-roots.workspace = true

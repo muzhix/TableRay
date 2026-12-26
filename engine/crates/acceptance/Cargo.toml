@@ -12,3 +12,4 @@ tableray-mysql.workspace = true
 tableray-postgres.workspace = true
 tableray-runtime.workspace = true
 tempfile.workspace = true
+tokio.workspace = true

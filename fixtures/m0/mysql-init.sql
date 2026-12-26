@@ -1,4 +1,5 @@
 -- Synthetic M0 MySQL 8.4.4 verification fixtures (zero real data)
+SET NAMES utf8mb4;
 
 CREATE DATABASE IF NOT EXISTS tableray_m0
   CHARACTER SET utf8mb4

@@ -2,7 +2,12 @@
 //!
 //! Boundary: `CLOSED` crate. May only depend on `tableray-domain` and `tableray-transport`.
 
+pub(crate) mod decode;
+pub(crate) mod session;
+
 use tableray_domain::{Dialect, DriverDescriptor};
+
+pub use session::{MySqlConnectParams, MySqlMultiResult, MySqlResultSet, MySqlSession};
 
 #[must_use]
 pub fn descriptor() -> DriverDescriptor {
