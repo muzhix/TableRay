@@ -24,6 +24,9 @@ let package = Package(
             exclude: ["Generated/Headers"],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
+            ],
+            linkerSettings: [
+                .linkedFramework("SystemConfiguration"),
             ]
         ),
     ]

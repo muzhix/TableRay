@@ -91,7 +91,7 @@ tr_info "Updated generated Swift bindings in $GENERATED_DIR"
 if tr_is_macos; then
   tr_require_cmd xcodebuild "Xcode is required to build TableRayCoreFFI.xcframework on macOS."
   tr_section "Building arm64 staticlib & TableRayCoreFFI.xcframework"
-  cargo build --manifest-path "$MANIFEST" -p tableray-ffi --lib --target aarch64-apple-darwin ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+  MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --manifest-path "$MANIFEST" -p tableray-ffi --lib --target aarch64-apple-darwin ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
   STATICLIB="$REPO_ROOT/engine/target/aarch64-apple-darwin/$PROFILE_DIR/libtableray_ffi.a"
   mkdir -p "$BINARIES_DIR"
   rm -rf "$XCFRAMEWORK_PATH"

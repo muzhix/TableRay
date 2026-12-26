@@ -1,0 +1,316 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000010000000000000001 /* TableRayEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* TableRayEntry.swift */; };
+		A10000020000000000000001 /* TableRayUI.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* TableRayUI.xcassets */; };
+		A10000030000000000000001 /* TableRay.icon in Resources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* TableRay.icon */; };
+		A10000040000000000000001 /* TableRayApp in Frameworks */ = {isa = PBXBuildFile; productRef = A90000010000000000000001 /* TableRayApp */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A20000010000000000000001 /* TableRayEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TableRayEntry.swift; sourceTree = "<group>"; };
+		A20000020000000000000001 /* TableRayUI.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = TableRayUI.xcassets; path = ../../icon/TableRayUI.xcassets; sourceTree = "<group>"; };
+		A20000030000000000000001 /* TableRay.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = TableRay.icon; path = ../../icon/TableRay.icon; sourceTree = "<group>"; };
+		A20000040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000050000000000000001 /* TableRay.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TableRay.entitlements; sourceTree = "<group>"; };
+		A20000060000000000000001 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		A20000070000000000000001 /* Beta.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Beta.xcconfig; sourceTree = "<group>"; };
+		A20000080000000000000001 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		A20000090000000000000001 /* TableRay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TableRay.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A30000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000040000000000000001 /* TableRayApp in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A40000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A40000020000000000000001 /* TableRayShell */,
+				A40000040000000000000001 /* Icons */,
+				A40000050000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A40000020000000000000001 /* TableRayShell */ = {
+			isa = PBXGroup;
+			children = (
+				A20000010000000000000001 /* TableRayEntry.swift */,
+				A20000040000000000000001 /* Info.plist */,
+				A20000050000000000000001 /* TableRay.entitlements */,
+				A40000030000000000000001 /* Config */,
+			);
+			path = TableRayShell;
+			sourceTree = "<group>";
+		};
+		A40000030000000000000001 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				A20000060000000000000001 /* Debug.xcconfig */,
+				A20000070000000000000001 /* Beta.xcconfig */,
+				A20000080000000000000001 /* Release.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		A40000040000000000000001 /* Icons */ = {
+			isa = PBXGroup;
+			children = (
+				A20000030000000000000001 /* TableRay.icon */,
+				A20000020000000000000001 /* TableRayUI.xcassets */,
+			);
+			name = Icons;
+			sourceTree = "<group>";
+		};
+		A40000050000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A20000090000000000000001 /* TableRay.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A50000010000000000000001 /* TableRay */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A70000020000000000000001 /* Build configuration list for PBXNativeTarget "TableRay" */;
+			buildPhases = (
+				A60000010000000000000001 /* Sources */,
+				A30000010000000000000001 /* Frameworks */,
+				A60000020000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TableRay;
+			packageProductDependencies = (
+				A90000010000000000000001 /* TableRayApp */,
+			);
+			productName = TableRay;
+			productReference = A20000090000000000000001 /* TableRay.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A50000020000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+			};
+			buildConfigurationList = A70000010000000000000001 /* Build configuration list for PBXProject "TableRay" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = A40000010000000000000001;
+			packageReferences = (
+				A80000010000000000000001 /* XCLocalSwiftPackageReference "Packages/TableRayApp" */,
+			);
+			productRefGroup = A40000050000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A50000010000000000000001 /* TableRay */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A60000020000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000030000000000000001 /* TableRay.icon in Resources */,
+				A10000020000000000000001 /* TableRayUI.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A60000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000010000000000000001 /* TableRayEntry.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A70000110000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A70000120000000000000001 /* Beta */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Beta;
+		};
+		A70000130000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		A70000210000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000060000000000000001 /* Debug.xcconfig */;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = TableRay;
+				CODE_SIGN_ENTITLEMENTS = TableRayShell/TableRay.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = TableRayShell/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_NAME = TableRay;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A70000220000000000000001 /* Beta */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000070000000000000001 /* Beta.xcconfig */;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = TableRay;
+				CODE_SIGN_ENTITLEMENTS = TableRayShell/TableRay.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = TableRayShell/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_NAME = TableRay;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Beta;
+		};
+		A70000230000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A20000080000000000000001 /* Release.xcconfig */;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = TableRay;
+				CODE_SIGN_ENTITLEMENTS = TableRayShell/TableRay.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = TableRayShell/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_NAME = TableRay;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A70000010000000000000001 /* Build configuration list for PBXProject "TableRay" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A70000110000000000000001 /* Debug */,
+				A70000120000000000000001 /* Beta */,
+				A70000130000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A70000020000000000000001 /* Build configuration list for PBXNativeTarget "TableRay" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A70000210000000000000001 /* Debug */,
+				A70000220000000000000001 /* Beta */,
+				A70000230000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A80000010000000000000001 /* XCLocalSwiftPackageReference "Packages/TableRayApp" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/TableRayApp;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A90000010000000000000001 /* TableRayApp */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A80000010000000000000001 /* XCLocalSwiftPackageReference "Packages/TableRayApp" */;
+			productName = TableRayApp;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A50000020000000000000001 /* Project object */;
+}
