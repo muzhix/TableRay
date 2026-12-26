@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/transport",
+    "crates/runtime",
+    "crates/mysql",
+    "crates/postgres",
+    "crates/ffi",
+    "crates/acceptance",
+]
+
+[workspace.package]
+version = "0.0.1-m0"
+edition = "2024"
+rust-version = "1.85.0"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[workspace.dependencies]
+tableray-domain = { path = "crates/domain" }
+tableray-transport = { path = "crates/transport" }
+tableray-runtime = { path = "crates/runtime" }
+tableray-mysql = { path = "crates/mysql" }
+tableray-postgres = { path = "crates/postgres" }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tracing = "0.1"
+ulid = "1.1"
+zeroize = { version = "1.8", features = ["derive"] }
+tempfile = "3.15"
