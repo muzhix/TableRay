@@ -275,9 +275,9 @@ impl PostgresSession {
     }
 
     fn update_tx_state_on_error(&mut self, err: &EngineError) {
-        if err.sqlstate.as_deref() == Some("25P02") {
-            self.tx_state = TransactionState::InTransactionAborted;
-        } else if self.tx_state == TransactionState::InTransaction {
+        if err.sqlstate.as_deref() == Some("25P02")
+            || self.tx_state == TransactionState::InTransaction
+        {
             self.tx_state = TransactionState::InTransactionAborted;
         }
     }

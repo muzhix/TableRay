@@ -216,7 +216,7 @@ impl MySqlSession {
         let mut partial_err: Option<EngineError> = None;
 
         while !query_result.is_empty() {
-            let cols = columns_to_meta(&query_result.columns_ref());
+            let cols = columns_to_meta(query_result.columns_ref());
             let mut rows = Vec::new();
 
             if let Some(mut row_stream) = query_result.stream::<Row>().await.map_err(|err| {
