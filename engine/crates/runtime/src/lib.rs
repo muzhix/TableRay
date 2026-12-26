@@ -3,10 +3,16 @@
 //! Boundary: `CLOSED` crate. Must never depend on `tableray-mysql`,
 //! `tableray-postgres`, `tableray-transport`, or Apple platform frameworks.
 
+pub(crate) mod synthetic_stream;
+
 use std::fs;
 use std::path::PathBuf;
 
-use tableray_domain::{DriverDescriptor, EngineError, ErrorCategory, ExecutionPhase, KnownEffect};
+use tableray_domain::{
+    DriverDescriptor, EngineError, ErrorCategory, ExecutionPhase, KnownEffect, RunEvent, TypedBatch,
+};
+
+use crate::synthetic_stream::SyntheticStreamRegistry;
 
 /// Explicit initialization configuration supplied by the host shell or headless runner.
 #[derive(Debug, Clone)]
@@ -45,6 +51,7 @@ pub struct EngineInfo {
 pub struct CoreEngineFacade {
     config: CoreEngineConfig,
     drivers: Vec<DriverDescriptor>,
+    synthetic_streams: SyntheticStreamRegistry,
 }
 
 impl CoreEngineFacade {
@@ -97,7 +104,11 @@ impl CoreEngineFacade {
             "tableray-runtime initialized"
         );
 
-        Ok(Self { config, drivers })
+        Ok(Self {
+            config,
+            drivers,
+            synthetic_streams: SyntheticStreamRegistry::new(),
+        })
     }
 
     #[must_use]
@@ -113,6 +124,38 @@ impl CoreEngineFacade {
     #[must_use]
     pub fn config(&self) -> &CoreEngineConfig {
         &self.config
+    }
+
+    pub fn start_synthetic_stream(
+        &self,
+        total_rows: u64,
+        column_count: u32,
+    ) -> Result<u64, EngineError> {
+        self.synthetic_streams
+            .start_stream(total_rows, column_count)
+    }
+
+    pub async fn next_synthetic_events(
+        &self,
+        run_id: u64,
+        last_seq: u64,
+    ) -> Result<Vec<RunEvent>, EngineError> {
+        self.synthetic_streams.next_events(run_id, last_seq).await
+    }
+
+    pub fn read_synthetic_batch(
+        &self,
+        run_id: u64,
+        cursor: u64,
+        max_rows: usize,
+        max_bytes: usize,
+    ) -> Result<TypedBatch, EngineError> {
+        self.synthetic_streams
+            .read_batch(run_id, cursor, max_rows, max_bytes)
+    }
+
+    pub fn close_synthetic_stream(&self, run_id: u64) -> bool {
+        self.synthetic_streams.close_stream(run_id)
     }
 }
 

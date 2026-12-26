@@ -7,10 +7,18 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
+name = "tableray_ffi"
 crate-type = ["rlib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
 
 [dependencies]
 tableray-domain.workspace = true
 tableray-mysql.workspace = true
 tableray-postgres.workspace = true
 tableray-runtime.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uniffi = { version = "0.28", features = ["cli", "tokio"] }

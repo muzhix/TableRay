@@ -2,6 +2,7 @@
 
 mod mysql_s3a;
 mod postgres_s3b;
+mod s2_bench;
 
 use std::env;
 use std::path::PathBuf;
@@ -34,6 +35,14 @@ async fn main() {
     );
 
     if suite == "smoke" {
+        return;
+    }
+
+    if suite == "s2-rust" {
+        if let Err(err) = s2_bench::run_s2_rust_benchmark().await {
+            eprintln!("[S2-Rust] FAIL: {err}");
+            std::process::exit(1);
+        }
         return;
     }
 

@@ -1,0 +1,6 @@
+[bindings.swift]
+cdylib_name = "tableray_ffi"
+module_name = "TableRayBridge"
+ffi_module_name = "TableRayCoreFFI"
+generate_immutable_records = true
+omit_argument_labels = false
