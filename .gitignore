@@ -16,3 +16,4 @@ xcuserdata/
 # Local scratch and generated test fixtures (certs, temp DB volumes)
 .scratch/
 fixtures/.generated/
+fixtures/*.srl
