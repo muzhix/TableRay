@@ -179,7 +179,7 @@ public extension ObjectBrowserOutlineView {
     final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
         var parent: ObjectBrowserOutlineView
         weak var outlineView: NSOutlineView?
-        private var autoExpandedIds: Set<String> = []
+        private var autoExpandedNodes: Set<ObjectIdentifier> = []
 
         init(parent: ObjectBrowserOutlineView) {
             self.parent = parent
@@ -188,10 +188,11 @@ public extension ObjectBrowserOutlineView {
         func applyAutoExpansions(in outline: NSOutlineView, nodes: [ObjectTreeNode]) {
             let isFiltering = !parent.filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             for node in nodes {
-                if isFiltering || (node.shouldAutoExpand && !autoExpandedIds.contains(node.id)) {
+                let nodeKey = ObjectIdentifier(node)
+                if isFiltering || (node.shouldAutoExpand && !autoExpandedNodes.contains(nodeKey)) {
                     outline.expandItem(node)
                     if !isFiltering {
-                        autoExpandedIds.insert(node.id)
+                        autoExpandedNodes.insert(nodeKey)
                     }
                 }
                 if let children = node.children {

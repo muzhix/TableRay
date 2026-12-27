@@ -77,7 +77,7 @@ public struct TableFilterDrawerView: View {
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 8)
-        .background(SemanticTokens.underPageBackground)
+        .background(SemanticTokens.subtleSurface)
     }
 
     private func filterRowView(row: Binding<FilterDraftRow>) -> some View {

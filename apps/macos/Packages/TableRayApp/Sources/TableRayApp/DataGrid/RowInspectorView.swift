@@ -43,8 +43,8 @@ public struct GenericRowInspectorView: View {
             Divider()
             fieldList
         }
-        .frame(width: SemanticTokens.defaultInspectorWidth)
-        .background(SemanticTokens.underPageBackground.opacity(0.6))
+        .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+        .background(SemanticTokens.sidebarBackground)
     }
 
     private var headerBar: some View {
@@ -91,21 +91,36 @@ public struct GenericRowInspectorView: View {
         .padding(.vertical, 6)
     }
 
+    @ViewBuilder
     private var fieldList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
-                if let row {
+        if let row {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
                     ForEach(filteredColumns) { column in
                         fieldCard(row: row, column: column)
                     }
-                } else {
-                    Text("请在数据网格中选中一行")
-                        .font(.callout)
-                        .foregroundStyle(SemanticTokens.secondaryText)
-                        .padding(SemanticTokens.spacingMD)
                 }
+                .padding(SemanticTokens.spacingSM)
             }
-            .padding(SemanticTokens.spacingSM)
+        } else {
+            VStack(spacing: SemanticTokens.spacingSM) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(SemanticTokens.tertiaryText)
+                Text("未选中数据行")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(SemanticTokens.primaryText)
+                Text("打开数据表或执行 SQL 后，点击网格中的任意一行即可在此查看完整字段值、格式化 JSON 与无损复制。")
+                    .font(.caption)
+                    .foregroundStyle(SemanticTokens.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, SemanticTokens.spacingLG)
+                Text("快捷键：Space 开关 · Esc 收起")
+                    .font(.caption2)
+                    .foregroundStyle(SemanticTokens.tertiaryText)
+                    .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -145,7 +160,7 @@ public struct GenericRowInspectorView: View {
             fieldBody(column: column, resolvedValue: resolvedValue, isLoading: isLoading)
         }
         .padding(8)
-        .background(SemanticTokens.windowBackground, in: RoundedRectangle(cornerRadius: 6))
+        .background(SemanticTokens.textBackground, in: RoundedRectangle(cornerRadius: 6))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(SemanticTokens.separator.opacity(0.55), lineWidth: 0.5)
@@ -222,6 +237,63 @@ public struct GenericRowInspectorView: View {
     }
 }
 
+/// Convenience wrapper binding `GenericRowInspectorView` to `ConnectedWorkspaceController` active tab.
+struct ConnectedRowInspectorView: View {
+    @Bindable var controller: ConnectedWorkspaceController
+
+    var body: some View {
+        switch controller.activeTab {
+        case let .table(state):
+            let rowIdx = state.selectedRowIndex
+            let selectedRow: AppTypedRow? = if let idx = rowIdx, idx < state.rows.count {
+                state.rows[idx]
+            } else {
+                nil
+            }
+            GenericRowInspectorView(
+                rowNumber: rowIdx.map { state.pageOffset + UInt64($0 + 1) },
+                columns: state.columns,
+                row: selectedRow,
+                loadedFullValues: state.loadedFullValues,
+                rowCachePrefix: rowIdx.map(String.init) ?? "0",
+                onLoadFullValue: { col in
+                    guard let idx = rowIdx else { return nil }
+                    return await controller.fetchFullCellValue(
+                        tabId: "table:\(state.id)",
+                        rowIndex: idx,
+                        column: col
+                    )
+                },
+                onDismiss: { controller.isInspectorOpen = false }
+            )
+        case let .sql(state):
+            let activeSet = state.lastReport?.resultSets.first { $0.resultSetIndex == state.activeResultSetIndex }
+                ?? state.lastReport?.resultSets.first
+            let rowIdx = state.selectedResultRowIndex
+            let selectedRow: AppTypedRow? = if let set = activeSet, let idx = rowIdx, idx < set.rows.count {
+                set.rows[idx]
+            } else {
+                nil
+            }
+            GenericRowInspectorView(
+                rowNumber: rowIdx.map { UInt64($0 + 1) },
+                columns: activeSet?.columns ?? [],
+                row: selectedRow,
+                onLoadFullValue: { _ in nil },
+                onDismiss: { controller.isInspectorOpen = false }
+            )
+        case nil:
+            GenericRowInspectorView(
+                rowNumber: nil,
+                columns: [],
+                row: nil,
+                onLoadFullValue: { _ in nil },
+                onDismiss: { controller.isInspectorOpen = false }
+            )
+        }
+    }
+}
+
 /// Convenience wrapper binding `GenericRowInspectorView` to M1 `WorkspaceStore` (demo/prototype path).
 public struct RowInspectorView: View {
     @Bindable public var store: WorkspaceStore
@@ -252,5 +324,6 @@ public struct RowInspectorView: View {
                 store.dismissTopLayer()
             }
         )
+        .frame(width: SemanticTokens.defaultInspectorWidth)
     }
 }

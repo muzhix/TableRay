@@ -46,7 +46,7 @@ public struct TableBottomFooterView: View {
         }
         .padding(.horizontal, SemanticTokens.spacingSM)
         .frame(height: 28)
-        .background(SemanticTokens.underPageBackground)
+        .background(SemanticTokens.subtleSurface)
     }
 
     private var subViewSegmentedControl: some View {
@@ -70,7 +70,7 @@ public struct TableBottomFooterView: View {
             }
         }
         .padding(2)
-        .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+        .background(SemanticTokens.chromeBarBackground, in: RoundedRectangle(cornerRadius: 6))
     }
 
     private var footerMetrics: some View {

@@ -55,7 +55,7 @@ public struct TableStructureReadonlyView: View {
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 8)
-        .background(SemanticTokens.underPageBackground)
+        .background(SemanticTokens.subtleSurface)
     }
 
     private var structureHeaderRow: some View {
@@ -70,7 +70,7 @@ public struct TableStructureReadonlyView: View {
         .foregroundStyle(SemanticTokens.secondaryText)
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 6)
-        .background(SemanticTokens.controlBackground.opacity(0.5))
+        .background(SemanticTokens.subtleSurface)
     }
 
     private func columnRow(_ col: AppColumnMeta) -> some View {

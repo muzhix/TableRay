@@ -38,7 +38,8 @@ public struct WorkspaceSidebarView: View {
             Divider()
             sidebarFooter
         }
-        .background(SemanticTokens.underPageBackground.opacity(0.65))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SemanticTokens.sidebarBackground)
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .history {
                 controller.refreshQueryHistory()
@@ -59,23 +60,23 @@ public struct WorkspaceSidebarView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 24)
                         .background(
-                            isSelected ? SemanticTokens.windowBackground : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 5)
+                            isSelected ? SemanticTokens.textBackground : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 5)
+                            RoundedRectangle(cornerRadius: 6)
                                 .strokeBorder(
-                                    isSelected ? SemanticTokens.separator.opacity(0.6) : Color.clear,
+                                    isSelected ? SemanticTokens.separator.opacity(0.55) : Color.clear,
                                     lineWidth: 0.5
                                 )
                         )
+                        .shadow(color: isSelected ? Color.black.opacity(0.05) : .clear, radius: 1, y: 0.5)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 8)
         .frame(height: 32)
-        .background(SemanticTokens.underPageBackground)
     }
 
     private var objectsContent: some View {
@@ -217,8 +218,15 @@ private extension WorkspaceSidebarView {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(
-                isSelected ? SemanticTokens.controlBackground : Color.clear,
+                isSelected ? SemanticTokens.textBackground : Color.clear,
                 in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(
+                        isSelected ? SemanticTokens.separator.opacity(0.5) : Color.clear,
+                        lineWidth: 0.5
+                    )
             )
         }
         .buttonStyle(.plain)
@@ -286,7 +294,7 @@ private extension WorkspaceSidebarView {
             }
         }
         .padding(8)
-        .background(SemanticTokens.windowBackground.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+        .background(SemanticTokens.textBackground, in: RoundedRectangle(cornerRadius: 6))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(SemanticTokens.separator.opacity(0.5), lineWidth: 0.5)

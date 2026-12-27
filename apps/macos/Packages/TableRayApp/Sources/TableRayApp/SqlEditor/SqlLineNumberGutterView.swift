@@ -75,7 +75,9 @@ final class SqlLineNumberGutterView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.underPageBackgroundColor.withAlphaComponent(0.45).setFill()
+        NSColor.textBackgroundColor.setFill()
+        dirtyRect.fill()
+        SemanticTokens.sqlGutterBackgroundNSColor.setFill()
         dirtyRect.fill()
         NSColor.separatorColor.withAlphaComponent(0.35).setFill()
         NSRect(x: bounds.maxX - 0.5, y: dirtyRect.minY, width: 0.5, height: dirtyRect.height).fill()

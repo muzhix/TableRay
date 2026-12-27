@@ -15,7 +15,9 @@ public enum SemanticTokens {
     public static let defaultInspectorWidth: CGFloat = 320
 
     public static let windowBackground = Color(nsColor: .windowBackgroundColor)
-    public static let underPageBackground = Color(nsColor: .underPageBackgroundColor)
+    public static let sidebarBackground = Color(nsColor: .tertiarySystemFill)
+    public static let chromeBarBackground = Color(nsColor: .tertiarySystemFill)
+    public static let subtleSurface = Color(nsColor: .quaternarySystemFill)
     public static let textBackground = Color(nsColor: .textBackgroundColor)
     public static let controlBackground = Color(nsColor: .controlBackgroundColor)
     public static let separator = Color(nsColor: .separatorColor)
@@ -79,6 +81,7 @@ public enum SemanticTokens {
     }
 
     @MainActor public static let gridLineNSColor: NSColor = .separatorColor.withAlphaComponent(0.35)
+    @MainActor public static let sqlGutterBackgroundNSColor: NSColor = .quaternarySystemFill
     @MainActor public static let gridSelectedCellBorderNSColor: NSColor = .controlAccentColor
         .withAlphaComponent(0.75)
 

@@ -322,5 +322,22 @@ struct WorkspaceRedesignTests {
         #expect(posLine2.column == 6)
         #expect(posLine2.selectionLength == 6)
         #expect(posLine2.statusSummary == "行 2, 列 6 · 已选 6 字符")
+
+        // Leading sidebar drag grows right and clamps cleanly; trailing inspector drag grows left
+        #expect(
+            WorkspaceSplitLayoutHelper.clampedWidth(
+                baseWidth: 232, dragDelta: 40, minWidth: 196, maxWidth: 360, isLeadingPanel: true
+            ) == 272
+        )
+        #expect(
+            WorkspaceSplitLayoutHelper.clampedWidth(
+                baseWidth: 232, dragDelta: -120, minWidth: 196, maxWidth: 360, isLeadingPanel: true
+            ) == 196
+        )
+        #expect(
+            WorkspaceSplitLayoutHelper.clampedWidth(
+                baseWidth: 320, dragDelta: -50, minWidth: 260, maxWidth: 460, isLeadingPanel: false
+            ) == 370
+        )
     }
 }

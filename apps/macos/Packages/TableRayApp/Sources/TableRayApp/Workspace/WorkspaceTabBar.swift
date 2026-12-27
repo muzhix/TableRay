@@ -97,7 +97,7 @@ public struct WorkspaceTabBar: View {
             .padding(.trailing, 6)
         }
         .frame(height: 32)
-        .background(SemanticTokens.underPageBackground)
+        .background(SemanticTokens.chromeBarBackground)
     }
 }
 
@@ -159,11 +159,11 @@ private struct WorkspaceTabCard: View {
     private var cardBackground: some View {
         if isActive {
             RoundedRectangle(cornerRadius: 6)
-                .fill(SemanticTokens.windowBackground)
-                .shadow(color: Color.black.opacity(0.06), radius: 1, y: 0.5)
+                .fill(SemanticTokens.textBackground)
+                .shadow(color: Color.black.opacity(0.05), radius: 1, y: 0.5)
         } else if isHovering {
             RoundedRectangle(cornerRadius: 6)
-                .fill(SemanticTokens.controlBackground.opacity(0.65))
+                .fill(SemanticTokens.subtleSurface)
         } else {
             Color.clear
         }

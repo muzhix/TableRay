@@ -12,7 +12,7 @@ public extension ConnectedWorkspaceController {
                 activeDatabaseName = resolveInitialActiveDatabase(from: databases)
             }
             if let focusedDb = activeDatabaseName {
-                await loadFocusedDatabaseTree(database: focusedDb, allDatabases: databases, sessionId: metaId)
+                await loadFocusedDatabaseTree(database: focusedDb, sessionId: metaId)
             } else {
                 activeDatabaseCachedObjects = []
                 activeDatabaseObjectCount = 0
@@ -30,9 +30,7 @@ public extension ConnectedWorkspaceController {
 
     func rebuildFocusedTreeFromCache() {
         guard let focusedDb = activeDatabaseName, profile.dialect == .mysql84 else { return }
-        let grouped = makeTypeGroupedSections(for: activeDatabaseCachedObjects, database: focusedDb)
-        let others = makeOtherDatabasesSection(excluding: focusedDb, from: discoveredDatabases)
-        treeRoots = grouped + (others.map { [$0] } ?? [])
+        treeRoots = makeTypeGroupedSections(for: activeDatabaseCachedObjects, database: focusedDb)
     }
 
     func expandTreeNode(_ node: ObjectTreeNode) async {
@@ -65,19 +63,17 @@ public extension ConnectedWorkspaceController {
 private extension ConnectedWorkspaceController {
     func loadFocusedDatabaseTree(
         database: String,
-        allDatabases: [AppDatabaseEntry],
         sessionId: UInt64
     ) async {
         if profile.dialect == .postgres17 {
-            await loadFocusedPostgresTree(database: database, allDatabases: allDatabases, sessionId: sessionId)
+            await loadFocusedPostgresTree(database: database, sessionId: sessionId)
         } else {
-            await loadFocusedMySqlTree(database: database, allDatabases: allDatabases, sessionId: sessionId)
+            await loadFocusedMySqlTree(database: database, sessionId: sessionId)
         }
     }
 
     func loadFocusedMySqlTree(
         database: String,
-        allDatabases: [AppDatabaseEntry],
         sessionId: UInt64
     ) async {
         do {
@@ -91,26 +87,23 @@ private extension ConnectedWorkspaceController {
             activeDatabaseCachedObjects = objects
             activeDatabaseObjectCount = objects.count
             mergeIntoLoadedCatalog(objects)
-            let grouped = makeTypeGroupedSections(for: objects, database: database)
-            let others = makeOtherDatabasesSection(excluding: database, from: allDatabases)
-            treeRoots = grouped + (others.map { [$0] } ?? [])
+            treeRoots = makeTypeGroupedSections(for: objects, database: database)
         } catch {
             activeDatabaseCachedObjects = []
             activeDatabaseObjectCount = 0
-            let errNode = ObjectTreeNode(
-                id: "err:\(database)",
-                kind: .placeholder("无权限或加载失败"),
-                isLoaded: true
-            )
-            let others = makeOtherDatabasesSection(excluding: database, from: allDatabases)
-            treeRoots = [errNode] + (others.map { [$0] } ?? [])
+            treeRoots = [
+                ObjectTreeNode(
+                    id: "err:\(database)",
+                    kind: .placeholder("无权限或加载失败"),
+                    isLoaded: true
+                ),
+            ]
             statusMessage = error.localizedDescription
         }
     }
 
     func loadFocusedPostgresTree(
         database: String,
-        allDatabases: [AppDatabaseEntry],
         sessionId: UInt64
     ) async {
         do {
@@ -133,8 +126,7 @@ private extension ConnectedWorkspaceController {
             }) {
                 await expandSchemaNode(defNode, database: database, schema: "public", sessionId: sessionId)
             }
-            let others = makeOtherDatabasesSection(excluding: database, from: allDatabases)
-            treeRoots = schemaNodes + (others.map { [$0] } ?? [])
+            treeRoots = schemaNodes
         } catch {
             treeRoots = [ObjectTreeNode(id: "err:\(database)", kind: .placeholder("无权限或加载失败"), isLoaded: true)]
             statusMessage = error.localizedDescription
@@ -163,29 +155,6 @@ private extension ConnectedWorkspaceController {
             )
         }
         return sections
-    }
-
-    func makeOtherDatabasesSection(
-        excluding focusedDb: String,
-        from databases: [AppDatabaseEntry]
-    ) -> ObjectTreeNode? {
-        let others = databases.filter { $0.name != focusedDb }
-        guard !others.isEmpty else { return nil }
-        let sorted = others.filter { !$0.isSystem } + others.filter(\.isSystem)
-        let dbNodes = sorted.map { dbEntry in
-            ObjectTreeNode(
-                id: "db:\(dbEntry.name)",
-                kind: .database(dbEntry),
-                children: [ObjectTreeNode(id: "ph:\(dbEntry.name)", kind: .placeholder("展开以延迟加载…"))],
-                isLoaded: false
-            )
-        }
-        return ObjectTreeNode(
-            id: "sec:other-dbs:\(focusedDb)",
-            kind: .section(title: "其他数据库 (\(others.count))", autoExpand: false),
-            children: dbNodes,
-            isLoaded: true
-        )
     }
 
     func buildFallbackDatabaseListRoots(_ databases: [AppDatabaseEntry]) -> [ObjectTreeNode] {

@@ -29,10 +29,11 @@ public struct SqlTabWorkspaceView: View {
                 if state.isResultPaneExpanded, let report = state.lastReport {
                     VSplitView {
                         editorSection(state: state)
-                            .frame(minHeight: 160)
+                            .frame(minHeight: 160, maxHeight: .infinity)
                         resultPane(state: state, report: report)
-                            .frame(minHeight: 150)
+                            .frame(minHeight: 150, maxHeight: .infinity)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     editorSection(state: state)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,7 +82,7 @@ public struct SqlTabWorkspaceView: View {
         }
         .padding(.horizontal, SemanticTokens.spacingSM)
         .frame(height: 30)
-        .background(SemanticTokens.underPageBackground)
+        .background(SemanticTokens.subtleSurface)
     }
 
     private var fontSizeMenu: some View {
@@ -320,7 +321,7 @@ private extension SqlTabWorkspaceView {
         }
         .padding(.horizontal, SemanticTokens.spacingSM)
         .frame(height: 28)
-        .background(SemanticTokens.underPageBackground)
+        .background(SemanticTokens.subtleSurface)
     }
 
     func errorBanner(report: AppMultiResultExecutionReport, message: String) -> some View {

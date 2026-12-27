@@ -11,6 +11,8 @@ public struct ConnectedWorkspaceView: View {
     @State private var clearReasonInput = ""
     @State private var isCompactWindow = false
     @State private var sidebarTab: WorkspaceSidebarTab = .objects
+    @State private var sidebarWidth: CGFloat = SemanticTokens.defaultSidebarWidth
+    @State private var inspectorWidth: CGFloat = SemanticTokens.defaultInspectorWidth
 
     public init(
         controller: ConnectedWorkspaceController,
@@ -25,18 +27,33 @@ public struct ConnectedWorkspaceView: View {
             let compact = geometry.size.width < 1080
             VStack(spacing: 0) {
                 verificationBannerIfNeeded
-                HSplitView {
+                HStack(spacing: 0) {
                     if controller.isSidebarVisible, !compact {
                         WorkspaceSidebarView(controller: controller, selectedTab: $sidebarTab)
-                            .frame(minWidth: 200, idealWidth: SemanticTokens.defaultSidebarWidth, maxWidth: 340)
+                            .frame(width: sidebarWidth)
+                            .frame(maxHeight: .infinity)
+                        WorkspaceSplitDivider(
+                            width: $sidebarWidth,
+                            minWidth: 196,
+                            maxWidth: 360,
+                            side: .leading
+                        )
                     }
                     tabWorkspacePane
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if controller.isInspectorOpen, !compact {
-                        Divider()
-                        activeInspectorPane
+                        WorkspaceSplitDivider(
+                            width: $inspectorWidth,
+                            minWidth: 260,
+                            maxWidth: 460,
+                            side: .trailing
+                        )
+                        ConnectedRowInspectorView(controller: controller)
+                            .frame(width: inspectorWidth)
+                            .frame(maxHeight: .infinity)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(minWidth: 1024, minHeight: 700)
             .background(SemanticTokens.windowBackground)
@@ -166,8 +183,11 @@ public struct ConnectedWorkspaceView: View {
                 controller.isInspectorOpen.toggle()
             } label: {
                 Image(systemName: "sidebar.right")
+                    .foregroundStyle(
+                        controller.isInspectorOpen ? SemanticTokens.environmentDev : SemanticTokens.primaryText
+                    )
             }
-            .help("显示/隐藏右侧整行检查器 (Space)")
+            .help("显示/隐藏右侧整行检查器（查看选中行完整字段与 JSON，Space）")
         }
     }
 
@@ -228,59 +248,6 @@ public struct ConnectedWorkspaceView: View {
 }
 
 private extension ConnectedWorkspaceView {
-    @ViewBuilder
-    var activeInspectorPane: some View {
-        switch controller.activeTab {
-        case let .table(state):
-            let rowIdx = state.selectedRowIndex
-            let selectedRow: AppTypedRow? = if let idx = rowIdx, idx < state.rows.count {
-                state.rows[idx]
-            } else {
-                nil
-            }
-            GenericRowInspectorView(
-                rowNumber: rowIdx.map { state.pageOffset + UInt64($0 + 1) },
-                columns: state.columns,
-                row: selectedRow,
-                loadedFullValues: state.loadedFullValues,
-                rowCachePrefix: rowIdx.map(String.init) ?? "0",
-                onLoadFullValue: { col in
-                    guard let idx = rowIdx else { return nil }
-                    return await controller.fetchFullCellValue(
-                        tabId: "table:\(state.id)",
-                        rowIndex: idx,
-                        column: col
-                    )
-                },
-                onDismiss: { controller.isInspectorOpen = false }
-            )
-        case let .sql(state):
-            let activeSet = state.lastReport?.resultSets.first { $0.resultSetIndex == state.activeResultSetIndex }
-                ?? state.lastReport?.resultSets.first
-            let rowIdx = state.selectedResultRowIndex
-            let selectedRow: AppTypedRow? = if let set = activeSet, let idx = rowIdx, idx < set.rows.count {
-                set.rows[idx]
-            } else {
-                nil
-            }
-            GenericRowInspectorView(
-                rowNumber: rowIdx.map { UInt64($0 + 1) },
-                columns: activeSet?.columns ?? [],
-                row: selectedRow,
-                onLoadFullValue: { _ in nil },
-                onDismiss: { controller.isInspectorOpen = false }
-            )
-        case nil:
-            GenericRowInspectorView(
-                rowNumber: nil,
-                columns: [],
-                row: nil,
-                onLoadFullValue: { _ in nil },
-                onDismiss: { controller.isInspectorOpen = false }
-            )
-        }
-    }
-
     var emptyWorkspacePlaceholder: some View {
         VStack(spacing: SemanticTokens.spacingMD) {
             Image(systemName: "tablecells")
