@@ -1,12 +1,38 @@
 import AppKit
 import SwiftUI
 
-/// Right-hand Row Inspector (320 pt default collapsed, non-focus-stealing, DESIGN.md §4.1).
-public struct RowInspectorView: View {
-    @Bindable public var store: WorkspaceStore
+/// Reusable right-hand Row Inspector (320 pt default collapsed, non-focus-stealing, `DESIGN.md §4.1`).
+/// Supports both live connected tables/SQL results and the offline synthetic demo store.
+public struct GenericRowInspectorView: View {
+    public let rowNumber: UInt64?
+    public let columns: [AppColumnMeta]
+    public let row: AppTypedRow?
+    public let loadedFullValues: [String: AppTypedValue]
+    public let rowCachePrefix: String
+    public let loadingFullCellKey: String?
+    public let onLoadFullValue: (AppColumnMeta) async -> AppTypedValue?
+    public let onDismiss: () -> Void
 
-    public init(store: WorkspaceStore) {
-        self.store = store
+    @State private var searchText = ""
+
+    public init(
+        rowNumber: UInt64?,
+        columns: [AppColumnMeta],
+        row: AppTypedRow?,
+        loadedFullValues: [String: AppTypedValue] = [:],
+        rowCachePrefix: String = "0",
+        loadingFullCellKey: String? = nil,
+        onLoadFullValue: @escaping (AppColumnMeta) async -> AppTypedValue?,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.rowNumber = rowNumber
+        self.columns = columns
+        self.row = row
+        self.loadedFullValues = loadedFullValues
+        self.rowCachePrefix = rowCachePrefix
+        self.loadingFullCellKey = loadingFullCellKey
+        self.onLoadFullValue = onLoadFullValue
+        self.onDismiss = onDismiss
     }
 
     public var body: some View {
@@ -18,37 +44,48 @@ public struct RowInspectorView: View {
             fieldList
         }
         .frame(width: SemanticTokens.defaultInspectorWidth)
-        .background(SemanticTokens.windowBackground)
+        .background(SemanticTokens.underPageBackground.opacity(0.6))
     }
 
     private var headerBar: some View {
         HStack {
             Text("整行检查器")
-                .font(.headline)
+                .font(.system(size: 12.5, weight: .semibold))
             Spacer()
-            if let rowIdx = store.selectedRowIndex {
-                Text("第 \(rowIdx + 1) 行")
-                    .font(.caption.monospacedDigit())
+            if let rowNumber {
+                Text(verbatim: "第 \(String(rowNumber)) 行")
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(SemanticTokens.secondaryText)
             }
-            Button {
-                store.dismissTopLayer()
-            } label: {
+            Button(action: onDismiss) {
                 Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .semibold))
             }
             .buttonStyle(.plain)
             .help("关闭检查器 (Esc)")
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, SemanticTokens.spacingSM)
+        .frame(height: 32)
     }
 
     private var searchBar: some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(SemanticTokens.secondaryText)
-            TextField("过滤检查器字段…", text: $store.inspectorSearchText)
+                .font(.system(size: 11))
+                .foregroundStyle(SemanticTokens.tertiaryText)
+            TextField("过滤字段名…", text: $searchText)
                 .textFieldStyle(.plain)
+                .font(.system(size: 12))
+            if !searchText.isEmpty {
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SemanticTokens.tertiaryText)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 6)
@@ -57,10 +94,9 @@ public struct RowInspectorView: View {
     private var fieldList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
-                if let rowIdx = store.selectedRowIndex, rowIdx < store.rows.count {
-                    let row = store.rows[rowIdx]
+                if let row {
                     ForEach(filteredColumns) { column in
-                        fieldCard(rowIdx: rowIdx, row: row, column: column)
+                        fieldCard(row: row, column: column)
                     }
                 } else {
                     Text("请在数据网格中选中一行")
@@ -69,35 +105,36 @@ public struct RowInspectorView: View {
                         .padding(SemanticTokens.spacingMD)
                 }
             }
-            .padding(SemanticTokens.spacingMD)
+            .padding(SemanticTokens.spacingSM)
         }
     }
 
     private var filteredColumns: [AppColumnMeta] {
-        let query = store.inspectorSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return store.columns }
-        return store.columns.filter { $0.name.lowercased().contains(query) }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return columns }
+        return columns.filter { $0.name.lowercased().contains(query) }
     }
 
-    private func fieldCard(rowIdx: Int, row: AppTypedRow, column: AppColumnMeta) -> some View {
+    private func fieldCard(row: AppTypedRow, column: AppColumnMeta) -> some View {
         let colIdx = Int(column.ordinal)
         let baseValue = colIdx < row.values.count ? row.values[colIdx] : .null
-        let cacheKey = store.cellCacheKey(rowIndex: rowIdx, columnOrdinal: column.ordinal)
-        let resolvedValue = store.loadedFullValues[cacheKey] ?? baseValue
-        let isLoading = store.loadingFullCellKey == cacheKey
+        let cacheKey = "\(rowCachePrefix):\(column.ordinal)"
+        let resolvedValue = loadedFullValues[cacheKey] ?? baseValue
+        let isLoading = loadingFullCellKey == cacheKey
 
-        return VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
-            HStack {
-                Text(column.name)
-                    .font(.caption.weight(.semibold))
-                Text(column.dialectType)
-                    .font(.caption2.monospaced())
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(verbatim: column.name)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(SemanticTokens.primaryText)
+                Text(verbatim: column.dialectType)
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(SemanticTokens.tertiaryText)
+                    .lineLimit(1)
                 Spacer()
-                Button("复制原值") {
+                Button("复制") {
                     Task {
-                        let valueToCopy = await store.loadFullValueIfNeeded(rowIndex: rowIdx, column: column)
-                            ?? resolvedValue
+                        let valueToCopy = await onLoadFullValue(column) ?? resolvedValue
                         copyToPasteboard(TypedValueFormatter.exactRawString(for: valueToCopy))
                     }
                 }
@@ -105,47 +142,50 @@ public struct RowInspectorView: View {
                 .font(.caption)
             }
 
-            fieldBody(
-                rowIdx: rowIdx,
-                column: column,
-                resolvedValue: resolvedValue,
-                isLoading: isLoading
-            )
+            fieldBody(column: column, resolvedValue: resolvedValue, isLoading: isLoading)
         }
-        .padding(SemanticTokens.spacingSM)
-        .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+        .padding(8)
+        .background(SemanticTokens.windowBackground, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(SemanticTokens.separator.opacity(0.55), lineWidth: 0.5)
+        )
     }
 
     @ViewBuilder
     private func fieldBody(
-        rowIdx: Int,
         column: AppColumnMeta,
         resolvedValue: AppTypedValue,
         isLoading: Bool
     ) -> some View {
         if case let .unloaded(byteLen, preview) = resolvedValue {
             VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
-                Text(preview ?? "超长字段未加载")
-                    .font(SemanticTokens.monoFont)
+                Text(verbatim: preview ?? "超长字段未加载")
+                    .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(SemanticTokens.secondaryText)
                     .lineLimit(3)
                 Button(isLoading ? "加载中…" : "加载完整值 (\(TypedValueFormatter.formatBytes(byteLen)))") {
                     Task {
-                        _ = await store.loadFullValueIfNeeded(rowIndex: rowIdx, column: column)
+                        _ = await onLoadFullValue(column)
                     }
                 }
                 .disabled(isLoading)
                 .controlSize(.small)
             }
+        } else if resolvedValue == .null {
+            Text("NULL")
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(SemanticTokens.tertiaryText)
         } else if resolvedValue == .emptyString {
             Text("空字符串 (0 字符)")
                 .font(.caption.italic())
                 .foregroundStyle(SemanticTokens.tertiaryText)
         } else {
-            Text(inspectorDisplayText(for: resolvedValue))
-                .font(SemanticTokens.monoFont)
+            Text(verbatim: inspectorDisplayText(for: resolvedValue))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(SemanticTokens.primaryText)
                 .textSelection(.enabled)
-                .lineLimit(14)
+                .lineLimit(16)
         }
     }
 
@@ -155,14 +195,62 @@ public struct RowInspectorView: View {
         // while Copy always puts the 100% lossless full value on the pasteboard.
         if raw.count > 16384 {
             let prefix = raw.prefix(16384)
-            return "\(prefix)\n…（已加载完整值共 \(raw.count.formatted()) 字符，点击「复制原值」获取全部内容）"
+            return "\(prefix)\n…（已加载完整值共 \(String(raw.count)) 字符，点击「复制」获取全部内容）"
         }
-        return raw
+        return prettyPrintedJsonIfApplicable(raw) ?? raw
+    }
+
+    private func prettyPrintedJsonIfApplicable(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count <= 16384,
+              (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+              || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
+              let data = trimmed.data(using: .utf8),
+              let jsonObject = try? JSONSerialization.jsonObject(with: data),
+              let prettyData = try? JSONSerialization.data(
+                  withJSONObject: jsonObject,
+                  options: [.prettyPrinted, .sortedKeys]
+              )
+        else { return nil }
+        return String(data: prettyData, encoding: .utf8)
     }
 
     private func copyToPasteboard(_ text: String) {
         let board = NSPasteboard.general
         board.clearContents()
         board.setString(text, forType: .string)
+    }
+}
+
+/// Convenience wrapper binding `GenericRowInspectorView` to M1 `WorkspaceStore` (demo/prototype path).
+public struct RowInspectorView: View {
+    @Bindable public var store: WorkspaceStore
+
+    public init(store: WorkspaceStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        let rowIdx = store.selectedRowIndex
+        let selectedRow: AppTypedRow? = if let idx = rowIdx, idx < store.rows.count {
+            store.rows[idx]
+        } else {
+            nil
+        }
+        GenericRowInspectorView(
+            rowNumber: rowIdx.map { UInt64($0 + 1) },
+            columns: store.columns,
+            row: selectedRow,
+            loadedFullValues: store.loadedFullValues,
+            rowCachePrefix: rowIdx.map(String.init) ?? "0",
+            loadingFullCellKey: store.loadingFullCellKey,
+            onLoadFullValue: { column in
+                guard let idx = rowIdx else { return nil }
+                return await store.loadFullValueIfNeeded(rowIndex: idx, column: column)
+            },
+            onDismiss: {
+                store.dismissTopLayer()
+            }
+        )
     }
 }

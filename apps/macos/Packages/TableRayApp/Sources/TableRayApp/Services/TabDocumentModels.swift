@@ -68,16 +68,28 @@ public enum LosslessClipboardFormatter {
     }
 }
 
+/// Sub-view mode for a unique table document tab (`DESIGN.md §4.1`).
+public enum TableSubViewMode: String, Sendable, CaseIterable, Identifiable {
+    case data = "数据"
+    case structure = "结构"
+
+    public var id: String { rawValue }
+}
+
 /// State of a single unique table document tab within a connection workspace window (`blueprint.md §9.1`).
 public struct TableTabDocumentState: Sendable, Identifiable {
     public let id: String
     public let target: AppObjectIdentity
+    public var subViewMode: TableSubViewMode = .data
+    public var isFilterBarVisible: Bool = false
     public var columns: [AppColumnMeta] = []
     public var rows: [AppTypedRow] = []
     public var pkColumns: [String] = []
     public var stability: AppPaginationStability?
     public var filters: [AppFilterCondition] = []
     public var sorts: [AppSortSpec] = []
+    public var hiddenColumns: Set<String> = []
+    public var columnWidths: [String: CGFloat] = [:]
     public var pageSize: UInt32 = 100
     public var pageOffset: UInt64 = 0
     public var hasNext: Bool = false
@@ -117,6 +129,9 @@ public struct SqlTabDocumentState: Sendable, Identifiable {
     public var selectionUTF16Range = NSRange(location: 0, length: 0)
     public var lastReport: AppMultiResultExecutionReport?
     public var activeResultSetIndex: UInt32 = 0
+    public var selectedResultRowIndex: Int?
+    public var selectedResultColumnIndex: Int = 0
+    public var isResultPaneExpanded: Bool = false
     public var jumpTarget: SqlJumpTarget?
     public var statusMessage: String?
 

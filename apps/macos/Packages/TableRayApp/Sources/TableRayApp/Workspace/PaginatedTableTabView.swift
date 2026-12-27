@@ -1,16 +1,14 @@
+import AppKit
 import SwiftUI
 
-/// Paginated table view supporting parameterized filters, stable-key sorting, `UnstableNoPrimaryKey` warning,
-/// and lossless cell copy (`T01`).
+/// High-density paginated table document view with default-hidden multi-condition filter drawer (`⌘F`),
+/// header-click sorting, row-number gutter, smart column widths, `[数据 | 结构]` sub-view switcher,
+/// and unified single-row bottom footer (`docs/workspace-ui-redesign.md §4.5`).
 public struct PaginatedTableTabView: View {
     @Bindable public var controller: ConnectedWorkspaceController
     public let tabId: String
 
-    @State private var filterColumn = ""
-    @State private var filterOperator: AppFilterOperator = .equal
-    @State private var filterText = ""
-    @State private var sortColumn = ""
-    @State private var sortAscending = true
+    @State private var filterDraftRows: [FilterDraftRow] = [FilterDraftRow()]
     @State private var focusToken: UInt64 = 0
 
     public init(controller: ConnectedWorkspaceController, tabId: String) {
@@ -28,110 +26,75 @@ public struct PaginatedTableTabView: View {
     public var body: some View {
         if let state = tabState {
             VStack(spacing: 0) {
-                filterAndSortBar(state: state)
-                if case let .unstableNoPrimaryKey(notice) = state.stability {
-                    HStack(spacing: SemanticTokens.spacingXS) {
-                        Image(systemName: "info.circle.fill")
-                            .foregroundStyle(SemanticTokens.warningAccent)
-                        Text(notice)
-                            .font(.caption)
-                        Spacer()
-                    }
-                    .padding(.horizontal, SemanticTokens.spacingMD)
-                    .padding(.vertical, 5)
-                    .background(SemanticTokens.controlBackground)
+                if state.subViewMode == .data, state.isFilterBarVisible {
+                    TableFilterDrawerView(
+                        columns: state.columns,
+                        rows: $filterDraftRows,
+                        onApply: { applyFilterDrafts() },
+                        onClear: { clearFilters() },
+                        onClose: { toggleFilterBar(forceOpen: false) }
+                    )
+                    Divider()
                 }
+
+                if state.subViewMode == .data, case let .unstableNoPrimaryKey(notice) = state.stability {
+                    unstablePrimaryKeyBanner(notice: notice)
+                    Divider()
+                }
+
+                switch state.subViewMode {
+                case .data:
+                    gridBody(state: state)
+                case .structure:
+                    TableStructureReadonlyView(state: state)
+                }
+
                 Divider()
-                gridBody(state: state)
-                Divider()
-                paginationFooter(state: state)
+                TableBottomFooterView(
+                    state: state,
+                    onSelectSubView: { mode in
+                        controller.tabRegistry.updateTableTab(id: tabId) { $0.subViewMode = mode }
+                    },
+                    onToggleFilter: { toggleFilterBar(forceOpen: nil) },
+                    onToggleColumnVisibility: { colName, show in
+                        toggleColumnVisibility(columnName: colName, show: show)
+                    },
+                    onShowAllColumns: {
+                        controller.tabRegistry.updateTableTab(id: tabId) { $0.hiddenColumns.removeAll() }
+                    },
+                    onPrevPage: { stepPage(forward: false) },
+                    onNextPage: { stepPage(forward: true) },
+                    onRefresh: { Task { await controller.reloadTableTab(id: tabId) } }
+                )
+            }
+            .background(hiddenShortcutButtons)
+            .onChange(of: tabId, initial: true) { _, _ in
+                syncDraftsFromState()
             }
         }
     }
 
-    private func filterAndSortBar(state: TableTabDocumentState) -> some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
-            filterControls(state: state)
+    private var hiddenShortcutButtons: some View {
+        Button("") {
+            toggleFilterBar(forceOpen: nil)
+        }
+        .keyboardShortcut("f", modifiers: .command)
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func unstablePrimaryKeyBanner(notice: String) -> some View {
+        HStack(spacing: SemanticTokens.spacingXS) {
+            Image(systemName: "info.circle.fill")
+                .foregroundStyle(SemanticTokens.warningAccent)
+            Text(notice)
+                .font(.caption)
             Spacer()
-            sortAndCopyControls(state: state)
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, 6)
-    }
-
-    @ViewBuilder
-    private func filterControls(state: TableTabDocumentState) -> some View {
-        Picker("筛选列", selection: $filterColumn) {
-            Text("全部列").tag("")
-            ForEach(state.columns) { col in
-                Text(col.name).tag(col.name)
-            }
-        }
-        .frame(width: 140)
-        .controlSize(.small)
-
-        Picker("条件", selection: $filterOperator) {
-            ForEach(AppFilterOperator.allCases) { opItem in
-                Text(opItem.rawValue).tag(opItem)
-            }
-        }
-        .frame(width: 96)
-        .controlSize(.small)
-
-        if filterOperator.requiresValue {
-            TextField("参数化筛选值", text: $filterText)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
-                .frame(maxWidth: 200)
-        }
-
-        Button("应用筛选") { applyFilterAndSort() }
-            .controlSize(.small)
-
-        if !state.filters.isEmpty || !state.sorts.isEmpty {
-            Button("重置") {
-                filterColumn = ""
-                filterText = ""
-                sortColumn = ""
-                controller.tabRegistry.updateTableTab(id: tabId) {
-                    $0.filters = []
-                    $0.sorts = []
-                    $0.pageOffset = 0
-                }
-                Task { await controller.reloadTableTab(id: tabId) }
-            }
-            .controlSize(.small)
-        }
-    }
-
-    @ViewBuilder
-    private func sortAndCopyControls(state: TableTabDocumentState) -> some View {
-        Picker("排序", selection: $sortColumn) {
-            Text("默认主键序").tag("")
-            ForEach(state.columns) { col in
-                Text(col.name).tag(col.name)
-            }
-        }
-        .frame(width: 130)
-        .controlSize(.small)
-        .onChange(of: sortColumn) { _, _ in applyFilterAndSort() }
-
-        Button {
-            sortAscending.toggle()
-            applyFilterAndSort()
-        } label: {
-            Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
-        }
-        .controlSize(.small)
-        .help(sortAscending ? "升序" : "降序")
-
-        Button {
-            Task { await controller.copySelectedCellLosslessly(tabId: tabId) }
-        } label: {
-            Label("精确复制", systemImage: "doc.on.doc")
-        }
-        .controlSize(.small)
-        .disabled(state.selectedRowIndex == nil)
+        .padding(.vertical, 5)
+        .background(SemanticTokens.controlBackground)
     }
 
     @ViewBuilder
@@ -147,85 +110,161 @@ public struct PaginatedTableTabView: View {
                 if case .loadingRetainingPrevious = state.displayState {
                     StateBannerView(state: state.displayState) {}
                 }
-                GridTableViewRepresentable(
-                    columns: state.columns,
-                    rows: state.rows,
-                    selectedRowIndex: state.selectedRowIndex,
-                    focusRestoreToken: focusToken,
-                    onSelectCell: { row, col in
-                        controller.tabRegistry.updateTableTab(id: tabId) {
-                            $0.selectedRowIndex = row
-                            $0.selectedColumnIndex = col
-                        }
-                    },
-                    onSpacePressed: { controller.isInspectorOpen.toggle() },
-                    onEscapePressed: {
-                        if controller.isInspectorOpen {
-                            controller.isInspectorOpen = false
-                            focusToken &+= 1
-                        }
-                    }
-                )
+                makeGridView(state: state)
             }
         }
     }
 
-    private func paginationFooter(state: TableTabDocumentState) -> some View {
-        HStack(spacing: SemanticTokens.spacingMD) {
-            Text("本页 \(state.rows.count) 行 · 偏移 \(state.pageOffset)")
-                .font(.caption.monospacedDigit())
-            if !state.pkColumns.isEmpty {
-                Text("稳定主键：\(state.pkColumns.joined(separator: ", "))")
-                    .font(.caption)
-                    .foregroundStyle(SemanticTokens.secondaryText)
-            }
-            Text("时区：\(state.sessionTz)")
-                .font(.caption.monospaced())
-                .foregroundStyle(SemanticTokens.secondaryText)
-            Spacer()
-            Button("上一页") {
+    private func makeGridView(state: TableTabDocumentState) -> some View {
+        GridTableViewRepresentable(
+            columns: state.columns,
+            rows: state.rows,
+            selectedRowIndex: state.selectedRowIndex,
+            selectedColumnIndex: state.selectedColumnIndex,
+            focusRestoreToken: focusToken,
+            pageOffset: state.pageOffset,
+            showRowNumbers: true,
+            hiddenColumns: state.hiddenColumns,
+            savedColumnWidths: state.columnWidths,
+            activeSort: state.sorts.first,
+            onSelectCell: { row, col in
                 controller.tabRegistry.updateTableTab(id: tabId) {
-                    $0.pageOffset = $0.pageOffset >= UInt64($0.pageSize) ? $0.pageOffset - UInt64($0.pageSize) : 0
+                    $0.selectedRowIndex = row
+                    $0.selectedColumnIndex = col
                 }
-                Task { await controller.reloadTableTab(id: tabId) }
-            }
-            .controlSize(.small)
-            .disabled(!state.hasPrev)
+            },
+            onSpacePressed: { controller.isInspectorOpen.toggle() },
+            onEscapePressed: { handleEscape(state: state) },
+            onColumnHeaderClick: { colName in
+                handleHeaderSortClick(columnName: colName, currentSorts: state.sorts)
+            },
+            onColumnWidthChanged: { colName, width in
+                controller.tabRegistry.updateTableTab(id: tabId) { $0.columnWidths[colName] = width }
+            },
+            onCopyCell: { row, col in
+                Task {
+                    await controller.copySelectedCellLosslessly(
+                        tabId: tabId,
+                        rowOverride: row,
+                        columnOverride: col
+                    )
+                }
+            },
+            onCopyRowAsJson: { row in copyRowAsJson(state: state, rowIndex: row) },
+            onFilterByCellValue: { colName, value in applyQuickFilter(columnName: colName, value: value) }
+        )
+    }
+}
 
-            Button("下一页") {
-                controller.tabRegistry.updateTableTab(id: tabId) {
-                    $0.pageOffset += UInt64($0.pageSize)
-                }
-                Task { await controller.reloadTableTab(id: tabId) }
+private extension PaginatedTableTabView {
+    func toggleColumnVisibility(columnName: String, show: Bool) {
+        controller.tabRegistry.updateTableTab(id: tabId) { state in
+            if show {
+                state.hiddenColumns.remove(columnName)
+            } else if state.columns.count - state.hiddenColumns.count > 1 {
+                state.hiddenColumns.insert(columnName)
             }
-            .controlSize(.small)
-            .disabled(!state.hasNext)
         }
-        .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, 5)
     }
 
-    private func applyFilterAndSort() {
-        var filters: [AppFilterCondition] = []
-        if !filterColumn.isEmpty {
-            let value: AppTypedValue? = if !filterOperator.requiresValue {
-                nil
-            } else if let intVal = Int64(filterText) {
-                .int64(intVal)
+    func stepPage(forward: Bool) {
+        controller.tabRegistry.updateTableTab(id: tabId) { state in
+            if forward {
+                state.pageOffset += UInt64(state.pageSize)
             } else {
-                .text(filterText)
+                state.pageOffset = state.pageOffset >= UInt64(state.pageSize)
+                    ? state.pageOffset - UInt64(state.pageSize)
+                    : 0
             }
-            filters.append(AppFilterCondition(columnName: filterColumn, filterOp: filterOperator, value: value))
         }
-        var sorts: [AppSortSpec] = []
-        if !sortColumn.isEmpty {
-            sorts.append(AppSortSpec(columnName: sortColumn, ascending: sortAscending))
+        Task { await controller.reloadTableTab(id: tabId) }
+    }
+
+    func toggleFilterBar(forceOpen: Bool?) {
+        controller.tabRegistry.updateTableTab(id: tabId) { state in
+            let nextOpen = forceOpen ?? !state.isFilterBarVisible
+            state.isFilterBarVisible = nextOpen
+            if nextOpen, state.subViewMode != .data {
+                state.subViewMode = .data
+            }
         }
+        syncDraftsFromState()
+    }
+
+    func syncDraftsFromState() {
+        guard let state = tabState else { return }
+        if state.filters.isEmpty {
+            let defaultCol = state.columns.first?.name ?? ""
+            filterDraftRows = [FilterDraftRow(columnName: defaultCol)]
+        } else {
+            filterDraftRows = state.filters.map(FilterDraftRow.from)
+        }
+    }
+
+    func applyFilterDrafts() {
+        let conditions = filterDraftRows.compactMap { $0.toAppFilterCondition() }
         controller.tabRegistry.updateTableTab(id: tabId) {
-            $0.filters = filters
-            $0.sorts = sorts
+            $0.filters = conditions
             $0.pageOffset = 0
         }
         Task { await controller.reloadTableTab(id: tabId) }
+    }
+
+    func clearFilters() {
+        let defaultCol = tabState?.columns.first?.name ?? ""
+        filterDraftRows = [FilterDraftRow(columnName: defaultCol)]
+        controller.tabRegistry.updateTableTab(id: tabId) {
+            $0.filters = []
+            $0.pageOffset = 0
+        }
+        Task { await controller.reloadTableTab(id: tabId) }
+    }
+
+    func applyQuickFilter(columnName: String, value: AppTypedValue) {
+        let condition = if value == .null {
+            AppFilterCondition(columnName: columnName, filterOp: .isNull, value: nil)
+        } else {
+            AppFilterCondition(columnName: columnName, filterOp: .equal, value: value)
+        }
+        controller.tabRegistry.updateTableTab(id: tabId) {
+            $0.filters = [condition]
+            $0.isFilterBarVisible = true
+            $0.pageOffset = 0
+        }
+        syncDraftsFromState()
+        Task { await controller.reloadTableTab(id: tabId) }
+    }
+
+    func handleHeaderSortClick(columnName: String, currentSorts: [AppSortSpec]) {
+        let nextSorts = GridColumnLayoutHelper.nextSortState(
+            clickedColumn: columnName,
+            currentSorts: currentSorts
+        )
+        controller.tabRegistry.updateTableTab(id: tabId) {
+            $0.sorts = nextSorts
+            $0.pageOffset = 0
+        }
+        Task { await controller.reloadTableTab(id: tabId) }
+    }
+
+    func handleEscape(state: TableTabDocumentState) {
+        if state.isFilterBarVisible {
+            toggleFilterBar(forceOpen: false)
+            focusToken &+= 1
+        } else if controller.isInspectorOpen {
+            controller.isInspectorOpen = false
+            focusToken &+= 1
+        }
+    }
+
+    func copyRowAsJson(state: TableTabDocumentState, rowIndex: Int) {
+        guard rowIndex >= 0, rowIndex < state.rows.count else { return }
+        let json = GridColumnLayoutHelper.rowAsPrettyJson(
+            columns: state.columns,
+            row: state.rows[rowIndex]
+        )
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(json, forType: .string)
+        controller.statusMessage = "已复制整行为 JSON（\(String(json.count)) 字符）"
     }
 }

@@ -1,15 +1,22 @@
 import AppKit
 import SwiftUI
 
-/// Custom `NSTableView` subclass handling keyboard-first `Space` & `Esc` with IME safety.
+/// Custom `NSTableView` subclass handling keyboard-first `Space`, `Esc`, and `⌘C` with IME safety.
 @MainActor
 final class TableRayGridTableView: NSTableView {
     var onSpacePressed: (() -> Void)?
     var onEscapePressed: (() -> Void)?
+    var onCopyShortcut: (() -> Void)?
+    var onCellClicked: ((Int, Int) -> Void)?
 
     override func keyDown(with event: NSEvent) {
         if let editor = currentEditor() as? NSTextView, editor.hasMarkedText() {
             super.keyDown(with: event)
+            return
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+            onCopyShortcut?()
             return
         }
         // Space key (keyCode 49) toggles Row Inspector ONLY when not editing a cell.
@@ -24,35 +31,119 @@ final class TableRayGridTableView: NSTableView {
         }
         super.keyDown(with: event)
     }
+
+    override func mouseDown(with event: NSEvent) {
+        let localPoint = convert(event.locationInWindow, from: nil)
+        let row = row(at: localPoint)
+        let col = column(at: localPoint)
+        super.mouseDown(with: event)
+        if row >= 0, col >= 0 {
+            onCellClicked?(row, col)
+        }
+    }
 }
 
-/// High-density AppKit `NSTableView` wrapper implementing all 4 `ADR-0009` optimizations:
-/// fixed row height, layer-backed compositing, single-line view reuse, and visible-column culling.
+/// Lightweight frame-laid-out cell view avoiding AutoLayout churn for `ADR-0009` 200-column scrolling.
+@MainActor
+final class TableRayGridCellView: NSTableCellView {
+    let label = NSTextField(labelWithString: "")
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        label.lineBreakMode = .byTruncatingTail
+        label.usesSingleLineMode = true
+        label.maximumNumberOfLines = 1
+        label.drawsBackground = false
+        label.isBezeled = false
+        label.isEditable = false
+        label.isSelectable = false
+        addSubview(label)
+        textField = label
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
+    override func layout() {
+        super.layout()
+        let textHeight = ceil(label.intrinsicContentSize.height)
+        let yPos = max(0, floor((bounds.height - textHeight) / 2))
+        label.frame = NSRect(x: 8, y: yPos, width: max(0, bounds.width - 16), height: textHeight)
+    }
+
+    func setFocusedCellHighlight(_ focused: Bool) {
+        layer?.borderWidth = focused ? 1.5 : 0
+        layer?.borderColor = focused ? SemanticTokens.gridSelectedCellBorderNSColor.cgColor : nil
+        layer?.cornerRadius = focused ? 2 : 0
+    }
+}
+
+/// High-density AppKit `NSTableView` wrapper implementing all 4 `ADR-0009` optimizations plus
+/// fixed row-number gutter, smart column widths, header-click sorting, and lossless cell copy.
 public struct GridTableViewRepresentable: NSViewRepresentable {
     public let columns: [AppColumnMeta]
     public let rows: [AppTypedRow]
     public let selectedRowIndex: Int?
+    public let selectedColumnIndex: Int
     public let focusRestoreToken: UInt64
+    public let pageOffset: UInt64
+    public let showRowNumbers: Bool
+    public let hiddenColumns: Set<String>
+    public let savedColumnWidths: [String: CGFloat]
+    public let activeSort: AppSortSpec?
+    public let gridFontSize: CGFloat
     public let onSelectCell: (Int, Int) -> Void
     public let onSpacePressed: () -> Void
     public let onEscapePressed: () -> Void
+    public let onColumnHeaderClick: ((String) -> Void)?
+    public let onColumnWidthChanged: ((String, CGFloat) -> Void)?
+    public let onCopyCell: ((Int, Int) -> Void)?
+    public let onCopyRowAsJson: ((Int) -> Void)?
+    public let onFilterByCellValue: ((String, AppTypedValue) -> Void)?
 
     public init(
         columns: [AppColumnMeta],
         rows: [AppTypedRow],
         selectedRowIndex: Int?,
+        selectedColumnIndex: Int = 0,
         focusRestoreToken: UInt64,
+        pageOffset: UInt64 = 0,
+        showRowNumbers: Bool = true,
+        hiddenColumns: Set<String> = [],
+        savedColumnWidths: [String: CGFloat] = [:],
+        activeSort: AppSortSpec? = nil,
+        gridFontSize: CGFloat = 12,
         onSelectCell: @escaping (Int, Int) -> Void,
         onSpacePressed: @escaping () -> Void,
-        onEscapePressed: @escaping () -> Void
+        onEscapePressed: @escaping () -> Void,
+        onColumnHeaderClick: ((String) -> Void)? = nil,
+        onColumnWidthChanged: ((String, CGFloat) -> Void)? = nil,
+        onCopyCell: ((Int, Int) -> Void)? = nil,
+        onCopyRowAsJson: ((Int) -> Void)? = nil,
+        onFilterByCellValue: ((String, AppTypedValue) -> Void)? = nil
     ) {
         self.columns = columns
         self.rows = rows
         self.selectedRowIndex = selectedRowIndex
+        self.selectedColumnIndex = selectedColumnIndex
         self.focusRestoreToken = focusRestoreToken
+        self.pageOffset = pageOffset
+        self.showRowNumbers = showRowNumbers
+        self.hiddenColumns = hiddenColumns
+        self.savedColumnWidths = savedColumnWidths
+        self.activeSort = activeSort
+        self.gridFontSize = gridFontSize
         self.onSelectCell = onSelectCell
         self.onSpacePressed = onSpacePressed
         self.onEscapePressed = onEscapePressed
+        self.onColumnHeaderClick = onColumnHeaderClick
+        self.onColumnWidthChanged = onColumnWidthChanged
+        self.onCopyCell = onCopyCell
+        self.onCopyRowAsJson = onCopyRowAsJson
+        self.onFilterByCellValue = onFilterByCellValue
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -64,37 +155,54 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
         scrollView.wantsLayer = true
 
         let tableView = TableRayGridTableView()
         tableView.wantsLayer = true
-        tableView.rowHeight = SemanticTokens.comfortableRowHeight
+        tableView.style = .plain
+        tableView.rowHeight = SemanticTokens.defaultGridRowHeight
         tableView.usesAutomaticRowHeights = false
         tableView.usesAlternatingRowBackgroundColors = true
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
-        tableView.intercellSpacing = NSSize(width: 4, height: 0)
+        tableView.intercellSpacing = NSSize(width: 0, height: 0)
+        tableView.gridColor = SemanticTokens.gridLineNSColor
         tableView.gridStyleMask = [.solidVerticalGridLineMask, .solidHorizontalGridLineMask]
         tableView.dataSource = context.coordinator
         tableView.delegate = context.coordinator
-        tableView.onSpacePressed = onSpacePressed
-        tableView.onEscapePressed = onEscapePressed
+        tableView.menu = context.coordinator.buildContextMenu()
+        context.coordinator.bindCallbacks(on: tableView)
 
         scrollView.documentView = tableView
         context.coordinator.tableView = tableView
-        context.coordinator.syncColumns(columns)
+        context.coordinator.syncColumns(columns, rows: rows)
+        context.coordinator.syncSortIndicator(activeSort)
         return scrollView
     }
 
     public func updateNSView(_ nsView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tableView = context.coordinator.tableView else { return }
-        tableView.onSpacePressed = onSpacePressed
-        tableView.onEscapePressed = onEscapePressed
+        context.coordinator.bindCallbacks(on: tableView)
 
-        let columnsChanged = context.coordinator.syncColumns(columns)
-        let rowsChanged = context.coordinator.syncRowCount(rows.count)
-        if columnsChanged || rowsChanged {
+        let columnsChanged = context.coordinator.syncColumns(columns, rows: rows)
+        let rowsChanged = context.coordinator.syncRowState(rows: rows, pageOffset: pageOffset)
+        let fontChanged = context.coordinator.syncFontSize(gridFontSize)
+        let focusCellChanged = context.coordinator.syncFocusedCell(
+            row: selectedRowIndex,
+            col: selectedColumnIndex
+        )
+        context.coordinator.syncSortIndicator(activeSort)
+
+        if columnsChanged || rowsChanged || fontChanged {
             tableView.reloadData()
+        } else if focusCellChanged {
+            let visibleRows = tableView.rows(in: tableView.visibleRect)
+            if visibleRows.length > 0 {
+                let rowSet = IndexSet(integersIn: visibleRows.location ..< NSMaxRange(visibleRows))
+                let colSet = IndexSet(integersIn: 0 ..< tableView.numberOfColumns)
+                tableView.reloadData(forRowIndexes: rowSet, columnIndexes: colSet)
+            }
         }
 
         if let rowIdx = selectedRowIndex, rowIdx >= 0, rowIdx < rows.count, tableView.selectedRow != rowIdx {
@@ -104,100 +212,6 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         if context.coordinator.lastFocusToken != focusRestoreToken {
             context.coordinator.lastFocusToken = focusRestoreToken
             nsView.window?.makeFirstResponder(tableView)
-        }
-    }
-
-    @MainActor
-    public final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-        var parent: GridTableViewRepresentable
-        weak var tableView: TableRayGridTableView?
-        var lastFocusToken: UInt64 = 0
-        private var currentColumnSignature: [String] = []
-        private var currentRowCount: Int = 0
-
-        init(parent: GridTableViewRepresentable) {
-            self.parent = parent
-        }
-
-        @discardableResult
-        func syncColumns(_ columns: [AppColumnMeta]) -> Bool {
-            let signature = columns.map { "\($0.ordinal):\($0.name)" }
-            guard signature != currentColumnSignature, let tableView else { return false }
-            currentColumnSignature = signature
-
-            for existing in tableView.tableColumns.reversed() {
-                tableView.removeTableColumn(existing)
-            }
-            for col in columns {
-                let tableCol = NSTableColumn(
-                    identifier: NSUserInterfaceItemIdentifier("col_\(col.ordinal)")
-                )
-                tableCol.title = col.name
-                tableCol.width = col.name.contains("json") || col.name.contains("note") ? 220 : 130
-                tableCol.minWidth = 70
-                tableView.addTableColumn(tableCol)
-            }
-            return true
-        }
-
-        @discardableResult
-        func syncRowCount(_ newCount: Int) -> Bool {
-            guard newCount != currentRowCount else { return false }
-            currentRowCount = newCount
-            return true
-        }
-
-        public func numberOfRows(in _: NSTableView) -> Int {
-            parent.rows.count
-        }
-
-        public func tableView(
-            _ tableView: NSTableView,
-            viewFor tableColumn: NSTableColumn?,
-            row: Int
-        ) -> NSView? {
-            guard let tableColumn, row >= 0, row < parent.rows.count else { return nil }
-            let colIndex = tableView.column(withIdentifier: tableColumn.identifier)
-            guard colIndex >= 0 else { return nil }
-
-            // ADR-0009 Level-1 optimization: cull off-screen columns outside visibleRect + buffer.
-            let colRect = tableView.rect(ofColumn: colIndex)
-            let visibleX = tableView.visibleRect.insetBy(dx: -240, dy: 0)
-            if !visibleX.isEmpty, !colRect.intersects(visibleX) {
-                return nil
-            }
-
-            let cellId = NSUserInterfaceItemIdentifier("TableRayGridCell")
-            let field: NSTextField
-            if let reused = tableView.makeView(withIdentifier: cellId, owner: nil) as? NSTextField {
-                field = reused
-            } else {
-                field = NSTextField(labelWithString: "")
-                field.identifier = cellId
-                field.lineBreakMode = .byTruncatingTail
-                field.usesSingleLineMode = true
-                field.maximumNumberOfLines = 1
-            }
-
-            let rowValues = parent.rows[row].values
-            let value = colIndex < rowValues.count ? rowValues[colIndex] : .null
-            let display = TypedValueFormatter.gridDisplay(for: value)
-            field.stringValue = display.text
-            field.font = display.isSentinel
-                ? SemanticTokens.italicNullNSFont
-                : SemanticTokens.monoCellNSFont
-            field.textColor = display.isSentinel ? .tertiaryLabelColor : .labelColor
-            field.alignment = display.isNumeric ? .right : .left
-            return field
-        }
-
-        public func tableViewSelectionDidChange(_ notification: Notification) {
-            guard let tableView = notification.object as? NSTableView else { return }
-            let row = tableView.selectedRow
-            if row >= 0 {
-                let col = max(0, tableView.clickedColumn)
-                parent.onSelectCell(row, col)
-            }
         }
     }
 }

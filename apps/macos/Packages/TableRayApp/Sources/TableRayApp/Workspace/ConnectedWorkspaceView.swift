@@ -32,6 +32,10 @@ public struct ConnectedWorkspaceView: View {
                     }
                     tabWorkspacePane
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if controller.isInspectorOpen, !compact {
+                        Divider()
+                        activeInspectorPane
+                    }
                 }
             }
             .frame(minWidth: 1024, minHeight: 700)
@@ -203,8 +207,63 @@ public struct ConnectedWorkspaceView: View {
             }
         }
     }
+}
 
-    private var emptyWorkspacePlaceholder: some View {
+private extension ConnectedWorkspaceView {
+    @ViewBuilder
+    var activeInspectorPane: some View {
+        switch controller.activeTab {
+        case let .table(state):
+            let rowIdx = state.selectedRowIndex
+            let selectedRow: AppTypedRow? = if let idx = rowIdx, idx < state.rows.count {
+                state.rows[idx]
+            } else {
+                nil
+            }
+            GenericRowInspectorView(
+                rowNumber: rowIdx.map { state.pageOffset + UInt64($0 + 1) },
+                columns: state.columns,
+                row: selectedRow,
+                loadedFullValues: state.loadedFullValues,
+                rowCachePrefix: rowIdx.map(String.init) ?? "0",
+                onLoadFullValue: { col in
+                    guard let idx = rowIdx else { return nil }
+                    return await controller.fetchFullCellValue(
+                        tabId: "table:\(state.id)",
+                        rowIndex: idx,
+                        column: col
+                    )
+                },
+                onDismiss: { controller.isInspectorOpen = false }
+            )
+        case let .sql(state):
+            let activeSet = state.lastReport?.resultSets.first { $0.resultSetIndex == state.activeResultSetIndex }
+                ?? state.lastReport?.resultSets.first
+            let rowIdx = state.selectedResultRowIndex
+            let selectedRow: AppTypedRow? = if let set = activeSet, let idx = rowIdx, idx < set.rows.count {
+                set.rows[idx]
+            } else {
+                nil
+            }
+            GenericRowInspectorView(
+                rowNumber: rowIdx.map { UInt64($0 + 1) },
+                columns: activeSet?.columns ?? [],
+                row: selectedRow,
+                onLoadFullValue: { _ in nil },
+                onDismiss: { controller.isInspectorOpen = false }
+            )
+        case nil:
+            GenericRowInspectorView(
+                rowNumber: nil,
+                columns: [],
+                row: nil,
+                onLoadFullValue: { _ in nil },
+                onDismiss: { controller.isInspectorOpen = false }
+            )
+        }
+    }
+
+    var emptyWorkspacePlaceholder: some View {
         VStack(spacing: SemanticTokens.spacingMD) {
             Image(systemName: "tablecells")
                 .font(.system(size: 32, weight: .light))
@@ -228,9 +287,7 @@ public struct ConnectedWorkspaceView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-}
 
-private extension ConnectedWorkspaceView {
     var clearVerificationBinding: Binding<AppVerificationItem?> {
         Binding(
             get: {
