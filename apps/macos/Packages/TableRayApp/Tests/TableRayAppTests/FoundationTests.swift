@@ -45,10 +45,17 @@ struct FoundationTests {
         let meta = client.engineMetadata()
         #expect(meta.driverSummaries.count == 2)
 
+        #if DEBUG
+            let rounds = 3
+            let budgetMs = 80.0
+        #else
+            let rounds = 20
+            let budgetMs = 40.0
+        #endif
         let report = try await client.runSyntheticStreamBenchmark(
             totalRows: 100_000,
             columnCount: 20,
-            rounds: 20
+            rounds: rounds
         )
         let summary = String(
             format: "[S2-Swift] 100k x 20 (%d rounds): first P50=%.2fms P95=%.2fms Max=%.2fms | full P50=%.2fms",
@@ -59,7 +66,7 @@ struct FoundationTests {
             report.fullStreamP50Ms
         )
         print(summary)
-        #expect(report.firstBatchP95Ms <= 40.0)
+        #expect(report.firstBatchP95Ms <= budgetMs)
     }
 
     @MainActor

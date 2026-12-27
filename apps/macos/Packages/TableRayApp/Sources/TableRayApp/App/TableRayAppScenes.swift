@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 public enum TableRayBootstrap {
     public static func didFinishLaunching() {
-        // Expanded in M1-03 with StatusBarController & multi-window AppCoordinator.
+        StatusBarController.shared.startObservingWindows()
     }
 }
 
@@ -15,7 +15,7 @@ public enum TableRayAppScenes {
     @SceneBuilder
     public static func makeMainScenes() -> some Scene {
         WindowGroup("TableRay") {
-            RootShellView()
+            RootWorkspaceContainerView()
         }
         .defaultSize(width: 1280, height: 800)
 
@@ -26,42 +26,33 @@ public enum TableRayAppScenes {
     }
 }
 
-public struct RootShellView: View {
+public struct RootWorkspaceContainerView: View {
     private let channelEnv = ChannelEnvironment.current()
-    @State private var engineSummary: String = "Initializing Rust Core Engine…"
+    @State private var store = WorkspaceStore(source: SyntheticDemoSource())
+    @State private var liveSource: LiveEngineGridSource?
 
     public init() {}
 
     public var body: some View {
-        VStack(spacing: SemanticTokens.spacingLG) {
-            Image(nsImage: AppAssets.artworkImage())
-                .resizable()
-                .scaledToFit()
-                .frame(width: 96, height: 96)
-                .accessibilityLabel("TableRay")
+        WorkspaceView(store: store, onToggleLiveSource: toggleSource)
+            .onDisappear {
+                Task { await liveSource?.closeAllSessions() }
+            }
+    }
 
-            Text(AppStrings.localized("brand.name"))
-                .font(.largeTitle.weight(.semibold))
-
-            Text(AppStrings.localized("brand.tagline"))
-                .font(.body)
-                .foregroundStyle(SemanticTokens.secondaryText)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 460)
-
-            Text("Channel: \(channelEnv.channel.rawValue) · \(engineSummary)")
-                .font(.caption.monospaced())
-                .foregroundStyle(SemanticTokens.tertiaryText)
-        }
-        .padding(32)
-        .frame(minWidth: 640, minHeight: 420)
-        .task {
-            do {
-                let client = try EngineClient(dataDir: channelEnv.dataDirectoryURL)
-                let meta = client.engineMetadata()
-                engineSummary = "\(meta.contractNamespace) v\(meta.engineVersion)"
-            } catch {
-                engineSummary = "Engine init error: \(error.localizedDescription)"
+    private func toggleSource() {
+        Task {
+            if store.isDemoSource {
+                do {
+                    let client = try EngineClient(dataDir: channelEnv.dataDirectoryURL)
+                    let live = LiveEngineGridSource(engine: client)
+                    liveSource = live
+                    await store.switchSource(live)
+                } catch {
+                    store.statusMessage = "初始化引擎失败：\(error.localizedDescription)"
+                }
+            } else {
+                await store.switchSource(SyntheticDemoSource())
             }
         }
     }
