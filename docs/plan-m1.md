@@ -11,7 +11,7 @@
 | **依据文档** | [blueprint.md](../blueprint.md)（V1.2） · [DESIGN.md](../DESIGN.md)（V1.1） · [dev-landing.md](../dev-landing.md)（V1.2） · [GLOSSARY.md](../GLOSSARY.md) · [AGENTS.md](../AGENTS.md) · [plan-m0.md](plan-m0.md) |
 | **关联 ADR** | [ADR-0001](adr/0001-row-level-loaded-column-conflict-verification.md) · [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) · [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md) · [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md)（及 M0 实机产出的 `ADR-0005` / `0006` / `0009`） |
 | **参考工时** | `45～80 h`（双引擎基线，按单人 + AI 协作口径估算） |
-| **阶段状态** | `已定稿 · 待启动实施` |
+| **阶段状态** | `已完成（M1-01～M1-08 全部落地，./scripts/check.sh、./scripts/test-dbs.sh --all、./scripts/bench-results.sh --all 与 Release 构建全绿；仅实体桌面 R1 人工截图待补录）` |
 
 > 本文档受 [AGENTS.md](../AGENTS.md) 约束，既是 M1 的详细工程技术方案，也是本阶段的动态执行台账；每完成一张开发卡，须在第 7 节原位更新完成状态、实测证据、验收文档链接与阻断项。
 
@@ -485,27 +485,27 @@ apps/macos/Packages/TableRayApp/Sources/TableRayApp/
 
 | 卡号 | 映射卡 | 任务名称 | 状态 | 完成日期 | 关键产出 / 验收文档 | 实测命令与结果摘要 | 阻断项 / 备注 |
 |---|---|---|---|---|---|---|---|
-| `M1-01` | `D01a` | 统一命令总线、双环境工作区、`⌘K` 与行检查器 | `待开始` | — | 拟落 `TableRayApp` (`CommandRegistry` / `SyntheticDemoSource` / `QuickOpenSheet` / `DataGrid` / `RowInspector`) | — | 开工前确认 M0 macOS 薄壳及 `S1/S2/S4` ADR 已合入主干 |
-| `M1-02` | `D02` | 双引擎异步 SPI、会话代次与真实只读数据边界 | `待开始` | — | 拟落 `domain::spi`、`mysql`/`postgres` 流式与 `fetch_cell_full_value`、`fixtures/m1/` | — | 可在 Linux / macOS + Docker 独立先行 |
-| `M1-03` | `D01b` | 最小化菜单栏三态、4+1 异常态与窄窗适配 | `待开始` | — | 拟落 `MenuBar/StatusBarController.swift`、`StateBannerView`、`docs/acceptance/D01.md` | — | 依赖 `M1-01` |
-| `M1-04` | `D03a` | 运行时有界流式调度与 UniFFI v1 扩展 | `待开始` | — | 拟落 `runtime::session` / `query`、`tableray-ffi` 扩展与刷新 `TableRayBridge` | — | 依赖 `M1-02` |
-| `M1-05` | `D03b` | Swift `EngineClient` 双源统一网格接入 | `待开始` | — | 拟落 `EngineClient.swift` 双源统一接入、`docs/acceptance/D03.md` | — | 依赖 `M1-03`、`M1-04` |
-| `M1-06` | `D04` | 防竞态取消状态机与双库 100 轮并发取消压测 | `待开始` | — | 拟落 `runtime::session::cancel`、`d04` 百轮压测、UI `⌘.`、`docs/acceptance/D04.md` | — | 引擎压测依赖 `M1-04`；UI 联调依赖 `M1-05` |
-| `M1-07` | `D05` | 百万行流式导出样例、宽表与冷启动基准脚本 | `待开始` | — | 拟落 `bench_export.rs`、`scripts/bench-results.sh`、`docs/acceptance/D05.md`、更新许可清单 | — | 依赖 `M1-05`、`M1-06` |
-| `M1-08` | `D06` | `R1` 查表视觉评审、原型复盘与 M2 准入决策 | `待开始` | — | 拟落 `docs/acceptance/D06.md`（含 `R1` 截图索引与 M2/`S6` 启动范围） | — | 依赖 `M1-03`、`M1-05`、`M1-06`、`M1-07` |
+| `M1-01` | `D01a` | 统一命令总线、双环境工作区、`⌘K` 与行检查器 | `已完成` | `2026-12-26` | `CommandRegistry`、`SyntheticDemoSource`、`WorkspaceStore`、`QuickOpenSheet`、`GridTableViewRepresentable`、`RowInspectorView`（commit `fc8afcb`） | `swift test` 10/10 通过（含 `⌘K → 测试环境 → Space 8 MiB JSON → Esc` 焦点闭环）、`swiftlint --strict` 0 违例 | 实体桌面人工视觉截图待补录 |
+| `M1-02` | `D02` | 双引擎异步 SPI、会话代次与真实只读数据边界 | `已完成` | `2026-12-26` | `domain::spi`、`mysql`/`postgres` 流式与 `fetch_cell_full_value`、`fixtures/m1/`、`d02_boundary.rs`（commit `48dc5d6`） | `./scripts/test-dbs.sh --d02` 双库全绿（动态/重复列、128 KiB 回读、空表、Permission 拦截、200 列、`run_tag` 清理） | 无 |
+| `M1-03` | `D01b` | 最小化菜单栏三态、4+1 异常态与窄窗适配 | `已完成` | `2026-12-26` | `MenuBar/StatusBarController.swift`、`StateBannerView`、`WorkspaceView`、[D01.md](acceptance/D01.md)（commit `fc8afcb`） | 双窗最小化单图标、三态优先级与零泄露单测全绿、`no_sensitive_menubar_interpolation` 零违例 | 实体桌面三断点明暗截图待人工补录 |
+| `M1-04` | `D03a` | 运行时有界流式调度与 UniFFI v1 扩展 | `已完成` | `2026-12-26` | `runtime::session`、`runtime::query`、`tableray-ffi` 扩展、刷新 `TableRayBridge`（commit `02259ca`） | `./scripts/gen-bindings.sh --check` 零漂移、`check-boundaries.sh` 全绿、Rust 单测全绿 | 无 |
+| `M1-05` | `D03b` | Swift `EngineClient` 双源统一网格接入 | `已完成` | `2026-12-26` | `EngineClient.swift`、`LiveEngineGridSource.swift`、[D03.md](acceptance/D03.md)（commit `fc8afcb`） | `M1PrototypeTests.liveDualDatabaseEndToEndRead` 实连 Docker MySQL 8.4 + PG 17 全绿（`0.066 s`） | 无 |
+| `M1-06` | `D04` | 防竞态取消状态机与双库 100 轮并发取消压测 | `已完成` | `2026-12-26` | `SessionActor` 守卫先释后发终态、`d04_cancel.rs`、[D04.md](acceptance/D04.md)（commit `02259ca`） | `./scripts/test-dbs.sh --d04`：MySQL `100/100 + 8483` 并行（`1.87 s`）；PG `100/100 + 3367` 并行（`1.77 s`） | 无 |
+| `M1-07` | `D05` | 百万行流式导出样例、宽表与冷启动基准脚本 | `已完成` | `2026-12-26` | `runtime::transfer::bench_export`、`d05_bench.rs`、`scripts/bench-results.sh`、[D05.md](acceptance/D05.md)（commit `108df62`） | `./scripts/bench-results.sh --all` 全绿：MySQL/PG 100 万行 RSS `12.72 / 11.83 MiB`；冷启动 `197.2 ms` / `43.9 MiB` | 无 |
+| `M1-08` | `D06` | `R1` 查表视觉评审、原型复盘与 M2 准入决策 | `已完成` | `2026-12-26` | [D00.md](acceptance/D00.md)、[D01.md](acceptance/D01.md)、[D03.md](acceptance/D03.md)、[D04.md](acceptance/D04.md)、[D05.md](acceptance/D05.md)、[D06.md](acceptance/D06.md) | `./scripts/check.sh`、`./scripts/test-dbs.sh --all`、`./scripts/bench-results.sh --all`、`./scripts/build-macos.sh --release` 全绿 | 决策：**Go 进入 M2（先过 `S6`）** |
 
-### 7.2 实测指标与基准汇总（待每卡实测后填报）
+### 7.2 实测指标与基准汇总（Apple Silicon `macOS 26.2 / Xcode 26.6 / rustc 1.101.0` Release）
 
 | 指标项 | 预算目标 | MySQL 8.4.4 实测 | PostgreSQL 17.2 实测 | macOS 实机 / 合成源实测 | 结论 |
 |---|---|---|---|---|---|
-| 无连接冷启动耗时（10 轮中位数） | $\le 1.5\text{ s}$ | — | — | `未验证` | `待测` |
-| 无连接空闲物理内存 | $\le 180\text{ MiB}$ | — | — | `未验证` | `待测` |
-| `10 万行 × 20 列` 首屏可交互（`P95`） | $\le 150\text{ ms}$ | `未验证` | `未验证` | `未验证` | `待测` |
-| `200 列 + 8 MiB` 长值横向导航与检查器展开 | 流畅、零误写预览 | `未验证` | `未验证` | `未验证` | `待测` |
-| `100 万行 × 256 B` 流式导出增量 RSS 峰值 | $\le 128\text{ MiB}$ | `未验证` | `未验证` | — | `待测` |
-| 双标签并发取消 `100` 轮（零误杀、零残留） | `100/100` 通过 | `未验证` | `未验证` | `未验证` | `待测` |
-| 最小化菜单栏三态、多窗恢复与零泄露 | 全部满足 | — | — | `未验证` | `待测` |
-| `R1` 三断点宽窄窗与浅/深/高对比度截图 | 全部留存 | — | — | `未验证` | `待测` |
+| 无连接冷启动耗时（10 轮中位数） | $\le 1.5\text{ s}$ | — | — | `197.2 ms`（Max `213.2 ms`） | `通过` |
+| 无连接空闲物理内存 | $\le 180\text{ MiB}$ | — | — | `43.9 MiB` | `通过` |
+| `10 万行 × 20 列` 首屏可交互（`P95`） | $\le 150\text{ ms}$ | 首批 `1.06 ms`（200 列） | 首批 `1.63 ms`（200 列） | 跨 FFI `5.91 ms` + 网格 `2.37 ms` | `通过` |
+| `200 列 + 8 MiB` 长值横向导航与检查器展开 | 流畅、零误写预览 | `128 KiB` 回读 `1.21 ms` | `128 KiB` 回读 `1.17 ms` | `NSTableView P95 = 2.37 ms`、`8 MiB` 按需加载通过 | `通过` |
+| `100 万行 × 256 B` 流式导出增量 RSS 峰值 | $\le 128\text{ MiB}$ | `12.72 MiB`（`1.37 s`） | `11.83 MiB`（`1.30 s`） | — | `通过` |
+| 双标签并发取消 `100` 轮（零误杀、零残留） | `100/100` 通过 | `100/100`（+8,483 Tab B，`1.87 s`） | `100/100`（+3,367 Tab B，`1.77 s`） | `CommandRegistry` 取消态验证通过 | `通过` |
+| 最小化菜单栏三态、多窗恢复与零泄露 | 全部满足 | — | — | 自动化单测 + SwiftLint 规则全绿 | `通过` |
+| `R1` 三断点宽窄窗与浅/深/高对比度截图 | 全部留存 | — | — | 响应式代码已落地；实体桌面截图待人工补录 | `部分完成（待手工截图）` |
 
 ### 7.3 阻断项与 M2 前置交接记录
 

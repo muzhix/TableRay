@@ -11,7 +11,7 @@
 | **依据文档** | [blueprint.md](../blueprint.md)（V1.2） · [DESIGN.md](../DESIGN.md)（V1.1） · [dev-landing.md](../dev-landing.md)（V1.2） · [GLOSSARY.md](../GLOSSARY.md) · [AGENTS.md](../AGENTS.md) |
 | **关联 ADR** | [ADR-0001](adr/0001-row-level-loaded-column-conflict-verification.md) · [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) |
 | **参考工时** | `20～35 h`（双引擎基线，按单人 + AI 协作口径估算） |
-| **阶段状态** | `进行中（Linux 引擎与双库轨道 M0-01～M0-05 及 M0-07/M0-09 引擎侧已通过；待 Apple Silicon macOS 实机完成 M0-06/S1、M0-07 Swift 端/S2、M0-08/S4 与 macOS 构建）` |
+| **阶段状态** | `已完成（Linux/macOS 全轨门禁与 S1/S2/S3a/S3b/S4 五项尖刺均已在 Apple Silicon 实机与 Docker 双库通过，详见 docs/acceptance/D00.md）` |
 
 > 本文档受 `AGENTS.md` 约束，既是 M0 的详细技术方案，也是本阶段的动态执行台账；每完成一张开发卡或尖刺，须在本文件第 7 节同步更新完成状态、实测证据、ADR 链接与阻断项。
 
