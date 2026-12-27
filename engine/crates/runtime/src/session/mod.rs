@@ -667,7 +667,7 @@ async fn run_session_actor(
     session_id: u64,
     driver: Arc<dyn DatabaseDriver>,
     store: Arc<LocalStore>,
-    connect_template: SessionConnectRequest,
+    mut connect_template: SessionConnectRequest,
     mut physical: Option<Box<dyn DriverSession>>,
     current_gen: Arc<AtomicU64>,
     busy: Arc<AtomicBool>,
@@ -795,20 +795,22 @@ async fn run_session_actor(
                 max_bytes,
                 reply,
             } => {
-                if physical.is_none() {
-                    let next_gen = SessionGeneration(current_gen.load(Ordering::SeqCst));
-                    match driver.connect(connect_template.clone(), next_gen).await {
-                        Ok(s) => physical = Some(s),
-                        Err(err) => {
-                            let _ = reply.send(Err(err));
-                            continue;
-                        }
+                let res = match ensure_connected_for_database(
+                    &driver,
+                    &mut connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                    &row_id.target.database,
+                )
+                .await
+                {
+                    Ok(sess) => {
+                        sess.fetch_cell_full_value(&row_id, &column_name, max_bytes)
+                            .await
                     }
-                }
-                let sess = physical.as_mut().expect("physical session initialized");
-                let res = sess
-                    .fetch_cell_full_value(&row_id, &column_name, max_bytes)
-                    .await;
+                    Err(err) => Err(err),
+                };
                 let _ = reply.send(res);
             }
             SessionCommand::InspectCapabilities { reply } => {
@@ -842,12 +844,13 @@ async fn run_session_actor(
                 let _ = reply.send(res);
             }
             SessionCommand::ListSchemas { database, reply } => {
-                let res = match ensure_connected(
+                let res = match ensure_connected_for_database(
                     &driver,
-                    &connect_template,
+                    &mut connect_template,
                     &mut physical,
                     &current_gen,
                     disconnected_tx_lost,
+                    &database,
                 )
                 .await
                 {
@@ -863,12 +866,13 @@ async fn run_session_actor(
                 schema,
                 reply,
             } => {
-                let res = match ensure_connected(
+                let res = match ensure_connected_for_database(
                     &driver,
-                    &connect_template,
+                    &mut connect_template,
                     &mut physical,
                     &current_gen,
                     disconnected_tx_lost,
+                    &database,
                 )
                 .await
                 {
@@ -886,12 +890,13 @@ async fn run_session_actor(
                 let _ = reply.send(res);
             }
             SessionCommand::DescribeTableKeys { target, reply } => {
-                let res = match ensure_connected(
+                let res = match ensure_connected_for_database(
                     &driver,
-                    &connect_template,
+                    &mut connect_template,
                     &mut physical,
                     &current_gen,
                     disconnected_tx_lost,
+                    &target.database,
                 )
                 .await
                 {
@@ -901,12 +906,13 @@ async fn run_session_actor(
                 let _ = reply.send(res);
             }
             SessionCommand::BrowseTable { spec, reply } => {
-                let res = match ensure_connected(
+                let res = match ensure_connected_for_database(
                     &driver,
-                    &connect_template,
+                    &mut connect_template,
                     &mut physical,
                     &current_gen,
                     disconnected_tx_lost,
+                    &spec.target.database,
                 )
                 .await
                 {
@@ -1000,13 +1006,32 @@ async fn run_session_actor(
                             } else {
                                 "completed"
                             };
+                            let total_rows: Option<u64> = if report.result_sets.is_empty() {
+                                None
+                            } else {
+                                Some(
+                                    report
+                                        .result_sets
+                                        .iter()
+                                        .map(|rs| rs.rows.len() as u64)
+                                        .sum(),
+                                )
+                            };
+                            let error_summary = report
+                                .error
+                                .as_ref()
+                                .map(|e| e.ui_detail.chars().take(240).collect::<String>());
                             let _ = store.record_query_history(
                                 connect_template.safety_profile,
                                 connect_template.connection_id.clone(),
                                 active_db,
+                                report.current_search_path.clone(),
                                 combined_sql,
                                 status_str.to_owned(),
                                 report.duration_ms,
+                                total_rows,
+                                error_summary,
+                                report.created_verification_id.clone(),
                             );
                         }
                         report_res
@@ -1106,6 +1131,65 @@ async fn ensure_connected<'a>(
     Ok(physical.as_mut().expect("physical session initialized"))
 }
 
+/// Ensures the physical session is connected to `target_database`.
+///
+/// PostgreSQL binds each physical connection to a single database and cannot query
+/// `pg_catalog` or user tables across databases without reconnecting. For PostgreSQL
+/// sessions in `AutoCommit` state, this transparently switches the physical connection
+/// to `target_database` (keeping the existing session intact if connecting fails).
+async fn ensure_connected_for_database<'a>(
+    driver: &Arc<dyn DatabaseDriver>,
+    connect_template: &mut SessionConnectRequest,
+    physical: &'a mut Option<Box<dyn DriverSession>>,
+    current_gen: &Arc<AtomicU64>,
+    disconnected_tx_lost: bool,
+    target_database: &str,
+) -> Result<&'a mut Box<dyn DriverSession>, EngineError> {
+    if disconnected_tx_lost {
+        return Err(disconnected_tx_lost_err());
+    }
+    let trimmed_target = target_database.trim();
+    if connect_template.dialect == Dialect::Postgres17 && !trimmed_target.is_empty() {
+        let needs_switch = match physical.as_ref() {
+            Some(sess) => sess.current_database().as_deref() != Some(trimmed_target),
+            None => connect_template.database.as_deref() != Some(trimmed_target),
+        };
+        if needs_switch {
+            if let Some(sess) = physical.as_ref()
+                && sess.transaction_state() != TransactionState::AutoCommit
+            {
+                return Err(EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "当前 PostgreSQL 会话存在未结束事务，无法切换到数据库 \"{trimmed_target}\"。"
+                    ),
+                    "请先提交或回滚当前事务，或在独立会话中打开目标数据库。",
+                ));
+            }
+            let mut next_req = connect_template.clone();
+            next_req.database = Some(trimmed_target.to_owned());
+            let next_gen = SessionGeneration(current_gen.fetch_add(1, Ordering::SeqCst) + 1);
+            let new_sess = driver.connect(next_req, next_gen).await?;
+            if let Some(old) = physical.replace(new_sess) {
+                let _ = old.close().await;
+            }
+            connect_template.database = Some(trimmed_target.to_owned());
+            return Ok(physical.as_mut().expect("physical session switched"));
+        }
+    }
+    ensure_connected(
+        driver,
+        connect_template,
+        physical,
+        current_gen,
+        disconnected_tx_lost,
+    )
+    .await
+}
+
 fn closed_session_err() -> EngineError {
     EngineError::new(
         ErrorCategory::Network,
@@ -1137,4 +1221,488 @@ fn disconnected_tx_lost_err() -> EngineError {
         "原连接在活动事务期间已断开（TransactionLost），服务端通常已回滚未提交事务，TableRay 绝不会自动重连掩盖。",
         "请核实数据库状态后点击手动重连。",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tableray_domain::{
+        BatchLimits, BatchSink, BoxFuture, BrowsePageResult, BrowseSpec, CancelDispatchOutcome,
+        CapabilityLevel, CapabilityMatrix, ColumnMeta, ConnectionId, DatabaseDriver, DatabaseEntry,
+        Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
+        EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect,
+        MultiResultExecutionReport, ObjectIdentity, ObjectSummary, ObjectType, PaginationStability,
+        RowIdentity, SafetyProfile, SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration,
+        SessionPurpose, SqlStatementSpan, StreamFinishSummary, TableKeyInfo, TlsPolicy,
+        TransactionState, TypedRow, TypedValue,
+    };
+
+    use super::*;
+
+    struct MockCancelHandle;
+    impl DriverCancelHandle for MockCancelHandle {
+        fn session_gen(&self) -> SessionGeneration {
+            SessionGeneration(1)
+        }
+
+        fn backend_id(&self) -> String {
+            "mock-pg".to_owned()
+        }
+
+        fn cancel_in_flight<'a>(
+            &'a self,
+        ) -> BoxFuture<'a, Result<CancelDispatchOutcome, EngineError>> {
+            Box::pin(async { Ok(CancelDispatchOutcome::Dispatched) })
+        }
+    }
+
+    struct MockPgDriver;
+
+    impl DatabaseDriver for MockPgDriver {
+        fn descriptor(&self) -> DriverDescriptor {
+            DriverDescriptor {
+                dialect: Dialect::Postgres17,
+                driver_crate: "mock-pg".to_owned(),
+                target_server_baseline: "17.2".to_owned(),
+            }
+        }
+
+        fn connect<'a>(
+            &'a self,
+            req: SessionConnectRequest,
+            session_gen: SessionGeneration,
+        ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>> {
+            Box::pin(async move {
+                let db = req
+                    .database
+                    .filter(|d| !d.trim().is_empty())
+                    .unwrap_or_else(|| "postgres".to_owned());
+                if db == "forbidden_db" {
+                    return Err(EngineError::new(
+                        ErrorCategory::Permission,
+                        ExecutionPhase::Connect,
+                        KnownEffect::None,
+                        false,
+                        "permission denied for database forbidden_db",
+                        "check database privileges",
+                    ));
+                }
+                Ok(Box::new(MockPgSession {
+                    current_database: db,
+                    session_gen,
+                    purpose: req.purpose,
+                }) as Box<dyn DriverSession>)
+            })
+        }
+    }
+
+    struct MockPgSession {
+        current_database: String,
+        session_gen: SessionGeneration,
+        purpose: SessionPurpose,
+    }
+
+    impl DriverSession for MockPgSession {
+        fn dialect(&self) -> Dialect {
+            Dialect::Postgres17
+        }
+
+        fn session_gen(&self) -> SessionGeneration {
+            self.session_gen
+        }
+
+        fn purpose(&self) -> SessionPurpose {
+            self.purpose
+        }
+
+        fn session_tz(&self) -> &str {
+            "UTC"
+        }
+
+        fn backend_id(&self) -> String {
+            format!("mock-pg:{}", self.current_database)
+        }
+
+        fn transaction_state(&self) -> TransactionState {
+            TransactionState::AutoCommit
+        }
+
+        fn current_database(&self) -> Option<String> {
+            Some(self.current_database.clone())
+        }
+
+        fn current_search_path(&self) -> Option<String> {
+            Some("\"$user\", public".to_owned())
+        }
+
+        fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle> {
+            Arc::new(MockCancelHandle)
+        }
+
+        fn inspect_capabilities<'a>(
+            &'a mut self,
+        ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>> {
+            Box::pin(async {
+                Ok(CapabilityMatrix {
+                    dialect: Dialect::Postgres17,
+                    server_version: "17.2".to_owned(),
+                    baseline_verified: true,
+                    account_context: "mock@127.0.0.1:5432".to_owned(),
+                    safety_profile: SafetyProfile::Standard,
+                    server_read_only_enforced: false,
+                    browse_data: CapabilityLevel::ReadOnly,
+                    execute_query: CapabilityLevel::Executable,
+                    row_edit: CapabilityLevel::Executable,
+                    single_table_ddl: CapabilityLevel::Executable,
+                    cross_env_compare: CapabilityLevel::PlanOnly,
+                    export_data: CapabilityLevel::Executable,
+                    import_data: CapabilityLevel::Executable,
+                })
+            })
+        }
+
+        fn list_databases<'a>(
+            &'a mut self,
+        ) -> BoxFuture<'a, Result<Vec<DatabaseEntry>, EngineError>> {
+            Box::pin(async {
+                Ok(vec![
+                    DatabaseEntry {
+                        name: "evidnex".to_owned(),
+                        is_system: false,
+                        accessible: true,
+                    },
+                    DatabaseEntry {
+                        name: "postgres".to_owned(),
+                        is_system: true,
+                        accessible: true,
+                    },
+                ])
+            })
+        }
+
+        fn list_schemas<'a>(
+            &'a mut self,
+            _database: &'a str,
+        ) -> BoxFuture<'a, Result<Vec<SchemaNamespaceEntry>, EngineError>> {
+            let db = self.current_database.clone();
+            Box::pin(async move {
+                let mut schemas = vec![SchemaNamespaceEntry {
+                    name: "public".to_owned(),
+                    is_system: false,
+                    is_default: true,
+                }];
+                if db == "evidnex" {
+                    schemas.push(SchemaNamespaceEntry {
+                        name: "analytics".to_owned(),
+                        is_system: false,
+                        is_default: false,
+                    });
+                }
+                Ok(schemas)
+            })
+        }
+
+        fn list_objects<'a>(
+            &'a mut self,
+            connection_id: &'a ConnectionId,
+            config_revision: u64,
+            database: &'a str,
+            schema: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, EngineError>> {
+            let connected_db = self.current_database.clone();
+            let conn_id = connection_id.clone();
+            let req_db = database.to_owned();
+            let schema_name = schema.unwrap_or("public").to_owned();
+            Box::pin(async move {
+                // Mirrors real PostgreSQL: queries only see objects in `connected_db`.
+                if connected_db == "evidnex" && schema_name == "public" {
+                    Ok(vec![ObjectSummary {
+                        identity: ObjectIdentity {
+                            connection_id: conn_id,
+                            config_revision,
+                            account_context: "mock@127.0.0.1:5432".to_owned(),
+                            database: req_db,
+                            schema: Some(schema_name),
+                            object_type: ObjectType::Table,
+                            object_name: "documents".to_owned(),
+                        },
+                        estimated_rows: Some(42),
+                        comment: None,
+                        is_accessible: true,
+                    }])
+                } else {
+                    Ok(Vec::new())
+                }
+            })
+        }
+
+        fn describe_table_keys<'a>(
+            &'a mut self,
+            target: &'a ObjectIdentity,
+        ) -> BoxFuture<'a, Result<TableKeyInfo, EngineError>> {
+            let connected_db = self.current_database.clone();
+            let table_name = target.object_name.clone();
+            Box::pin(async move {
+                if connected_db != "evidnex" || table_name != "documents" {
+                    return Err(EngineError::new(
+                        ErrorCategory::Protocol,
+                        ExecutionPhase::Prepare,
+                        KnownEffect::None,
+                        false,
+                        format!("relation \"{table_name}\" does not exist in {connected_db}"),
+                        "check database",
+                    ));
+                }
+                Ok(TableKeyInfo {
+                    primary_key_columns: vec!["id".to_owned()],
+                    columns: vec![ColumnMeta {
+                        ordinal: 0,
+                        name: "id".to_owned(),
+                        dialect_type: "bigint".to_owned(),
+                        nullable: false,
+                    }],
+                    is_partitioned_parent: false,
+                    is_foreign_table: false,
+                })
+            })
+        }
+
+        fn browse_table<'a>(
+            &'a mut self,
+            spec: &'a BrowseSpec,
+            key_info: &'a TableKeyInfo,
+            _preview_threshold: usize,
+        ) -> BoxFuture<'a, Result<BrowsePageResult, EngineError>> {
+            let connected_db = self.current_database.clone();
+            let cols = key_info.columns.clone();
+            let pk_cols = key_info.primary_key_columns.clone();
+            let offset = spec.page_offset;
+            Box::pin(async move {
+                if connected_db != "evidnex" {
+                    return Err(EngineError::new(
+                        ErrorCategory::Protocol,
+                        ExecutionPhase::Execute,
+                        KnownEffect::None,
+                        false,
+                        format!("wrong database {connected_db}"),
+                        "switch database",
+                    ));
+                }
+                Ok(BrowsePageResult {
+                    columns: cols,
+                    rows: vec![TypedRow {
+                        values: vec![TypedValue::Int64(1)],
+                    }],
+                    pk_columns: pk_cols.clone(),
+                    stability: PaginationStability::StablePrimaryKey {
+                        pk_columns: pk_cols,
+                    },
+                    has_next: false,
+                    has_prev: false,
+                    page_offset: offset,
+                    session_tz: "UTC".to_owned(),
+                })
+            })
+        }
+
+        fn execute_statements_multi<'a>(
+            &'a mut self,
+            _statements: &'a [SqlStatementSpan],
+            _row_cap: Option<u64>,
+            _preview_threshold: usize,
+        ) -> BoxFuture<'a, Result<MultiResultExecutionReport, EngineError>> {
+            Box::pin(async {
+                Err(EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Execute,
+                    KnownEffect::None,
+                    false,
+                    "unused in test",
+                    "",
+                ))
+            })
+        }
+
+        fn commit_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>> {
+            Box::pin(async { Ok(TransactionState::AutoCommit) })
+        }
+
+        fn rollback_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>> {
+            Box::pin(async { Ok(TransactionState::AutoCommit) })
+        }
+
+        fn execute_streaming<'a>(
+            &'a mut self,
+            _sql: &'a str,
+            _limits: BatchLimits,
+            _sink: &'a mut (dyn BatchSink + 'a),
+        ) -> BoxFuture<'a, Result<StreamFinishSummary, EngineError>> {
+            Box::pin(async {
+                Ok(StreamFinishSummary {
+                    total_rows: 0,
+                    truncated: false,
+                    cancelled: false,
+                    protocol_dirty: false,
+                })
+            })
+        }
+
+        fn fetch_cell_full_value<'a>(
+            &'a mut self,
+            row_id: &'a RowIdentity,
+            _column_name: &'a str,
+            _max_bytes: usize,
+        ) -> BoxFuture<'a, Result<TypedValue, EngineError>> {
+            let connected_db = self.current_database.clone();
+            let target_db = row_id.target.database.clone();
+            Box::pin(async move {
+                if connected_db != target_db {
+                    return Err(EngineError::new(
+                        ErrorCategory::Protocol,
+                        ExecutionPhase::Execute,
+                        KnownEffect::None,
+                        false,
+                        format!("connected to {connected_db}, expected {target_db}"),
+                        "",
+                    ));
+                }
+                Ok(TypedValue::Text("full-payload".to_owned()))
+            })
+        }
+
+        fn probe_reusable<'a>(&'a mut self) -> BoxFuture<'a, bool> {
+            Box::pin(async { true })
+        }
+
+        fn close(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn make_pg_connect_req(
+        connection_id: ConnectionId,
+        purpose: SessionPurpose,
+    ) -> SessionConnectRequest {
+        SessionConnectRequest {
+            connection_id,
+            config_revision: 1,
+            dialect: Dialect::Postgres17,
+            host: "127.0.0.1".to_owned(),
+            port: 5432,
+            username: "evidnex".to_owned(),
+            credential: EphemeralCredential::new("secret"),
+            database: None,
+            schema: None,
+            tls_policy: TlsPolicy::Disabled,
+            safety_profile: SafetyProfile::Standard,
+            timezone_policy: None,
+            purpose,
+        }
+    }
+
+    #[tokio::test]
+    async fn postgres_metadata_and_browse_sessions_switch_to_target_database() {
+        let dir = std::env::temp_dir().join(format!(
+            "tableray-session-pg-switch-{}",
+            ConnectionId::generate().0
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let store = Arc::new(LocalStore::open(&dir).expect("temp store"));
+        let runs = Arc::new(RunRegistry::new());
+        let registry = SessionRegistry::new(vec![Arc::new(MockPgDriver)], store, runs, 2);
+        let conn_id = ConnectionId::generate();
+
+        // Open metadata session with default database = None (connects to "postgres")
+        let meta = registry
+            .open_session(make_pg_connect_req(
+                conn_id.clone(),
+                SessionPurpose::Metadata,
+            ))
+            .await
+            .expect("open metadata session");
+
+        let schemas = registry
+            .list_schemas(meta.session_id, "evidnex".to_owned())
+            .await
+            .expect("list schemas for evidnex");
+        assert!(
+            schemas.iter().any(|s| s.name == "analytics"),
+            "expected schemas from evidnex, got {schemas:?}"
+        );
+
+        let objects = registry
+            .list_objects(
+                meta.session_id,
+                conn_id.clone(),
+                1,
+                "evidnex".to_owned(),
+                Some("public".to_owned()),
+            )
+            .await
+            .expect("list objects for evidnex.public");
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].identity.object_name, "documents");
+
+        let status = registry
+            .session_status(meta.session_id)
+            .await
+            .expect("session status");
+        assert_eq!(status.current_database.as_deref(), Some("evidnex"));
+
+        // Failed switch to forbidden database must not break the existing session
+        let err = registry
+            .list_schemas(meta.session_id, "forbidden_db".to_owned())
+            .await
+            .expect_err("forbidden_db must fail");
+        assert_eq!(err.category, ErrorCategory::Permission);
+        let objects_after_err = registry
+            .list_objects(
+                meta.session_id,
+                conn_id.clone(),
+                1,
+                "evidnex".to_owned(),
+                Some("public".to_owned()),
+            )
+            .await
+            .expect("existing evidnex session must remain usable");
+        assert_eq!(objects_after_err.len(), 1);
+
+        // Browse session opened with database = None must also switch to "evidnex"
+        let browse = registry
+            .open_session(make_pg_connect_req(conn_id.clone(), SessionPurpose::Browse))
+            .await
+            .expect("open browse session");
+        let target = objects[0].identity.clone();
+        let page = registry
+            .browse_table(
+                browse.session_id,
+                BrowseSpec {
+                    target: target.clone(),
+                    filters: Vec::new(),
+                    sorts: Vec::new(),
+                    page_size: 50,
+                    page_offset: 0,
+                    cursor_pk_values: None,
+                },
+            )
+            .await
+            .expect("browse evidnex.public.documents");
+        assert_eq!(page.rows.len(), 1);
+
+        let full = registry
+            .fetch_cell_full_value(
+                browse.session_id,
+                RowIdentity {
+                    target,
+                    pk_values: Vec::new(),
+                },
+                "id".to_owned(),
+                1024,
+            )
+            .await
+            .expect("fetch_cell_full_value on evidnex");
+        assert_eq!(full, TypedValue::Text("full-payload".to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

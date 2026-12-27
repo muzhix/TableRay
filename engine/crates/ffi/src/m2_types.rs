@@ -3,9 +3,10 @@ use tableray_domain::{
     ConnectionProfile, ConnectionTestFailureKind, ConnectionTestResult, DatabaseEntry,
     EnvironmentTag, ExecScope, FilterCondition, FilterOperator, MultiResultExecutionReport,
     ObjectIdentity, ObjectSummary, PaginationStability, ProfileDraft, QueryHistoryEntry,
-    ResultSetSummary, SafetyProfile, SaveProfileResult, SchemaNamespaceEntry, SemanticColorToken,
-    ServerWarning, SortSpec, SshPolicy, TableKeyInfo, TransactionState, VerificationItem,
-    VerificationScope, VerificationSourceKind, VerificationStatus, WorkspaceLayoutRecord,
+    QueryHistoryPage, RecentSqlFileEntry, ResultSetSummary, SafetyProfile, SaveProfileResult,
+    SavedQueryDraft, SavedQueryEntry, SchemaNamespaceEntry, SemanticColorToken, ServerWarning,
+    SortSpec, SshPolicy, TableKeyInfo, TransactionState, VerificationItem, VerificationScope,
+    VerificationSourceKind, VerificationStatus, WorkspaceLayoutRecord,
 };
 use tableray_runtime::SessionStatusSnapshot;
 
@@ -286,10 +287,59 @@ pub struct FfiQueryHistoryEntry {
     pub history_id: String,
     pub connection_id: String,
     pub database_name: String,
+    pub schema_name: Option<String>,
     pub sql_text: String,
     pub execution_status: String,
     pub duration_ms: u64,
+    pub row_count: Option<u64>,
+    pub error_summary: Option<String>,
+    pub verification_id: Option<String>,
     pub executed_at: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiQueryHistoryPage {
+    pub entries: Vec<FfiQueryHistoryEntry>,
+    pub total_count: u64,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiSavedQueryEntry {
+    pub saved_query_id: String,
+    pub connection_id: Option<String>,
+    pub dialect: Option<FfiDialect>,
+    pub title: String,
+    pub database_name: Option<String>,
+    pub schema_name: Option<String>,
+    pub sql_text: String,
+    pub folder_name: String,
+    pub is_pinned: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_opened_at: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiSavedQueryDraft {
+    pub saved_query_id: Option<String>,
+    pub connection_id: Option<String>,
+    pub dialect: Option<FfiDialect>,
+    pub title: String,
+    pub database_name: Option<String>,
+    pub schema_name: Option<String>,
+    pub sql_text: String,
+    pub folder_name: String,
+    pub is_pinned: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiRecentSqlFileEntry {
+    pub recent_file_id: String,
+    pub connection_id: String,
+    pub file_path: String,
+    pub display_name: String,
+    pub last_opened_at: String,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -775,10 +825,71 @@ impl From<QueryHistoryEntry> for FfiQueryHistoryEntry {
             history_id: v.history_id,
             connection_id: v.connection_id.0,
             database_name: v.database_name,
+            schema_name: v.schema_name,
             sql_text: v.sql_text,
             execution_status: v.execution_status,
             duration_ms: v.duration_ms,
+            row_count: v.row_count,
+            error_summary: v.error_summary,
+            verification_id: v.verification_id,
             executed_at: v.executed_at,
+        }
+    }
+}
+
+impl From<QueryHistoryPage> for FfiQueryHistoryPage {
+    fn from(v: QueryHistoryPage) -> Self {
+        Self {
+            entries: v.entries.into_iter().map(Into::into).collect(),
+            total_count: v.total_count,
+            has_more: v.has_more,
+        }
+    }
+}
+
+impl From<SavedQueryEntry> for FfiSavedQueryEntry {
+    fn from(v: SavedQueryEntry) -> Self {
+        Self {
+            saved_query_id: v.saved_query_id,
+            connection_id: v.connection_id.map(|c| c.0),
+            dialect: v.dialect.map(Into::into),
+            title: v.title,
+            database_name: v.database_name,
+            schema_name: v.schema_name,
+            sql_text: v.sql_text,
+            folder_name: v.folder_name,
+            is_pinned: v.is_pinned,
+            created_at: v.created_at,
+            updated_at: v.updated_at,
+            last_opened_at: v.last_opened_at,
+        }
+    }
+}
+
+impl From<FfiSavedQueryDraft> for SavedQueryDraft {
+    fn from(v: FfiSavedQueryDraft) -> Self {
+        Self {
+            saved_query_id: v.saved_query_id,
+            connection_id: v.connection_id.map(ConnectionId),
+            dialect: v.dialect.map(Into::into),
+            title: v.title,
+            database_name: v.database_name,
+            schema_name: v.schema_name,
+            sql_text: v.sql_text,
+            folder_name: v.folder_name,
+            is_pinned: v.is_pinned,
+        }
+    }
+}
+
+impl From<RecentSqlFileEntry> for FfiRecentSqlFileEntry {
+    fn from(v: RecentSqlFileEntry) -> Self {
+        Self {
+            recent_file_id: v.recent_file_id,
+            connection_id: v.connection_id.0,
+            file_path: v.file_path,
+            display_name: v.display_name,
+            last_opened_at: v.last_opened_at,
         }
     }
 }

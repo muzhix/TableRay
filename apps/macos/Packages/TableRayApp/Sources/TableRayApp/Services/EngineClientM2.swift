@@ -103,17 +103,7 @@ public extension EngineClient {
 
     func listQueryHistory(connectionId: String? = nil, limit: UInt32 = 100) throws -> [AppQueryHistoryEntry] {
         do {
-            return try handle.listQueryHistory(connectionId: connectionId, limit: limit).map {
-                AppQueryHistoryEntry(
-                    historyId: $0.historyId,
-                    connectionId: $0.connectionId,
-                    databaseName: $0.databaseName,
-                    sqlText: $0.sqlText,
-                    executionStatus: $0.executionStatus,
-                    durationMs: $0.durationMs,
-                    executedAt: $0.executedAt
-                )
-            }
+            return try handle.listQueryHistory(connectionId: connectionId, limit: limit).map(Self.mapQueryHistoryEntry)
         } catch {
             throw EngineBridgeMapper.mapError(error)
         }

@@ -120,11 +120,8 @@ private extension ConnectedWorkspaceController {
                 )
             }
             activeDatabaseObjectCount = 0
-            if let defNode = schemaNodes.first(where: {
-                if case let .schema(_, entry) = $0.kind { return entry.isDefault }
-                return false
-            }) {
-                await expandSchemaNode(defNode, database: database, schema: "public", sessionId: sessionId)
+            if let (defNode, defEntry) = defaultSchemaNode(in: schemaNodes) {
+                await expandSchemaNode(defNode, database: database, schema: defEntry.name, sessionId: sessionId)
             }
             treeRoots = schemaNodes
         } catch {
@@ -193,11 +190,8 @@ private extension ConnectedWorkspaceController {
                 }
                 node.children = schemaNodes
                 node.isLoaded = true
-                if let defNode = schemaNodes.first(where: {
-                    if case let .schema(_, entry) = $0.kind { return entry.isDefault }
-                    return false
-                }) {
-                    await expandSchemaNode(defNode, database: database, schema: "public", sessionId: sessionId)
+                if let (defNode, defEntry) = defaultSchemaNode(in: schemaNodes) {
+                    await expandSchemaNode(defNode, database: database, schema: defEntry.name, sessionId: sessionId)
                 }
             } else {
                 let objects = try await engine.listObjects(
@@ -233,8 +227,11 @@ private extension ConnectedWorkspaceController {
                 schema: schema
             )
             mergeIntoLoadedCatalog(objects)
+            let previousObjectCount = (node.children ?? []).reduce(into: 0) { count, child in
+                if case .object = child.kind { count += 1 }
+            }
             if database == activeDatabaseName {
-                activeDatabaseObjectCount += objects.count
+                activeDatabaseObjectCount = max(0, activeDatabaseObjectCount - previousObjectCount) + objects.count
             }
             node.children = makeObjectNodes(objects)
             node.isLoaded = true
@@ -251,6 +248,17 @@ private extension ConnectedWorkspaceController {
             byId[obj.id] = obj
         }
         loadedObjectsCatalog = byId.values.sorted { $0.identity.objectName < $1.identity.objectName }
+    }
+
+    func defaultSchemaNode(in schemaNodes: [ObjectTreeNode]) -> (ObjectTreeNode, AppSchemaNamespaceEntry)? {
+        let preferred = schemaNodes.first(where: {
+            if case let .schema(_, entry) = $0.kind { return entry.isDefault }
+            return false
+        }) ?? schemaNodes.first
+        guard let node = preferred, case let .schema(_, entry) = node.kind else {
+            return nil
+        }
+        return (node, entry)
     }
 
     func makeObjectNodes(_ objects: [AppObjectSummary]) -> [ObjectTreeNode] {

@@ -428,7 +428,9 @@ TypedValue =
 | `task_jobs` | `task_id` (PK), `task_kind` (`row_apply` \| `ddl_apply` \| `export` \| `import` \| `script_run`), `connection_id`, `plan_id` (nullable), `scope_summary`, `status` (`running` \| `succeeded` \| `failed` \| `cancelled` \| `pending_verification`), `progress_json`, `started_at`, `finished_at` |
 | `execution_receipts` | `receipt_id` (PK), `task_id` (FK), `step_index`, `phase`, `affected_summary`, `error_category`, `server_code`, `sqlstate`, `safe_to_retry`, `verification_guide`, `recorded_at` |
 | `verification_items` | `verification_id` (PK), `source_kind` (`task_job` \| `query_run`), `source_ref_id`, `scope_kind` (`object` \| `database`), `scope_target_json`, `expected_summary_json`, `status` (`open` \| `verified_by_readback` \| `manually_cleared`), `resolution_note`, `created_at`, `resolved_at` |
-| `query_history` | `history_id` (PK), `connection_id`, `database_name`, `sql_text`, `execution_status`, `duration_ms`, `executed_at`（受 `SafetyProfile` 门控：`Protected` 与 `ReadOnlyGuard` 默认不落盘） |
+| `query_history` | `history_id` (PK), `connection_id`, `database_name`, `schema_name` (nullable), `sql_text`, `execution_status`, `duration_ms`, `row_count` (nullable), `error_summary` (nullable), `verification_id` (nullable), `executed_at`（受 `SafetyProfile` 门控：`Protected` 与 `ReadOnlyGuard` 默认不落盘） |
+| `saved_queries` | `saved_query_id` (PK), `connection_id` (nullable，空表示同方言通用收藏), `dialect`, `title`, `database_name` (nullable), `schema_name` (nullable), `sql_text`, `folder_name`, `is_pinned`, `created_at`, `updated_at`, `last_opened_at`（用户显式保存的可复用 SQL 资产，打开不自动执行） |
+| `recent_sql_files` | `recent_file_id` (PK), `connection_id`, `file_path`, `display_name`, `last_opened_at`（仅存本地 `.sql` 路径引用与元数据，不存正文） |
 | `format_migrations` | `schema_version` (PK), `applied_at`, `backup_uri`, `checksum` |
 
 ### 存储分层说明
@@ -454,6 +456,7 @@ TypedValue =
 | | `start_query` / `cancel_run` | 会话、原始语句、范围 → `run_id` / 取消受理状态 | 会话串行；取消请求与实际停止分离，经控制会话核代次 |
 | | `next_events` / `read_batch` / `close_result` | `run_id` 或 `ResultHandle` + 游标/字节预算 → 增量事件或 `TypedValue` 批次 | 进度可合并、终态可重取；旧代次事件不可污染新视图 |
 | | `commit_tx` / `rollback_tx` | `Query` 会话句柄 → 事务终态回执 | 仅作用于当前显式事务会话，不混入网格编辑 |
+| | `list_saved_queries` / `upsert_saved_query` / `delete_saved_query` / `list_recent_sql_files` / `record_recent_sql_file` / `remove_recent_sql_file` / `search_query_history` / `delete_query_history_entry` / `clear_query_history` | 连接 ID、过滤条件或收藏草稿 → 收藏列表、最近本地 SQL 路径引用或分页历史 | 收藏与最近文件打开绝不自动执行；`query_history` 仅 `Standard` 自动落盘；清理引用绝不删除磁盘原文件 |
 | **浏览与编辑** | `browse_table` / `fetch_cell_full_value` | `ObjectIdentity` + `BrowseSpec` / `RowIdentity` + 列号 → 分页批次或完整 `TypedValue` | 稳定键分页；复制/编辑截断值前强制拉取全值 |
 | | `prepare_row_changes` | `EditDraft` + `snapshot_revision` → 不可变 `RowChangePlan` | 预览阶段不持写锁；校验完整主键与批次上限 |
 | | `apply_row_changes` | `plan_id` + 目标身份批准 → `TaskJob` + `ExecutionReceipt` / `ConflictRecord` | 独立短事务锁定复核；拒绝重复启动；未知提交不重试 |

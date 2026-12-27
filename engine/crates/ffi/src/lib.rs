@@ -522,6 +522,115 @@ impl CoreEngineHandle {
         Ok(entries.into_iter().map(Into::into).collect())
     }
 
+    pub fn search_query_history(
+        &self,
+        connection_id: String,
+        database_filter: Option<String>,
+        status_filter: Option<String>,
+        search_text: Option<String>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<FfiQueryHistoryPage, FfiError> {
+        let page = self
+            .facade
+            .search_query_history(
+                connection_id,
+                database_filter,
+                status_filter,
+                search_text,
+                limit,
+                offset,
+            )
+            .map_err(FfiError::from)?;
+        Ok(page.into())
+    }
+
+    pub fn delete_query_history_entry(&self, history_id: String) -> Result<(), FfiError> {
+        self.facade
+            .delete_query_history_entry(history_id)
+            .map_err(FfiError::from)
+    }
+
+    pub fn clear_query_history(&self, connection_id: String) -> Result<u64, FfiError> {
+        self.facade
+            .clear_query_history(connection_id)
+            .map_err(FfiError::from)
+    }
+
+    pub fn list_saved_queries(
+        &self,
+        connection_id: String,
+        dialect: FfiDialect,
+        search_text: Option<String>,
+        database_filter: Option<String>,
+    ) -> Result<Vec<FfiSavedQueryEntry>, FfiError> {
+        let items = self
+            .facade
+            .list_saved_queries(connection_id, dialect.into(), search_text, database_filter)
+            .map_err(FfiError::from)?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub fn upsert_saved_query(
+        &self,
+        draft: FfiSavedQueryDraft,
+    ) -> Result<FfiSavedQueryEntry, FfiError> {
+        let saved = self
+            .facade
+            .upsert_saved_query(draft.into())
+            .map_err(FfiError::from)?;
+        Ok(saved.into())
+    }
+
+    pub fn touch_saved_query_opened(&self, saved_query_id: String) -> Result<(), FfiError> {
+        self.facade
+            .touch_saved_query_opened(saved_query_id)
+            .map_err(FfiError::from)
+    }
+
+    pub fn delete_saved_query(&self, saved_query_id: String) -> Result<(), FfiError> {
+        self.facade
+            .delete_saved_query(saved_query_id)
+            .map_err(FfiError::from)
+    }
+
+    pub fn list_recent_sql_files(
+        &self,
+        connection_id: String,
+        limit: u32,
+    ) -> Result<Vec<FfiRecentSqlFileEntry>, FfiError> {
+        let items = self
+            .facade
+            .list_recent_sql_files(connection_id, limit)
+            .map_err(FfiError::from)?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub fn record_recent_sql_file(
+        &self,
+        connection_id: String,
+        file_path: String,
+        display_name: String,
+    ) -> Result<FfiRecentSqlFileEntry, FfiError> {
+        let saved = self
+            .facade
+            .record_recent_sql_file(ConnectionId(connection_id), file_path, display_name)
+            .map_err(FfiError::from)?;
+        Ok(saved.into())
+    }
+
+    pub fn remove_recent_sql_file(&self, recent_file_id: String) -> Result<(), FfiError> {
+        self.facade
+            .remove_recent_sql_file(recent_file_id)
+            .map_err(FfiError::from)
+    }
+
+    pub fn clear_recent_sql_files(&self, connection_id: String) -> Result<(), FfiError> {
+        self.facade
+            .clear_recent_sql_files(connection_id)
+            .map_err(FfiError::from)
+    }
+
     pub fn list_open_verifications(&self) -> Result<Vec<FfiVerificationItem>, FfiError> {
         let items = self
             .facade

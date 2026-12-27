@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+/// Shared horizontal-label metrics for `ConnectionFormView` so all rows align cleanly.
+enum ConnectionFormLayout {
+    static let primaryLabelWidth: CGFloat = 76
+    static let inlineLabelWidth: CGFloat = 56
+    static let labelSpacing: CGFloat = 10
+    static let rowSpacing: CGFloat = 10
+    static let secondaryFieldWidth: CGFloat = 148
+    static let portFieldWidth: CGFloat = 88
+    static let controlLeadingInset: CGFloat = primaryLabelWidth + labelSpacing
+}
+
 /// Sticky top header for the modal `ConnectionFormView` sheet displaying connection identity and live ternary badges.
 struct ConnectionFormHeader: View {
     let isCreatingNew: Bool
@@ -84,97 +95,91 @@ struct ConnectionFormHeader: View {
     }
 }
 
-/// Grouped macOS settings-style card used inside `ConnectionFormView`.
-struct ConnectionFormCard<Content: View>: View {
-    let title: String
-    let subtitle: String?
-    let systemImage: String
+/// Compact macOS-native grouped card container without redundant header chrome.
+struct ConnectionFormGroup<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
-    init(
-        title: String,
-        subtitle: String? = nil,
-        systemImage: String,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.systemImage = systemImage
-        self.content = content
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
-            HStack(alignment: .firstTextBaseline, spacing: SemanticTokens.spacingSM) {
-                Image(systemName: systemImage)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SemanticTokens.secondaryText)
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(SemanticTokens.tertiaryText)
-                }
-                Spacer(minLength: 0)
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
-                content()
-            }
+        VStack(alignment: .leading, spacing: ConnectionFormLayout.rowSpacing) {
+            content()
         }
-        .padding(SemanticTokens.spacingLG)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
         .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(SemanticTokens.separator.opacity(0.65), lineWidth: 1)
+                .strokeBorder(SemanticTokens.separator.opacity(0.6), lineWidth: 1)
         )
     }
 }
 
-/// Always-visible vertical label + input control wrapper so entered values remain self-explanatory.
-struct ConnectionLabeledField<Content: View>: View {
+/// Compact horizontal form row with right-aligned label column and aligned control track.
+struct ConnectionFormRow<Content: View>: View {
     let title: String
     let isRequired: Bool
-    let caption: String?
     let isError: Bool
+    let alignment: VerticalAlignment
     @ViewBuilder let content: () -> Content
 
     init(
         _ title: String,
         isRequired: Bool = false,
-        caption: String? = nil,
         isError: Bool = false,
+        alignment: VerticalAlignment = .center,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self.isRequired = isRequired
-        self.caption = caption
         self.isError = isError
+        self.alignment = alignment
         self.content = content
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
-            HStack(spacing: 3) {
-                Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(isError ? SemanticTokens.dangerAccent : SemanticTokens.secondaryText)
-                if isRequired {
-                    Text("*")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(SemanticTokens.dangerAccent)
-                }
-            }
+        HStack(alignment: alignment, spacing: ConnectionFormLayout.labelSpacing) {
+            ConnectionFormFieldLabel(
+                title,
+                isRequired: isRequired,
+                isError: isError,
+                width: ConnectionFormLayout.primaryLabelWidth
+            )
             content()
-            if let caption {
-                Text(caption)
-                    .font(.caption2)
-                    .foregroundStyle(isError ? SemanticTokens.dangerAccent : SemanticTokens.tertiaryText)
+        }
+    }
+}
+
+/// Right-aligned field label shared by primary and inline secondary columns.
+struct ConnectionFormFieldLabel: View {
+    let title: String
+    let isRequired: Bool
+    let isError: Bool
+    let width: CGFloat?
+
+    init(
+        _ title: String,
+        isRequired: Bool = false,
+        isError: Bool = false,
+        width: CGFloat? = nil
+    ) {
+        self.title = title
+        self.isRequired = isRequired
+        self.isError = isError
+        self.width = width
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Text(title)
+                .font(.system(size: 12.5))
+                .foregroundStyle(isError ? SemanticTokens.dangerAccent : SemanticTokens.secondaryText)
+                .lineLimit(1)
+            if isRequired {
+                Text("*")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(SemanticTokens.dangerAccent)
             }
         }
+        .frame(width: width, alignment: .trailing)
     }
 }
 

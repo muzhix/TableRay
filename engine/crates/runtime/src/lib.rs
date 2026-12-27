@@ -254,6 +254,85 @@ impl CoreEngineFacade {
         self.store.list_query_history(connection_id, limit)
     }
 
+    pub fn search_query_history(
+        &self,
+        connection_id: String,
+        database_filter: Option<String>,
+        status_filter: Option<String>,
+        search_text: Option<String>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<tableray_domain::QueryHistoryPage, EngineError> {
+        self.store.search_query_history(
+            connection_id,
+            database_filter,
+            status_filter,
+            search_text,
+            limit,
+            offset,
+        )
+    }
+
+    pub fn delete_query_history_entry(&self, history_id: String) -> Result<(), EngineError> {
+        self.store.delete_query_history_entry(history_id)
+    }
+
+    pub fn clear_query_history(&self, connection_id: String) -> Result<u64, EngineError> {
+        self.store.clear_query_history(connection_id)
+    }
+
+    pub fn list_saved_queries(
+        &self,
+        connection_id: String,
+        dialect: Dialect,
+        search_text: Option<String>,
+        database_filter: Option<String>,
+    ) -> Result<Vec<tableray_domain::SavedQueryEntry>, EngineError> {
+        self.store
+            .list_saved_queries(connection_id, dialect, search_text, database_filter)
+    }
+
+    pub fn upsert_saved_query(
+        &self,
+        draft: tableray_domain::SavedQueryDraft,
+    ) -> Result<tableray_domain::SavedQueryEntry, EngineError> {
+        self.store.upsert_saved_query(draft)
+    }
+
+    pub fn touch_saved_query_opened(&self, saved_query_id: String) -> Result<(), EngineError> {
+        self.store.touch_saved_query_opened(saved_query_id)
+    }
+
+    pub fn delete_saved_query(&self, saved_query_id: String) -> Result<(), EngineError> {
+        self.store.delete_saved_query(saved_query_id)
+    }
+
+    pub fn list_recent_sql_files(
+        &self,
+        connection_id: String,
+        limit: u32,
+    ) -> Result<Vec<tableray_domain::RecentSqlFileEntry>, EngineError> {
+        self.store.list_recent_sql_files(connection_id, limit)
+    }
+
+    pub fn record_recent_sql_file(
+        &self,
+        connection_id: tableray_domain::ConnectionId,
+        file_path: String,
+        display_name: String,
+    ) -> Result<tableray_domain::RecentSqlFileEntry, EngineError> {
+        self.store
+            .record_recent_sql_file(connection_id, file_path, display_name)
+    }
+
+    pub fn remove_recent_sql_file(&self, recent_file_id: String) -> Result<(), EngineError> {
+        self.store.remove_recent_sql_file(recent_file_id)
+    }
+
+    pub fn clear_recent_sql_files(&self, connection_id: String) -> Result<(), EngineError> {
+        self.store.clear_recent_sql_files(connection_id)
+    }
+
     pub fn list_open_verifications(
         &self,
     ) -> Result<Vec<tableray_domain::VerificationItem>, EngineError> {

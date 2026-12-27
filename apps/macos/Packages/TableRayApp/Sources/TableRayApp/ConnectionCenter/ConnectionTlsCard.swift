@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Explicit 4-tier TLS policy card for `ConnectionFormView` (DESIGN.md §3.1, zero silent downgrade).
-struct ConnectionTlsCard: View {
+/// Explicit 4-tier TLS policy & SSH status rows embedded inside the main connection form group
+/// (`DESIGN.md §3.1`, zero silent downgrade).
+struct ConnectionTlsRows: View {
     @Binding var tlsMode: ConnectionTlsModeSelection
     @Binding var customCaPem: String?
     @Binding var confirmedRemotePlaintext: Bool
@@ -10,33 +11,33 @@ struct ConnectionTlsCard: View {
     let onApplyPolicy: () -> Void
 
     var body: some View {
-        ConnectionFormCard(
-            title: "传输安全（TLS）",
-            subtitle: "四档显式策略 · 严禁静默降级",
-            systemImage: "lock.shield"
-        ) {
-            ConnectionLabeledField("TLS 策略") {
-                Picker("TLS 策略", selection: $tlsMode) {
-                    ForEach(ConnectionTlsModeSelection.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
+        ConnectionFormRow("TLS 策略") {
+            Picker("TLS 策略", selection: $tlsMode) {
+                ForEach(ConnectionTlsModeSelection.allCases) { mode in
+                    Text(mode.rawValue).tag(mode)
                 }
-                .labelsHidden()
-                .frame(maxWidth: .infinity)
-                .onChange(of: tlsMode) { _, _ in onApplyPolicy() }
             }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: tlsMode) { _, _ in onApplyPolicy() }
+        }
 
-            if tlsMode == .verifyFull || tlsMode == .verifyCa {
+        if tlsMode == .verifyFull || tlsMode == .verifyCa {
+            ConnectionFormRow("CA 证书") {
                 HStack(spacing: SemanticTokens.spacingSM) {
                     Button {
                         pickCustomCaFile()
                     } label: {
-                        Label("自定义 CA 证书 (.pem / .crt)", systemImage: "doc.badge.plus")
+                        Label(
+                            customCaPem == nil ? "选择自定义 CA (.pem / .crt)…" : "更换 CA 证书…",
+                            systemImage: "doc.badge.plus"
+                        )
                     }
                     .controlSize(.small)
 
                     if customCaPem != nil {
-                        Label("已载入自定义 CA", systemImage: "checkmark.circle.fill")
+                        Label("已载入", systemImage: "checkmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(SemanticTokens.successAccent)
                         Button("清除") {
@@ -45,38 +46,46 @@ struct ConnectionTlsCard: View {
                         }
                         .controlSize(.small)
                     }
+
+                    Spacer(minLength: 0)
                 }
             }
+        }
 
-            if tlsMode == .requiredNoVerify {
+        if tlsMode == .requiredNoVerify {
+            tlsAlertCallout(
+                "证书未校验：存在中间人风险，工作窗口标题栏将常驻橙色警示徽标。",
+                symbol: "exclamationmark.triangle.fill",
+                color: SemanticTokens.warningAccent
+            )
+            .padding(.leading, ConnectionFormLayout.controlLeadingInset)
+        }
+
+        if tlsMode == .disabled, !ConnectionFormHelper.isLocalHost(host) {
+            VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
                 tlsAlertCallout(
-                    "证书未校验：存在中间人风险，工作窗口标题栏将常驻橙色警示徽标。",
-                    symbol: "exclamationmark.triangle.fill",
-                    color: SemanticTokens.warningAccent
+                    "目标地址非本机回环，明文传输可能暴露账号凭据与业务数据。",
+                    symbol: "lock.open.fill",
+                    color: SemanticTokens.dangerAccent
                 )
-            }
-
-            if tlsMode == .disabled, !ConnectionFormHelper.isLocalHost(host) {
-                VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
-                    tlsAlertCallout(
-                        "目标地址非本机回环，明文传输可能暴露账号凭据与业务数据。",
-                        symbol: "lock.open.fill",
-                        color: SemanticTokens.dangerAccent
-                    )
-                    Toggle(isOn: $confirmedRemotePlaintext) {
-                        Text("我已知晓风险，确认向远程主机使用明文传输（标题栏将常驻“明文传输”警示）")
-                            .font(.caption)
-                    }
-                    .toggleStyle(.checkbox)
+                Toggle(isOn: $confirmedRemotePlaintext) {
+                    Text("我已知晓风险，确认向远程主机使用明文传输（标题栏将常驻“明文传输”警示）")
+                        .font(.caption)
                 }
+                .toggleStyle(.checkbox)
             }
+            .padding(.leading, ConnectionFormLayout.controlLeadingInset)
+        }
 
-            HStack(spacing: SemanticTokens.spacingXS) {
+        ConnectionFormRow("SSH 隧道") {
+            HStack(spacing: 6) {
                 Image(systemName: "network.badge.shield.half.filled")
-                    .foregroundStyle(SemanticTokens.tertiaryText)
-                Text("SSH 隧道：暂未开放（按架构计划于 M4 完成 S5 尖刺后启用）")
                     .font(.caption)
                     .foregroundStyle(SemanticTokens.tertiaryText)
+                Text("暂未开放（按架构计划于 M4 完成 S5 尖刺后启用）")
+                    .font(.caption)
+                    .foregroundStyle(SemanticTokens.tertiaryText)
+                Spacer(minLength: 0)
             }
         }
     }
@@ -84,15 +93,16 @@ struct ConnectionTlsCard: View {
     private func tlsAlertCallout(_ message: String, symbol: String, color: Color) -> some View {
         HStack(spacing: SemanticTokens.spacingSM) {
             Image(systemName: symbol)
+                .font(.caption)
                 .foregroundStyle(color)
             Text(message)
                 .font(.caption)
                 .foregroundStyle(color)
         }
-        .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, SemanticTokens.spacingSM)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func pickCustomCaFile() {

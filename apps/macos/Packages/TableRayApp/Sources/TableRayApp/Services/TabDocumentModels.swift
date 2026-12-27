@@ -120,6 +120,7 @@ public struct SqlTabDocumentState: Sendable, Identifiable {
     public var sqlText: String
     public var savedDiskText: String
     public var fileURL: URL?
+    public var linkedSavedQueryId: String?
     public var sessionId: UInt64?
     public var databaseName: String
     public var searchPath: String?
@@ -145,13 +146,15 @@ public struct SqlTabDocumentState: Sendable, Identifiable {
         databaseName: String,
         searchPath: String? = nil,
         initialSql: String = "",
-        fileURL: URL? = nil
+        fileURL: URL? = nil,
+        linkedSavedQueryId: String? = nil
     ) {
         self.id = id
         self.title = title
         sqlText = initialSql
         savedDiskText = initialSql
         self.fileURL = fileURL
+        self.linkedSavedQueryId = linkedSavedQueryId
         self.databaseName = databaseName
         self.searchPath = searchPath
     }

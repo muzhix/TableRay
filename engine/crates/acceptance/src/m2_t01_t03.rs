@@ -584,13 +584,14 @@ async fn verify_postgres_t01_t03(
     }
 
     // 2. 3-level lazy metadata (database -> schema -> object) + ReadOnlyGuard caps
+    // Open initially on the default "postgres" database to also verify transparent PG database switching.
     let meta = facade
         .open_session(pg_req(
             &conn_id,
             port,
             "tableray_ro",
             "tableray_m0_ro_pass",
-            "tableray_m0",
+            "postgres",
             TlsPolicy::Disabled,
             SafetyProfile::ReadOnlyGuard,
             SessionPurpose::Metadata,

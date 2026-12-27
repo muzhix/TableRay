@@ -25,7 +25,16 @@ public final class ConnectedWorkspaceController {
 
     public var tabRegistry = UniqueTabRegistry()
     public var openVerifications: [AppVerificationItem] = []
+    public var savedQueries: [AppSavedQueryEntry] = []
+    public var recentSqlFiles: [AppRecentSqlFileEntry] = []
+    public var savedQuerySearchText: String = ""
+    public var savedQueriesCurrentDbOnly: Bool = false
     public var queryHistory: [AppQueryHistoryEntry] = []
+    public var queryHistoryTotalCount: UInt64 = 0
+    public var queryHistoryHasMore: Bool = false
+    public var queryHistorySearchText: String = ""
+    public var queryHistoryCurrentDbOnly: Bool = false
+    public var queryHistoryStatusFilter: AppQueryHistoryStatusFilter = .all
     public var isSidebarVisible: Bool = true
     public var isInspectorOpen: Bool = false
     public var isQuickOpenPresented: Bool = false
@@ -72,6 +81,8 @@ public final class ConnectedWorkspaceController {
             capabilityMatrix = try await engine.inspectCapabilities(sessionId: metaHandle.sessionId)
             await loadLazyRootTree()
             refreshVerificationsAndMenuBar()
+            refreshSavedQueries()
+            refreshRecentSqlFiles()
             refreshQueryHistory()
         } catch {
             statusMessage = error.localizedDescription

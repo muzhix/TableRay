@@ -77,6 +77,7 @@ public struct SqlTabWorkspaceView: View {
             Spacer()
             transactionControls(state: state)
             resultToggleButton(state: state)
+            SqlFavoriteButton(controller: controller, tabId: tabId, state: state)
             SqlLocalSaveButton { controller.saveSqlTabToLocalFile(tabId: tabId) }
             runActionControls(state: state)
         }

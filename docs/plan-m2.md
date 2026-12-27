@@ -546,6 +546,7 @@ pub enum PaginationStability {
 | PG 显式事务报错进入 `InTransactionAborted` | 精准检测 `25P02` + 一键回滚恢复执行 | — | `25P02` → `rollback_tx` → 恢复通过 | 一键回滚横幅已落地 | `通过` |
 | 三态分离（无权限 / 空表 / 加载失败） | 3 态清晰独立，不混淆、不静默重连 | `Permission` / 0 行 3 列头 / 5 类诊断通过 | `is_accessible=false` / `Permission` / 0 行通过 | `StateBannerView` + 5 类诊断卡片 | `通过` |
 | 活动事务 / 脏 SQL 关闭保护与 `⌘S` 本地隔离 | 零静默提交；`⌘S` 仅存本地文件 | `USE`/事务隔离与 `rollback_tx` 通过 | `search_path` 隔离与 `rollback_tx` 通过 | `CloseProtectionGuard` 单测 + `no_cmd_s_for_db_commit` 0 违例 | `通过` |
+| 左侧栏热区修复、持久化收藏查询与历史检索（`sidebar-queries-history-design.md`） | `V002` 升级备份 + `saved_queries`/`recent_sql_files` + 历史搜索/分组/内联展开 + 分段/行整块热区 | — | — | `./scripts/check.sh` 全绿：Rust 33 单测（含 V001→V002 备份升级）+ SwiftLint 0 违例 + Swift 37 单测全通 | `通过` |
 | 连续 7 天双库只读自用与退回原因记录 | 完整记录 7 天日志，无 P0 数据/安全事故 | `待人类 7 天实机自用` | `待人类 7 天实机自用` | `待人类 7 天实机自用` | `待人类执行` |
 
 ### 7.3 7 天只读自用退回记录摘要（`M2-10` 填写，详见 `docs/acceptance/M2-dogfooding.md`）

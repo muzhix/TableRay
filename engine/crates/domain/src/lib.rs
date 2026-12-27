@@ -41,6 +41,7 @@ pub use sql_lexer::{
 };
 pub use value::{ColumnMeta, DEFAULT_PREVIEW_THRESHOLD_BYTES, TypedBatch, TypedRow, TypedValue};
 pub use verification::{
-    QueryHistoryEntry, VerificationItem, VerificationScope, VerificationSourceKind,
-    VerificationStatus, WorkspaceLayoutRecord,
+    QueryHistoryEntry, QueryHistoryPage, RecentSqlFileEntry, SavedQueryDraft, SavedQueryEntry,
+    VerificationItem, VerificationScope, VerificationSourceKind, VerificationStatus,
+    WorkspaceLayoutRecord,
 };

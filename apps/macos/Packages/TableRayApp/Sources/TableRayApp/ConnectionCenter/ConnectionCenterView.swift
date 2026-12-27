@@ -123,7 +123,7 @@ public struct ConnectionCenterView: View {
             },
             onConnectNow: saveAndConnectFromSheet
         )
-        .frame(width: 660, height: 640)
+        .frame(width: 640, height: 600)
     }
 }
 

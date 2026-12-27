@@ -76,7 +76,9 @@ public extension ConnectedWorkspaceController {
         } catch {
             sqlTab.statusMessage = error.localizedDescription
         }
-        return tabRegistry.appendSqlTab(sqlTab)
+        let tabId = tabRegistry.appendSqlTab(sqlTab)
+        recordRecentFile(url: standardized)
+        return tabId
     }
 
     func runSqlTab(tabId: String, explicitScope: AppExecScope? = nil) async {
@@ -157,11 +159,38 @@ public extension ConnectedWorkspaceController {
         }
     }
 
-    /// Saves local `.sql` file via `NSSavePanel` (`⌘S` strictly saves local file, NEVER submits DB writes).
+    /// Saves local `.sql` file or updates linked saved query (`⌘S` strictly writes locally, NEVER submits DB writes).
     func saveSqlTabToLocalFile(tabId: String) {
         guard let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
               case let .sql(state) = item
         else { return }
+
+        // If bound to a persisted saved query (without a local file), `⌘S` updates the local saved query in SQLite.
+        let linkedFavorite: AppSavedQueryEntry? = state.fileURL == nil
+            ? state.linkedSavedQueryId.flatMap { id in
+                savedQueries.first { $0.savedQueryId == id }
+            }
+            : nil
+        if let existing = linkedFavorite {
+            let draft = AppSavedQueryDraft(
+                savedQueryId: existing.savedQueryId,
+                connectionId: existing.connectionId,
+                dialect: existing.dialect,
+                title: existing.title,
+                databaseName: existing.databaseName,
+                schemaName: existing.schemaName,
+                sqlText: state.sqlText,
+                folderName: existing.folderName,
+                isPinned: existing.isPinned
+            )
+            if let updated = upsertSavedQuery(draft, linkToTabId: tabId) {
+                tabRegistry.updateSqlTab(id: tabId) { tab in
+                    tab.savedDiskText = tab.sqlText
+                    tab.statusMessage = "已更新本地收藏：\(updated.title)"
+                }
+            }
+            return
+        }
 
         let targetURL: URL?
         if let existing = state.fileURL {
@@ -181,6 +210,7 @@ public extension ConnectedWorkspaceController {
                 tab.savedDiskText = tab.sqlText
                 tab.statusMessage = "已保存本地文件：\(url.lastPathComponent)"
             }
+            recordRecentFile(url: url.standardizedFileURL)
         } catch {
             statusMessage = "保存本地 SQL 文件失败：\(error.localizedDescription)"
         }
@@ -239,7 +269,7 @@ public extension ConnectedWorkspaceController {
     }
 
     func refreshQueryHistory() {
-        queryHistory = (try? engine.listQueryHistory(connectionId: profile.connectionId, limit: 100)) ?? []
+        refreshQueryHistoryPage(resetPagination: true)
     }
 
     func closeAllSessions() async {

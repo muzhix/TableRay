@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Modal editor sheet form for creating or modifying a single `ConnectionProfile`
-/// with 4-tier TLS & orthogonal `SafetyProfile`.
+/// with compact macOS horizontal-label layout, 4-tier TLS & orthogonal `SafetyProfile`.
 public struct ConnectionFormView: View {
     @Binding public var draft: AppProfileDraft
     @Binding public var passwordInput: String
@@ -62,22 +62,15 @@ public struct ConnectionFormView: View {
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: SemanticTokens.spacingLG) {
-                    identityCard
-                    endpointCard
-                    ConnectionTlsCard(
-                        tlsMode: $tlsMode,
-                        customCaPem: $customCaPem,
-                        confirmedRemotePlaintext: $confirmedRemotePlaintext,
-                        host: draft.host,
-                        onApplyPolicy: applyTlsSelectionToDraft
-                    )
+                VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
+                    identityGroup
+                    endpointAndSecurityGroup
                     if let testResult {
                         ConnectionTestResultBanner(result: testResult)
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
             }
             .background(SemanticTokens.windowBackground)
 
@@ -120,124 +113,152 @@ private extension ConnectionFormView {
         }
     }
 
-    var identityCard: some View {
-        ConnectionFormCard(
-            title: "身份与环境标识",
-            subtitle: "展示在窗口标题栏与 ⌘K 快速打开",
-            systemImage: "person.text.rectangle"
-        ) {
-            HStack(alignment: .top, spacing: SemanticTokens.spacingMD) {
-                ConnectionLabeledField("连接名称", isRequired: true) {
-                    TextField("例如：本地开发 MySQL", text: $draft.name)
-                        .textFieldStyle(.roundedBorder)
-                }
-                ConnectionLabeledField("所属分组") {
-                    TextField("默认分组", text: $draft.groupName)
-                        .textFieldStyle(.roundedBorder)
-                }
-                .frame(width: 180)
+    var identityGroup: some View {
+        ConnectionFormGroup {
+            ConnectionFormRow("连接名称", isRequired: true) {
+                TextField("例如：本地开发 MySQL", text: $draft.name)
+                    .textFieldStyle(.roundedBorder)
+
+                ConnectionFormFieldLabel("所属分组", width: ConnectionFormLayout.inlineLabelWidth)
+                TextField("默认分组", text: $draft.groupName)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: ConnectionFormLayout.secondaryFieldWidth)
             }
 
-            HStack(alignment: .top, spacing: SemanticTokens.spacingMD) {
-                ConnectionLabeledField("数据库方言") {
-                    Picker("数据库方言", selection: $draft.dialect) {
-                        ForEach(AppDialect.allCases, id: \.self) { dialect in
-                            Text(dialect.rawValue).tag(dialect)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .onChange(of: draft.dialect) { _, newDialect in
-                        if draft.port == 3306 || draft.port == 5432 {
-                            draft.port = newDialect == .mysql84 ? 3306 : 5432
-                        }
-                    }
-                }
-
-                ConnectionLabeledField("环境标签") {
-                    Picker("环境标签", selection: envToneBinding) {
-                        ForEach(EnvironmentTone.allCases, id: \.self) { tone in
-                            let tag = ConnectionFormHelper.environmentTag(for: tone)
-                            Label(tag.name, systemImage: tag.symbolName).tag(tone)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity)
-                }
-                .frame(width: 180)
-            }
-
-            ConnectionLabeledField(
-                "安全护栏档位",
-                caption: "与环境标签正交：受保护环境提交前需输入库名二次确认；只读护栏阻断一切写入"
-            ) {
-                Picker("安全护栏档位", selection: $draft.safetyProfile) {
-                    ForEach(AppSafetyProfile.allCases, id: \.self) { profile in
-                        Text(profile.rawValue).tag(profile)
+            ConnectionFormRow("数据库方言") {
+                Picker("数据库方言", selection: $draft.dialect) {
+                    ForEach(AppDialect.allCases, id: \.self) { dialect in
+                        Text(dialect.rawValue).tag(dialect)
                     }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
+                .onChange(of: draft.dialect) { _, newDialect in
+                    if draft.port == 3306 || draft.port == 5432 {
+                        draft.port = newDialect == .mysql84 ? 3306 : 5432
+                    }
+                }
+
+                ConnectionFormFieldLabel("环境标签", width: ConnectionFormLayout.inlineLabelWidth)
+                Picker("环境标签", selection: envToneBinding) {
+                    ForEach(EnvironmentTone.allCases, id: \.self) { tone in
+                        let tag = ConnectionFormHelper.environmentTag(for: tone)
+                        Label(tag.name, systemImage: tag.symbolName).tag(tone)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: ConnectionFormLayout.secondaryFieldWidth, alignment: .leading)
+            }
+
+            VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
+                ConnectionFormRow("安全护栏") {
+                    Picker("安全护栏", selection: $draft.safetyProfile) {
+                        ForEach(AppSafetyProfile.allCases, id: \.self) { profile in
+                            Text(profile.rawValue).tag(profile)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                }
+                Text("与环境标签正交：受保护环境提交前需输入库名二次确认；只读护栏阻断一切写入")
+                    .font(.caption2)
+                    .foregroundStyle(SemanticTokens.tertiaryText)
+                    .padding(.leading, ConnectionFormLayout.controlLeadingInset)
             }
         }
     }
 
-    var endpointCard: some View {
+    var endpointAndSecurityGroup: some View {
         let portInvalid = parsedPort == nil
-        return ConnectionFormCard(
-            title: "连接地址与凭据",
-            subtitle: "密码独占存入本机 Keychain，绝不落本地库",
-            systemImage: "network"
-        ) {
-            HStack(alignment: .top, spacing: SemanticTokens.spacingMD) {
-                ConnectionLabeledField("主机地址", isRequired: true) {
+        let hasStoredSecret = draft.credentialRef != nil && passwordInput.isEmpty
+
+        return ConnectionFormGroup {
+            VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
+                ConnectionFormRow("主机地址", isRequired: true) {
                     TextField("127.0.0.1 或 db.example.internal", text: $draft.host)
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospacedDigit())
-                }
-                ConnectionLabeledField(
-                    "端口",
-                    isRequired: true,
-                    caption: portInvalid ? "请输入 1 – 65535" : nil,
-                    isError: portInvalid
-                ) {
+
+                    ConnectionFormFieldLabel("端口", isRequired: true, isError: portInvalid)
+                        .padding(.leading, 4)
                     TextField(draft.dialect == .mysql84 ? "3306" : "5432", text: portInputBinding)
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospacedDigit())
+                        .frame(width: ConnectionFormLayout.portFieldWidth)
                 }
-                .frame(width: 120)
+
+                if portInvalid {
+                    HStack {
+                        Spacer()
+                        Text("端口需为 1 – 65535")
+                            .font(.caption2)
+                            .foregroundStyle(SemanticTokens.dangerAccent)
+                    }
+                }
             }
 
-            HStack(alignment: .top, spacing: SemanticTokens.spacingMD) {
-                ConnectionLabeledField("用户名", isRequired: true) {
-                    TextField("例如：tableray_ro", text: $draft.username)
-                        .textFieldStyle(.roundedBorder)
-                }
-                let hasStoredSecret = draft.credentialRef != nil && passwordInput.isEmpty
-                ConnectionLabeledField(
-                    "密码",
-                    caption: hasStoredSecret ? "已保存于本机 Keychain（留空保持不变，输入新密码可覆盖）" : nil
-                ) {
-                    SecureField(
-                        hasStoredSecret ? "••••••••（已保存于本机 Keychain）" : "写入本机 Keychain，绝不落本地库",
-                        text: $passwordInput
-                    )
+            ConnectionFormRow("用户名", isRequired: true) {
+                TextField("例如：tableray_ro", text: $draft.username)
                     .textFieldStyle(.roundedBorder)
-                }
+
+                ConnectionFormFieldLabel("会话时区", width: ConnectionFormLayout.inlineLabelWidth)
+                TextField("UTC / +08:00", text: optionalBinding($draft.timezonePolicy))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: ConnectionFormLayout.secondaryFieldWidth)
             }
 
-            HStack(alignment: .top, spacing: SemanticTokens.spacingMD) {
-                ConnectionLabeledField("默认数据库") {
-                    TextField("可选，连接后优先定位的库名", text: optionalBinding($draft.defaultDatabase))
-                        .textFieldStyle(.roundedBorder)
-                }
-                ConnectionLabeledField("会话时区") {
-                    TextField("可选，如 UTC / +08:00", text: optionalBinding($draft.timezonePolicy))
-                        .textFieldStyle(.roundedBorder)
-                }
-                .frame(width: 180)
+            ConnectionFormRow("密码") {
+                SecureField(
+                    hasStoredSecret ? "••••••••（留空保持不变）" : "输入密码（绝不落本地库）",
+                    text: $passwordInput
+                )
+                .textFieldStyle(.roundedBorder)
+
+                keychainIndicatorPill(hasStoredSecret: hasStoredSecret)
             }
+
+            ConnectionFormRow("默认数据库") {
+                TextField("可选，连接后优先定位的库名", text: optionalBinding($draft.defaultDatabase))
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            Divider()
+                .opacity(0.55)
+                .padding(.vertical, 2)
+
+            ConnectionTlsRows(
+                tlsMode: $tlsMode,
+                customCaPem: $customCaPem,
+                confirmedRemotePlaintext: $confirmedRemotePlaintext,
+                host: draft.host,
+                onApplyPolicy: applyTlsSelectionToDraft
+            )
         }
+    }
+
+    func keychainIndicatorPill(hasStoredSecret: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: hasStoredSecret ? "key.fill" : "lock.shield")
+                .font(.caption)
+                .foregroundStyle(hasStoredSecret ? SemanticTokens.successAccent : SemanticTokens.secondaryText)
+            Text(hasStoredSecret ? "已存于 Keychain" : "独占存 Keychain")
+                .font(.caption)
+                .foregroundStyle(hasStoredSecret ? SemanticTokens.primaryText : SemanticTokens.secondaryText)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: ConnectionFormLayout.secondaryFieldWidth, height: 22)
+        .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(SemanticTokens.separator.opacity(0.45), lineWidth: 0.75)
+        )
+        .help(
+            hasStoredSecret
+                ? "密码已独占保存于本机 Keychain（留空保持不变，输入新密码可覆盖）"
+                : "密码独占存入本机 Keychain，绝不落本地库"
+        )
     }
 
     var actionBar: some View {

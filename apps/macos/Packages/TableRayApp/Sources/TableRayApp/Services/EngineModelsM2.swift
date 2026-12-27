@@ -341,12 +341,42 @@ public struct AppQueryHistoryEntry: Sendable, Equatable, Identifiable {
     public let historyId: String
     public let connectionId: String
     public let databaseName: String
+    public let schemaName: String?
     public let sqlText: String
     public let executionStatus: String
     public let durationMs: UInt64
+    public let rowCount: UInt64?
+    public let errorSummary: String?
+    public let verificationId: String?
     public let executedAt: String
 
     public var id: String { historyId }
+
+    public init(
+        historyId: String,
+        connectionId: String,
+        databaseName: String,
+        schemaName: String? = nil,
+        sqlText: String,
+        executionStatus: String,
+        durationMs: UInt64,
+        rowCount: UInt64? = nil,
+        errorSummary: String? = nil,
+        verificationId: String? = nil,
+        executedAt: String
+    ) {
+        self.historyId = historyId
+        self.connectionId = connectionId
+        self.databaseName = databaseName
+        self.schemaName = schemaName
+        self.sqlText = sqlText
+        self.executionStatus = executionStatus
+        self.durationMs = durationMs
+        self.rowCount = rowCount
+        self.errorSummary = errorSummary
+        self.verificationId = verificationId
+        self.executedAt = executedAt
+    }
 }
 
 public enum AppVerificationScope: Sendable, Equatable {

@@ -61,7 +61,10 @@ impl DatabaseDriver for PostgresDriver {
                 port: req.port,
                 user: req.username,
                 password: req.credential,
-                database: req.database.unwrap_or_else(|| "postgres".to_owned()),
+                database: req
+                    .database
+                    .filter(|db| !db.trim().is_empty())
+                    .unwrap_or_else(|| "postgres".to_owned()),
                 tls_policy: req.tls_policy,
                 safety_profile: req.safety_profile,
             };
@@ -160,11 +163,10 @@ impl PostgresSession {
         };
 
         let account_context = format!("{}@{}:{}", params.user, params.host, params.port);
-        let current_database = params.database.clone();
 
         let meta_row = client
             .query_one(
-                "SELECT pg_backend_pid(), current_setting('TimeZone'), current_setting('search_path')",
+                "SELECT pg_backend_pid(), current_setting('TimeZone'), current_setting('search_path'), current_database()",
                 &[],
             )
             .await
@@ -172,6 +174,7 @@ impl PostgresSession {
         let backend_pid: i32 = meta_row.get(0);
         let session_tz: String = meta_row.get(1);
         let current_search_path: String = meta_row.get(2);
+        let current_database: String = meta_row.get(3);
 
         if params.safety_profile == SafetyProfile::ReadOnlyGuard
             && purpose != SessionPurpose::Control

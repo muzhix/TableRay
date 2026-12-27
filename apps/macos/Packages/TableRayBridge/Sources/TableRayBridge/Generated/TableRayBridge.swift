@@ -572,6 +572,10 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func cancelRun(runId: UInt64) async throws  -> FfiCancelReceipt
     
+    func clearQueryHistory(connectionId: String) throws  -> UInt64
+    
+    func clearRecentSqlFiles(connectionId: String) throws 
+    
     func clearVerificationManually(verificationId: String, reason: String) throws  -> FfiVerificationItem
     
     func closeResult(runId: UInt64)  -> Bool
@@ -583,6 +587,10 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     func commitTx(sessionId: UInt64) async throws  -> FfiTransactionState
     
     func deleteProfile(connectionId: String) throws  -> Bool
+    
+    func deleteQueryHistoryEntry(historyId: String) throws 
+    
+    func deleteSavedQuery(savedQueryId: String) throws 
     
     func describeTableKeys(sessionId: UInt64, target: FfiObjectIdentity) async throws  -> FfiTableKeyInfo
     
@@ -611,6 +619,10 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func listQueryHistory(connectionId: String?, limit: UInt32) throws  -> [FfiQueryHistoryEntry]
     
+    func listRecentSqlFiles(connectionId: String, limit: UInt32) throws  -> [FfiRecentSqlFileEntry]
+    
+    func listSavedQueries(connectionId: String, dialect: FfiDialect, searchText: String?, databaseFilter: String?) throws  -> [FfiSavedQueryEntry]
+    
     func listSchemas(sessionId: UInt64, database: String) async throws  -> [FfiSchemaNamespaceEntry]
     
     func liveRunError(runId: UInt64)  -> FfiError?
@@ -636,11 +648,17 @@ public protocol CoreEngineHandleProtocol : AnyObject {
      */
     func readNextLiveBatch(runId: UInt64) async throws  -> FfiTypedBatch?
     
+    func recordRecentSqlFile(connectionId: String, filePath: String, displayName: String) throws  -> FfiRecentSqlFileEntry
+    
+    func removeRecentSqlFile(recentFileId: String) throws 
+    
     func rollbackTx(sessionId: UInt64) async throws  -> FfiTransactionState
     
     func saveProfile(draft: FfiProfileDraft) throws  -> FfiSaveProfileResult
     
     func saveWorkspaceLayout(connectionId: String, openDocumentsJson: String, tableViewPrefsJson: String, panelGeometryJson: String) throws  -> FfiWorkspaceLayoutRecord
+    
+    func searchQueryHistory(connectionId: String, databaseFilter: String?, statusFilter: String?, searchText: String?, limit: UInt32, offset: UInt32) throws  -> FfiQueryHistoryPage
     
     func sessionStatus(sessionId: UInt64) async throws  -> FfiSessionStatusSnapshot
     
@@ -649,6 +667,10 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     func startSyntheticStream(totalRows: UInt64, columnCount: UInt32) throws  -> UInt64
     
     func testConnection(req: FfiSessionConnectRequest) async  -> FfiConnectionTestResult
+    
+    func touchSavedQueryOpened(savedQueryId: String) throws 
+    
+    func upsertSavedQuery(draft: FfiSavedQueryDraft) throws  -> FfiSavedQueryEntry
     
 }
 
@@ -747,6 +769,21 @@ open func cancelRun(runId: UInt64)async throws  -> FfiCancelReceipt {
         )
 }
     
+open func clearQueryHistory(connectionId: String)throws  -> UInt64 {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_clear_query_history(self.uniffiClonePointer(),
+        FfiConverterString.lower(connectionId),$0
+    )
+})
+}
+    
+open func clearRecentSqlFiles(connectionId: String)throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_clear_recent_sql_files(self.uniffiClonePointer(),
+        FfiConverterString.lower(connectionId),$0
+    )
+}
+}
+    
 open func clearVerificationManually(verificationId: String, reason: String)throws  -> FfiVerificationItem {
     return try  FfiConverterTypeFfiVerificationItem.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_tableray_ffi_fn_method_coreenginehandle_clear_verification_manually(self.uniffiClonePointer(),
@@ -812,6 +849,20 @@ open func deleteProfile(connectionId: String)throws  -> Bool {
         FfiConverterString.lower(connectionId),$0
     )
 })
+}
+    
+open func deleteQueryHistoryEntry(historyId: String)throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_delete_query_history_entry(self.uniffiClonePointer(),
+        FfiConverterString.lower(historyId),$0
+    )
+}
+}
+    
+open func deleteSavedQuery(savedQueryId: String)throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_delete_saved_query(self.uniffiClonePointer(),
+        FfiConverterString.lower(savedQueryId),$0
+    )
+}
 }
     
 open func describeTableKeys(sessionId: UInt64, target: FfiObjectIdentity)async throws  -> FfiTableKeyInfo {
@@ -965,6 +1016,26 @@ open func listQueryHistory(connectionId: String?, limit: UInt32)throws  -> [FfiQ
 })
 }
     
+open func listRecentSqlFiles(connectionId: String, limit: UInt32)throws  -> [FfiRecentSqlFileEntry] {
+    return try  FfiConverterSequenceTypeFfiRecentSqlFileEntry.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_list_recent_sql_files(self.uniffiClonePointer(),
+        FfiConverterString.lower(connectionId),
+        FfiConverterUInt32.lower(limit),$0
+    )
+})
+}
+    
+open func listSavedQueries(connectionId: String, dialect: FfiDialect, searchText: String?, databaseFilter: String?)throws  -> [FfiSavedQueryEntry] {
+    return try  FfiConverterSequenceTypeFfiSavedQueryEntry.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_list_saved_queries(self.uniffiClonePointer(),
+        FfiConverterString.lower(connectionId),
+        FfiConverterTypeFfiDialect.lower(dialect),
+        FfiConverterOptionString.lower(searchText),
+        FfiConverterOptionString.lower(databaseFilter),$0
+    )
+})
+}
+    
 open func listSchemas(sessionId: UInt64, database: String)async throws  -> [FfiSchemaNamespaceEntry] {
     return
         try  await uniffiRustCallAsync(
@@ -1076,6 +1147,23 @@ open func readNextLiveBatch(runId: UInt64)async throws  -> FfiTypedBatch? {
         )
 }
     
+open func recordRecentSqlFile(connectionId: String, filePath: String, displayName: String)throws  -> FfiRecentSqlFileEntry {
+    return try  FfiConverterTypeFfiRecentSqlFileEntry.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_record_recent_sql_file(self.uniffiClonePointer(),
+        FfiConverterString.lower(connectionId),
+        FfiConverterString.lower(filePath),
+        FfiConverterString.lower(displayName),$0
+    )
+})
+}
+    
+open func removeRecentSqlFile(recentFileId: String)throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_remove_recent_sql_file(self.uniffiClonePointer(),
+        FfiConverterString.lower(recentFileId),$0
+    )
+}
+}
+    
 open func rollbackTx(sessionId: UInt64)async throws  -> FfiTransactionState {
     return
         try  await uniffiRustCallAsync(
@@ -1108,6 +1196,19 @@ open func saveWorkspaceLayout(connectionId: String, openDocumentsJson: String, t
         FfiConverterString.lower(openDocumentsJson),
         FfiConverterString.lower(tableViewPrefsJson),
         FfiConverterString.lower(panelGeometryJson),$0
+    )
+})
+}
+    
+open func searchQueryHistory(connectionId: String, databaseFilter: String?, statusFilter: String?, searchText: String?, limit: UInt32, offset: UInt32)throws  -> FfiQueryHistoryPage {
+    return try  FfiConverterTypeFfiQueryHistoryPage.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_search_query_history(self.uniffiClonePointer(),
+        FfiConverterString.lower(connectionId),
+        FfiConverterOptionString.lower(databaseFilter),
+        FfiConverterOptionString.lower(statusFilter),
+        FfiConverterOptionString.lower(searchText),
+        FfiConverterUInt32.lower(limit),
+        FfiConverterUInt32.lower(offset),$0
     )
 })
 }
@@ -1164,6 +1265,21 @@ open func testConnection(req: FfiSessionConnectRequest)async  -> FfiConnectionTe
             errorHandler: nil
             
         )
+}
+    
+open func touchSavedQueryOpened(savedQueryId: String)throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_touch_saved_query_opened(self.uniffiClonePointer(),
+        FfiConverterString.lower(savedQueryId),$0
+    )
+}
+}
+    
+open func upsertSavedQuery(draft: FfiSavedQueryDraft)throws  -> FfiSavedQueryEntry {
+    return try  FfiConverterTypeFfiSavedQueryEntry.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_upsert_saved_query(self.uniffiClonePointer(),
+        FfiConverterTypeFfiSavedQueryDraft.lower(draft),$0
+    )
+})
 }
     
 
@@ -3053,20 +3169,28 @@ public struct FfiQueryHistoryEntry {
     public let historyId: String
     public let connectionId: String
     public let databaseName: String
+    public let schemaName: String?
     public let sqlText: String
     public let executionStatus: String
     public let durationMs: UInt64
+    public let rowCount: UInt64?
+    public let errorSummary: String?
+    public let verificationId: String?
     public let executedAt: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(historyId: String, connectionId: String, databaseName: String, sqlText: String, executionStatus: String, durationMs: UInt64, executedAt: String) {
+    public init(historyId: String, connectionId: String, databaseName: String, schemaName: String?, sqlText: String, executionStatus: String, durationMs: UInt64, rowCount: UInt64?, errorSummary: String?, verificationId: String?, executedAt: String) {
         self.historyId = historyId
         self.connectionId = connectionId
         self.databaseName = databaseName
+        self.schemaName = schemaName
         self.sqlText = sqlText
         self.executionStatus = executionStatus
         self.durationMs = durationMs
+        self.rowCount = rowCount
+        self.errorSummary = errorSummary
+        self.verificationId = verificationId
         self.executedAt = executedAt
     }
 }
@@ -3084,6 +3208,9 @@ extension FfiQueryHistoryEntry: Equatable, Hashable {
         if lhs.databaseName != rhs.databaseName {
             return false
         }
+        if lhs.schemaName != rhs.schemaName {
+            return false
+        }
         if lhs.sqlText != rhs.sqlText {
             return false
         }
@@ -3091,6 +3218,15 @@ extension FfiQueryHistoryEntry: Equatable, Hashable {
             return false
         }
         if lhs.durationMs != rhs.durationMs {
+            return false
+        }
+        if lhs.rowCount != rhs.rowCount {
+            return false
+        }
+        if lhs.errorSummary != rhs.errorSummary {
+            return false
+        }
+        if lhs.verificationId != rhs.verificationId {
             return false
         }
         if lhs.executedAt != rhs.executedAt {
@@ -3103,9 +3239,13 @@ extension FfiQueryHistoryEntry: Equatable, Hashable {
         hasher.combine(historyId)
         hasher.combine(connectionId)
         hasher.combine(databaseName)
+        hasher.combine(schemaName)
         hasher.combine(sqlText)
         hasher.combine(executionStatus)
         hasher.combine(durationMs)
+        hasher.combine(rowCount)
+        hasher.combine(errorSummary)
+        hasher.combine(verificationId)
         hasher.combine(executedAt)
     }
 }
@@ -3121,9 +3261,13 @@ public struct FfiConverterTypeFfiQueryHistoryEntry: FfiConverterRustBuffer {
                 historyId: FfiConverterString.read(from: &buf), 
                 connectionId: FfiConverterString.read(from: &buf), 
                 databaseName: FfiConverterString.read(from: &buf), 
+                schemaName: FfiConverterOptionString.read(from: &buf), 
                 sqlText: FfiConverterString.read(from: &buf), 
                 executionStatus: FfiConverterString.read(from: &buf), 
                 durationMs: FfiConverterUInt64.read(from: &buf), 
+                rowCount: FfiConverterOptionUInt64.read(from: &buf), 
+                errorSummary: FfiConverterOptionString.read(from: &buf), 
+                verificationId: FfiConverterOptionString.read(from: &buf), 
                 executedAt: FfiConverterString.read(from: &buf)
         )
     }
@@ -3132,9 +3276,13 @@ public struct FfiConverterTypeFfiQueryHistoryEntry: FfiConverterRustBuffer {
         FfiConverterString.write(value.historyId, into: &buf)
         FfiConverterString.write(value.connectionId, into: &buf)
         FfiConverterString.write(value.databaseName, into: &buf)
+        FfiConverterOptionString.write(value.schemaName, into: &buf)
         FfiConverterString.write(value.sqlText, into: &buf)
         FfiConverterString.write(value.executionStatus, into: &buf)
         FfiConverterUInt64.write(value.durationMs, into: &buf)
+        FfiConverterOptionUInt64.write(value.rowCount, into: &buf)
+        FfiConverterOptionString.write(value.errorSummary, into: &buf)
+        FfiConverterOptionString.write(value.verificationId, into: &buf)
         FfiConverterString.write(value.executedAt, into: &buf)
     }
 }
@@ -3152,6 +3300,170 @@ public func FfiConverterTypeFfiQueryHistoryEntry_lift(_ buf: RustBuffer) throws 
 #endif
 public func FfiConverterTypeFfiQueryHistoryEntry_lower(_ value: FfiQueryHistoryEntry) -> RustBuffer {
     return FfiConverterTypeFfiQueryHistoryEntry.lower(value)
+}
+
+
+public struct FfiQueryHistoryPage {
+    public let entries: [FfiQueryHistoryEntry]
+    public let totalCount: UInt64
+    public let hasMore: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(entries: [FfiQueryHistoryEntry], totalCount: UInt64, hasMore: Bool) {
+        self.entries = entries
+        self.totalCount = totalCount
+        self.hasMore = hasMore
+    }
+}
+
+
+
+extension FfiQueryHistoryPage: Equatable, Hashable {
+    public static func ==(lhs: FfiQueryHistoryPage, rhs: FfiQueryHistoryPage) -> Bool {
+        if lhs.entries != rhs.entries {
+            return false
+        }
+        if lhs.totalCount != rhs.totalCount {
+            return false
+        }
+        if lhs.hasMore != rhs.hasMore {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(entries)
+        hasher.combine(totalCount)
+        hasher.combine(hasMore)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiQueryHistoryPage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiQueryHistoryPage {
+        return
+            try FfiQueryHistoryPage(
+                entries: FfiConverterSequenceTypeFfiQueryHistoryEntry.read(from: &buf), 
+                totalCount: FfiConverterUInt64.read(from: &buf), 
+                hasMore: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiQueryHistoryPage, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeFfiQueryHistoryEntry.write(value.entries, into: &buf)
+        FfiConverterUInt64.write(value.totalCount, into: &buf)
+        FfiConverterBool.write(value.hasMore, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiQueryHistoryPage_lift(_ buf: RustBuffer) throws -> FfiQueryHistoryPage {
+    return try FfiConverterTypeFfiQueryHistoryPage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiQueryHistoryPage_lower(_ value: FfiQueryHistoryPage) -> RustBuffer {
+    return FfiConverterTypeFfiQueryHistoryPage.lower(value)
+}
+
+
+public struct FfiRecentSqlFileEntry {
+    public let recentFileId: String
+    public let connectionId: String
+    public let filePath: String
+    public let displayName: String
+    public let lastOpenedAt: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(recentFileId: String, connectionId: String, filePath: String, displayName: String, lastOpenedAt: String) {
+        self.recentFileId = recentFileId
+        self.connectionId = connectionId
+        self.filePath = filePath
+        self.displayName = displayName
+        self.lastOpenedAt = lastOpenedAt
+    }
+}
+
+
+
+extension FfiRecentSqlFileEntry: Equatable, Hashable {
+    public static func ==(lhs: FfiRecentSqlFileEntry, rhs: FfiRecentSqlFileEntry) -> Bool {
+        if lhs.recentFileId != rhs.recentFileId {
+            return false
+        }
+        if lhs.connectionId != rhs.connectionId {
+            return false
+        }
+        if lhs.filePath != rhs.filePath {
+            return false
+        }
+        if lhs.displayName != rhs.displayName {
+            return false
+        }
+        if lhs.lastOpenedAt != rhs.lastOpenedAt {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(recentFileId)
+        hasher.combine(connectionId)
+        hasher.combine(filePath)
+        hasher.combine(displayName)
+        hasher.combine(lastOpenedAt)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiRecentSqlFileEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiRecentSqlFileEntry {
+        return
+            try FfiRecentSqlFileEntry(
+                recentFileId: FfiConverterString.read(from: &buf), 
+                connectionId: FfiConverterString.read(from: &buf), 
+                filePath: FfiConverterString.read(from: &buf), 
+                displayName: FfiConverterString.read(from: &buf), 
+                lastOpenedAt: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiRecentSqlFileEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.recentFileId, into: &buf)
+        FfiConverterString.write(value.connectionId, into: &buf)
+        FfiConverterString.write(value.filePath, into: &buf)
+        FfiConverterString.write(value.displayName, into: &buf)
+        FfiConverterString.write(value.lastOpenedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRecentSqlFileEntry_lift(_ buf: RustBuffer) throws -> FfiRecentSqlFileEntry {
+    return try FfiConverterTypeFfiRecentSqlFileEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRecentSqlFileEntry_lower(_ value: FfiRecentSqlFileEntry) -> RustBuffer {
+    return FfiConverterTypeFfiRecentSqlFileEntry.lower(value)
 }
 
 
@@ -3578,6 +3890,274 @@ public func FfiConverterTypeFfiSaveProfileResult_lift(_ buf: RustBuffer) throws 
 #endif
 public func FfiConverterTypeFfiSaveProfileResult_lower(_ value: FfiSaveProfileResult) -> RustBuffer {
     return FfiConverterTypeFfiSaveProfileResult.lower(value)
+}
+
+
+public struct FfiSavedQueryDraft {
+    public let savedQueryId: String?
+    public let connectionId: String?
+    public let dialect: FfiDialect?
+    public let title: String
+    public let databaseName: String?
+    public let schemaName: String?
+    public let sqlText: String
+    public let folderName: String
+    public let isPinned: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(savedQueryId: String?, connectionId: String?, dialect: FfiDialect?, title: String, databaseName: String?, schemaName: String?, sqlText: String, folderName: String, isPinned: Bool) {
+        self.savedQueryId = savedQueryId
+        self.connectionId = connectionId
+        self.dialect = dialect
+        self.title = title
+        self.databaseName = databaseName
+        self.schemaName = schemaName
+        self.sqlText = sqlText
+        self.folderName = folderName
+        self.isPinned = isPinned
+    }
+}
+
+
+
+extension FfiSavedQueryDraft: Equatable, Hashable {
+    public static func ==(lhs: FfiSavedQueryDraft, rhs: FfiSavedQueryDraft) -> Bool {
+        if lhs.savedQueryId != rhs.savedQueryId {
+            return false
+        }
+        if lhs.connectionId != rhs.connectionId {
+            return false
+        }
+        if lhs.dialect != rhs.dialect {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.databaseName != rhs.databaseName {
+            return false
+        }
+        if lhs.schemaName != rhs.schemaName {
+            return false
+        }
+        if lhs.sqlText != rhs.sqlText {
+            return false
+        }
+        if lhs.folderName != rhs.folderName {
+            return false
+        }
+        if lhs.isPinned != rhs.isPinned {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(savedQueryId)
+        hasher.combine(connectionId)
+        hasher.combine(dialect)
+        hasher.combine(title)
+        hasher.combine(databaseName)
+        hasher.combine(schemaName)
+        hasher.combine(sqlText)
+        hasher.combine(folderName)
+        hasher.combine(isPinned)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSavedQueryDraft: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSavedQueryDraft {
+        return
+            try FfiSavedQueryDraft(
+                savedQueryId: FfiConverterOptionString.read(from: &buf), 
+                connectionId: FfiConverterOptionString.read(from: &buf), 
+                dialect: FfiConverterOptionTypeFfiDialect.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                databaseName: FfiConverterOptionString.read(from: &buf), 
+                schemaName: FfiConverterOptionString.read(from: &buf), 
+                sqlText: FfiConverterString.read(from: &buf), 
+                folderName: FfiConverterString.read(from: &buf), 
+                isPinned: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiSavedQueryDraft, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.savedQueryId, into: &buf)
+        FfiConverterOptionString.write(value.connectionId, into: &buf)
+        FfiConverterOptionTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.databaseName, into: &buf)
+        FfiConverterOptionString.write(value.schemaName, into: &buf)
+        FfiConverterString.write(value.sqlText, into: &buf)
+        FfiConverterString.write(value.folderName, into: &buf)
+        FfiConverterBool.write(value.isPinned, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSavedQueryDraft_lift(_ buf: RustBuffer) throws -> FfiSavedQueryDraft {
+    return try FfiConverterTypeFfiSavedQueryDraft.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSavedQueryDraft_lower(_ value: FfiSavedQueryDraft) -> RustBuffer {
+    return FfiConverterTypeFfiSavedQueryDraft.lower(value)
+}
+
+
+public struct FfiSavedQueryEntry {
+    public let savedQueryId: String
+    public let connectionId: String?
+    public let dialect: FfiDialect?
+    public let title: String
+    public let databaseName: String?
+    public let schemaName: String?
+    public let sqlText: String
+    public let folderName: String
+    public let isPinned: Bool
+    public let createdAt: String
+    public let updatedAt: String
+    public let lastOpenedAt: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(savedQueryId: String, connectionId: String?, dialect: FfiDialect?, title: String, databaseName: String?, schemaName: String?, sqlText: String, folderName: String, isPinned: Bool, createdAt: String, updatedAt: String, lastOpenedAt: String?) {
+        self.savedQueryId = savedQueryId
+        self.connectionId = connectionId
+        self.dialect = dialect
+        self.title = title
+        self.databaseName = databaseName
+        self.schemaName = schemaName
+        self.sqlText = sqlText
+        self.folderName = folderName
+        self.isPinned = isPinned
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.lastOpenedAt = lastOpenedAt
+    }
+}
+
+
+
+extension FfiSavedQueryEntry: Equatable, Hashable {
+    public static func ==(lhs: FfiSavedQueryEntry, rhs: FfiSavedQueryEntry) -> Bool {
+        if lhs.savedQueryId != rhs.savedQueryId {
+            return false
+        }
+        if lhs.connectionId != rhs.connectionId {
+            return false
+        }
+        if lhs.dialect != rhs.dialect {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.databaseName != rhs.databaseName {
+            return false
+        }
+        if lhs.schemaName != rhs.schemaName {
+            return false
+        }
+        if lhs.sqlText != rhs.sqlText {
+            return false
+        }
+        if lhs.folderName != rhs.folderName {
+            return false
+        }
+        if lhs.isPinned != rhs.isPinned {
+            return false
+        }
+        if lhs.createdAt != rhs.createdAt {
+            return false
+        }
+        if lhs.updatedAt != rhs.updatedAt {
+            return false
+        }
+        if lhs.lastOpenedAt != rhs.lastOpenedAt {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(savedQueryId)
+        hasher.combine(connectionId)
+        hasher.combine(dialect)
+        hasher.combine(title)
+        hasher.combine(databaseName)
+        hasher.combine(schemaName)
+        hasher.combine(sqlText)
+        hasher.combine(folderName)
+        hasher.combine(isPinned)
+        hasher.combine(createdAt)
+        hasher.combine(updatedAt)
+        hasher.combine(lastOpenedAt)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSavedQueryEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSavedQueryEntry {
+        return
+            try FfiSavedQueryEntry(
+                savedQueryId: FfiConverterString.read(from: &buf), 
+                connectionId: FfiConverterOptionString.read(from: &buf), 
+                dialect: FfiConverterOptionTypeFfiDialect.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                databaseName: FfiConverterOptionString.read(from: &buf), 
+                schemaName: FfiConverterOptionString.read(from: &buf), 
+                sqlText: FfiConverterString.read(from: &buf), 
+                folderName: FfiConverterString.read(from: &buf), 
+                isPinned: FfiConverterBool.read(from: &buf), 
+                createdAt: FfiConverterString.read(from: &buf), 
+                updatedAt: FfiConverterString.read(from: &buf), 
+                lastOpenedAt: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiSavedQueryEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.savedQueryId, into: &buf)
+        FfiConverterOptionString.write(value.connectionId, into: &buf)
+        FfiConverterOptionTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterOptionString.write(value.databaseName, into: &buf)
+        FfiConverterOptionString.write(value.schemaName, into: &buf)
+        FfiConverterString.write(value.sqlText, into: &buf)
+        FfiConverterString.write(value.folderName, into: &buf)
+        FfiConverterBool.write(value.isPinned, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+        FfiConverterString.write(value.updatedAt, into: &buf)
+        FfiConverterOptionString.write(value.lastOpenedAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSavedQueryEntry_lift(_ buf: RustBuffer) throws -> FfiSavedQueryEntry {
+    return try FfiConverterTypeFfiSavedQueryEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSavedQueryEntry_lower(_ value: FfiSavedQueryEntry) -> RustBuffer {
+    return FfiConverterTypeFfiSavedQueryEntry.lower(value)
 }
 
 
@@ -6683,6 +7263,30 @@ fileprivate struct FfiConverterOptionTypeFfiConnectionTestFailureKind: FfiConver
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFfiDialect: FfiConverterRustBuffer {
+    typealias SwiftType = FfiDialect?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiDialect.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiDialect.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeFfiError: FfiConverterRustBuffer {
     typealias SwiftType = FfiError?
 
@@ -6980,6 +7584,31 @@ fileprivate struct FfiConverterSequenceTypeFfiQueryHistoryEntry: FfiConverterRus
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeFfiRecentSqlFileEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiRecentSqlFileEntry]
+
+    public static func write(_ value: [FfiRecentSqlFileEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiRecentSqlFileEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiRecentSqlFileEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiRecentSqlFileEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiRecentSqlFileEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFfiResultSetSummary: FfiConverterRustBuffer {
     typealias SwiftType = [FfiResultSetSummary]
 
@@ -7022,6 +7651,31 @@ fileprivate struct FfiConverterSequenceTypeFfiRunEvent: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFfiRunEvent.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiSavedQueryEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiSavedQueryEntry]
+
+    public static func write(_ value: [FfiSavedQueryEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiSavedQueryEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiSavedQueryEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiSavedQueryEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiSavedQueryEntry.read(from: &buf))
         }
         return seq
     }
@@ -7244,6 +7898,12 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_cancel_run() != 58935) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_clear_query_history() != 2119) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_clear_recent_sql_files() != 15342) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_clear_verification_manually() != 64771) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7260,6 +7920,12 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_delete_profile() != 63219) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_delete_query_history_entry() != 19022) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_delete_saved_query() != 59242) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_describe_table_keys() != 39530) {
@@ -7298,6 +7964,12 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_query_history() != 40270) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_recent_sql_files() != 57532) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_saved_queries() != 11822) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_schemas() != 58645) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7322,6 +7994,12 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_read_next_live_batch() != 37622) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_record_recent_sql_file() != 45624) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_remove_recent_sql_file() != 20144) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_rollback_tx() != 53316) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7329,6 +8007,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_save_workspace_layout() != 1402) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_search_query_history() != 43223) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_session_status() != 63768) {
@@ -7341,6 +8022,12 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_test_connection() != 2789) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_touch_saved_query_opened() != 10679) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_upsert_saved_query() != 58671) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_constructor_coreenginehandle_new() != 55405) {
