@@ -16,10 +16,14 @@ public final class ConnectedWorkspaceController {
     public var capabilityMatrix: AppCapabilityMatrix?
     public var treeRoots: [ObjectTreeNode] = []
     public var treeFilterText: String = ""
+    public var discoveredDatabases: [AppDatabaseEntry] = []
+    public var activeDatabaseName: String?
     public var tabRegistry = UniqueTabRegistry()
     public var openVerifications: [AppVerificationItem] = []
     public var queryHistory: [AppQueryHistoryEntry] = []
+    public var isSidebarVisible: Bool = true
     public var isInspectorOpen: Bool = false
+    public var isQuickOpenPresented: Bool = false
     public var isHistoryPresented: Bool = false
     public var statusMessage: String?
     public var pendingCloseDecision: (tabId: String?, decision: CloseProtectionDecision)?
@@ -72,6 +76,10 @@ public final class ConnectedWorkspaceController {
         guard let metaId = metadataSessionId else { return }
         do {
             let databases = try await engine.listDatabases(sessionId: metaId)
+            discoveredDatabases = databases
+            if activeDatabaseName == nil {
+                activeDatabaseName = resolveInitialActiveDatabase(from: databases)
+            }
             let dbNodes = databases.map { dbEntry in
                 ObjectTreeNode(
                     id: "db:\(dbEntry.name)",
@@ -88,9 +96,9 @@ public final class ConnectedWorkspaceController {
             )
             treeRoots = [currentSection]
 
-            if let defaultDb = profile.defaultDatabase {
+            if let targetDb = activeDatabaseName {
                 let match = dbNodes.first { node in
-                    if case let .database(entry) = node.kind { return entry.name == defaultDb }
+                    if case let .database(entry) = node.kind { return entry.name == targetDb }
                     return false
                 }
                 if let match {
@@ -100,6 +108,67 @@ public final class ConnectedWorkspaceController {
         } catch {
             statusMessage = error.localizedDescription
         }
+    }
+
+    public func selectActiveDatabase(_ database: String) async {
+        activeDatabaseName = database
+        await loadLazyRootTree()
+    }
+
+    public func disambiguatedTabTitle(for tab: WorkspaceTabItem) -> String {
+        switch tab {
+        case let .sql(state):
+            return state.title
+        case let .table(state):
+            let sameNameCount = tabRegistry.tabs.reduce(into: 0) { count, item in
+                if case let .table(other) = item, other.target.objectName == state.target.objectName {
+                    count += 1
+                }
+            }
+            if sameNameCount > 1 {
+                if let schema = state.target.schema, !schema.isEmpty {
+                    return "\(state.target.database).\(schema).\(state.target.objectName)"
+                }
+                return "\(state.target.database).\(state.target.objectName)"
+            }
+            return state.tabTitle
+        }
+    }
+
+    public func refreshActiveTab() async {
+        guard let active = activeTab else {
+            await loadLazyRootTree()
+            return
+        }
+        switch active {
+        case let .table(state):
+            await reloadTableTab(id: "table:\(state.id)")
+        case .sql:
+            await loadLazyRootTree()
+        }
+    }
+
+    public func closeOtherTabs(keeping keepId: String) async {
+        let otherIds = tabRegistry.tabs.map(\.id).filter { $0 != keepId }
+        for otherId in otherIds {
+            await requestCloseTab(id: otherId)
+            if pendingCloseDecision != nil {
+                break
+            }
+        }
+    }
+
+    func resolveInitialActiveDatabase(from databases: [AppDatabaseEntry]) -> String? {
+        if let defDb = profile.defaultDatabase, !defDb.isEmpty {
+            let hasDefault = databases.contains { $0.name == defDb && $0.accessible }
+            if hasDefault {
+                return defDb
+            }
+        }
+        if let firstUser = databases.first(where: { !$0.isSystem && $0.accessible }) {
+            return firstUser.name
+        }
+        return databases.first(where: \.accessible)?.name
     }
 
     public func expandTreeNode(_ node: ObjectTreeNode) async {

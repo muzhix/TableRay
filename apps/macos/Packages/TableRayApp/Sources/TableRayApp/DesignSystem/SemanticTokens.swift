@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Centralized macOS semantic color and layout tokens (DESIGN.md §3).
+/// Centralized macOS semantic color, layout, and dual-track typography tokens (DESIGN.md §3).
 public enum SemanticTokens {
     public static let spacingXS: CGFloat = 4
     public static let spacingSM: CGFloat = 8
@@ -9,16 +9,20 @@ public enum SemanticTokens {
     public static let spacingLG: CGFloat = 16
 
     public static let comfortableRowHeight: CGFloat = 28
+    public static let defaultGridRowHeight: CGFloat = 26
     public static let compactRowHeight: CGFloat = 23
-    public static let defaultSidebarWidth: CGFloat = 224
+    public static let defaultSidebarWidth: CGFloat = 232
     public static let defaultInspectorWidth: CGFloat = 320
 
     public static let windowBackground = Color(nsColor: .windowBackgroundColor)
+    public static let underPageBackground = Color(nsColor: .underPageBackgroundColor)
+    public static let textBackground = Color(nsColor: .textBackgroundColor)
     public static let controlBackground = Color(nsColor: .controlBackgroundColor)
     public static let separator = Color(nsColor: .separatorColor)
     public static let primaryText = Color(nsColor: .labelColor)
     public static let secondaryText = Color(nsColor: .secondaryLabelColor)
     public static let tertiaryText = Color(nsColor: .tertiaryLabelColor)
+    public static let quaternaryFill = Color(nsColor: .quaternaryLabelColor)
 
     public static let environmentDev = Color(nsColor: .systemBlue)
     public static let environmentTest = Color(nsColor: .systemTeal)
@@ -38,19 +42,45 @@ public enum SemanticTokens {
     public static let dangerAccent = Color(nsColor: .systemRed)
     public static let successAccent = Color(nsColor: .systemGreen)
 
+    // MARK: - Dual-Track Typography (DESIGN.md §3.2)
+
     public static let monoFont: Font = .system(.body, design: .monospaced)
-    @MainActor public static let monoCellNSFont: NSFont = .monospacedDigitSystemFont(
-        ofSize: 12.5,
-        weight: .regular
-    )
-    @MainActor public static let italicNullNSFont: NSFont = {
-        let base = NSFont.systemFont(ofSize: 12, weight: .medium)
-        return NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
-    }()
+    public static let contextCapsuleMonoFont: Font = .system(size: 11.5, weight: .medium, design: .monospaced)
+    public static let sidebarSegmentFont: Font = .system(size: 12, weight: .medium)
+    public static let footerLabelFont: Font = .system(size: 11.5, weight: .regular)
+    public static let footerMetricFont: Font = .system(size: 11.5, weight: .regular).monospacedDigit()
+
+    public static func tabTitleFont(isActive: Bool) -> Font {
+        .system(size: 12, weight: isActive ? .medium : .regular)
+    }
+
+    @MainActor public static func gridCellNSFont(size: CGFloat = 12) -> NSFont {
+        NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    @MainActor public static func gridSentinelNSFont(size: CGFloat = 11.5) -> NSFont {
+        NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    @MainActor public static let gridHeaderNSFont: NSFont = .systemFont(ofSize: 12, weight: .semibold)
+    @MainActor public static let gridRowNumberNSFont: NSFont = .monospacedSystemFont(ofSize: 11, weight: .regular)
+    @MainActor public static let sidebarIdentifierNSFont: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    @MainActor public static let sidebarSectionNSFont: NSFont = .systemFont(ofSize: 11.5, weight: .semibold)
+
+    @MainActor public static let monoCellNSFont: NSFont = gridCellNSFont()
+    @MainActor public static let italicNullNSFont: NSFont = gridSentinelNSFont()
 
     @MainActor public static func sqlEditorNSFont(size: CGFloat = 13) -> NSFont {
         NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
+
+    @MainActor public static func sqlGutterNSFont(size: CGFloat = 11, isCurrentLine: Bool = false) -> NSFont {
+        NSFont.monospacedSystemFont(ofSize: size, weight: isCurrentLine ? .medium : .regular)
+    }
+
+    @MainActor public static let gridLineNSColor: NSColor = .separatorColor.withAlphaComponent(0.35)
+    @MainActor public static let gridSelectedCellBorderNSColor: NSColor = .controlAccentColor
+        .withAlphaComponent(0.75)
 
     @MainActor public static let sqlPlainNSColor: NSColor = .labelColor
     @MainActor public static let sqlKeywordNSColor: NSColor = .systemBlue

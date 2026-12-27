@@ -6,7 +6,7 @@ import Foundation
 public extension ConnectedWorkspaceController {
     func openNewSqlTab(database: String? = nil, schema: String? = nil, initialSql: String = "") async {
         sqlCounter += 1
-        let targetDb = database ?? profile.defaultDatabase ?? ""
+        let targetDb = database ?? activeDatabaseName ?? profile.defaultDatabase ?? ""
         var sqlTab = SqlTabDocumentState(
             title: "查询 \(sqlCounter)",
             databaseName: targetDb,

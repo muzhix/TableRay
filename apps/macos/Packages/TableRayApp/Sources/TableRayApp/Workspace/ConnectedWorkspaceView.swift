@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// Single-connection multi-tab workspace window integrating lazy `NSOutlineView` object tree,
-/// unique paginated table tabs, isolated SQL tabs, verification banners, history, and close protection.
+/// Single-connection multi-tab workspace window integrating unified native toolbar,
+/// tri-modal context capsule, card-style tabs, lazy object tree, paginated tables,
+/// isolated SQL tabs, verification banners, and close protection.
 public struct ConnectedWorkspaceView: View {
     @Bindable public var controller: ConnectedWorkspaceController
     public let onBackToConnectionCenter: () -> Void
 
     @State private var clearingVerificationId: String?
     @State private var clearReasonInput = ""
+    @State private var isCompactWindow = false
 
     public init(
         controller: ConnectedWorkspaceController,
@@ -19,24 +21,26 @@ public struct ConnectedWorkspaceView: View {
 
     public var body: some View {
         GeometryReader { geometry in
-            let isCompact = geometry.size.width < 1100
+            let compact = geometry.size.width < 1080
             VStack(spacing: 0) {
-                headerToolbar
                 verificationBannerIfNeeded
-                Divider()
                 HSplitView {
-                    if !isCompact {
+                    if controller.isSidebarVisible, !compact {
                         sidebarPane
                             .frame(minWidth: 200, idealWidth: SemanticTokens.defaultSidebarWidth, maxWidth: 340)
                     }
                     tabWorkspacePane
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                Divider()
-                bottomFooter
             }
             .frame(minWidth: 1024, minHeight: 700)
             .background(SemanticTokens.windowBackground)
+            .onChange(of: compact, initial: true) { _, newValue in
+                isCompactWindow = newValue
+            }
+        }
+        .toolbar {
+            workspaceToolbarItems
         }
         .task {
             await controller.connectInitialSessions()
@@ -58,47 +62,92 @@ public struct ConnectedWorkspaceView: View {
         )
     }
 
-    private var headerToolbar: some View {
-        HStack(spacing: SemanticTokens.spacingMD) {
-            EnvironmentBadge(
-                tag: controller.profile.environmentTag,
-                safetyProfile: controller.profile.safetyProfile,
-                isDemoData: false
-            )
-            Text(controller.profile.name)
-                .font(.headline)
-                .lineLimit(1)
-            if let tlsWarn = controller.profile.tlsWarningLabel {
-                Label(tlsWarn, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(SemanticTokens.warningAccent)
+    @ToolbarContentBuilder
+    private var workspaceToolbarItems: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button {
+                controller.isSidebarVisible.toggle()
+            } label: {
+                Image(systemName: "sidebar.left")
             }
+            .help("折叠/展开侧栏 (⌘⌥S)")
+            .keyboardShortcut("s", modifiers: [.command, .option])
 
-            Spacer()
+            Button(action: onBackToConnectionCenter) {
+                Image(systemName: "rectangle.stack")
+            }
+            .help("返回连接中心")
+
+            WorkspaceDatabasePickerMenu(
+                databases: controller.discoveredDatabases,
+                activeDatabase: controller.activeDatabaseName,
+                onSelectDatabase: { dbName in
+                    Task { await controller.selectActiveDatabase(dbName) }
+                }
+            )
 
             Button {
                 Task { await controller.openNewSqlTab() }
             } label: {
-                Label("新建查询 (⌘T)", systemImage: "terminal")
+                Image(systemName: "terminal")
             }
-            .controlSize(.small)
+            .help("新建独立 SQL 标签 (⌘T)")
             .keyboardShortcut("t", modifiers: .command)
+        }
+
+        ToolbarItem(placement: .principal) {
+            WorkspaceContextCapsule(
+                profile: controller.profile,
+                capabilityMatrix: controller.capabilityMatrix,
+                activeDatabase: controller.activeDatabaseName,
+                activeTab: controller.activeTab,
+                isCompact: isCompactWindow
+            )
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            if let firstVerification = controller.activeConnectionVerifications.first {
+                Button {
+                    clearingVerificationId = firstVerification.verificationId
+                    clearReasonInput = ""
+                } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(SemanticTokens.dangerAccent)
+                }
+                .help("存在 \(controller.activeConnectionVerifications.count) 项待核实记录")
+            }
+
+            Button {
+                Task { await controller.refreshActiveTab() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .help("刷新当前视图 (⌘R)")
+            .keyboardShortcut("r", modifiers: .command)
 
             Button {
                 controller.refreshQueryHistory()
                 controller.isHistoryPresented = true
             } label: {
-                Label("历史", systemImage: "clock")
+                Image(systemName: "clock")
             }
-            .controlSize(.small)
+            .help("本地查询历史")
 
-            Button("连接中心") {
-                onBackToConnectionCenter()
+            Button {
+                controller.isQuickOpenPresented = true
+            } label: {
+                Image(systemName: "magnifyingglass")
             }
-            .controlSize(.small)
+            .help("快速打开对象与命令 (⌘K)")
+            .keyboardShortcut("k", modifiers: .command)
+
+            Button {
+                controller.isInspectorOpen.toggle()
+            } label: {
+                Image(systemName: "sidebar.right")
+            }
+            .help("显示/隐藏右侧整行检查器 (Space)")
         }
-        .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, SemanticTokens.spacingSM)
     }
 
     @ViewBuilder
@@ -119,6 +168,7 @@ public struct ConnectedWorkspaceView: View {
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
             .background(SemanticTokens.controlBackground)
+            Divider()
         }
     }
 
@@ -152,7 +202,21 @@ public struct ConnectedWorkspaceView: View {
     private var tabWorkspacePane: some View {
         VStack(spacing: 0) {
             if !controller.tabRegistry.tabs.isEmpty {
-                tabStrip
+                WorkspaceTabBar(
+                    tabs: controller.tabRegistry.tabs,
+                    activeTabId: controller.tabRegistry.activeTabId,
+                    titleForTab: { controller.disambiguatedTabTitle(for: $0) },
+                    onSelectTab: { controller.tabRegistry.selectTab(id: $0) },
+                    onCloseTab: { tabId in
+                        Task { await controller.requestCloseTab(id: tabId) }
+                    },
+                    onCloseOtherTabs: { keepId in
+                        Task { await controller.closeOtherTabs(keeping: keepId) }
+                    },
+                    onNewSqlTab: {
+                        Task { await controller.openNewSqlTab() }
+                    }
+                )
                 Divider()
             }
             if let active = controller.activeTab {
@@ -163,75 +227,34 @@ public struct ConnectedWorkspaceView: View {
                     SqlTabWorkspaceView(controller: controller, tabId: active.id)
                 }
             } else {
-                VStack(spacing: SemanticTokens.spacingSM) {
-                    Text("双击左侧对象树打开表，或按 ⌘T 新建独立 SQL 查询标签")
-                        .font(.callout)
-                        .foregroundStyle(SemanticTokens.secondaryText)
-                    Button("新建 SQL 标签 (⌘T)") {
-                        Task { await controller.openNewSqlTab() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyWorkspacePlaceholder
             }
         }
     }
 
-    private var tabStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(controller.tabRegistry.tabs) { tab in
-                    HStack(spacing: 4) {
-                        Button(tab.title) {
-                            controller.tabRegistry.selectTab(id: tab.id)
-                        }
-                        .buttonStyle(.plain)
-                        .font(.caption.weight(controller.tabRegistry.activeTabId == tab.id ? .semibold : .regular))
-
-                        Button {
-                            Task { await controller.requestCloseTab(id: tab.id) }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        controller.tabRegistry.activeTabId == tab.id
-                            ? SemanticTokens.controlBackground
-                            : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 5)
-                    )
-                }
+    private var emptyWorkspacePlaceholder: some View {
+        VStack(spacing: SemanticTokens.spacingMD) {
+            Image(systemName: "tablecells")
+                .font(.system(size: 32, weight: .light))
+                .foregroundStyle(SemanticTokens.tertiaryText)
+            Text("双击左侧对象打开数据表，或新建独立 SQL 标签")
+                .font(.callout)
+                .foregroundStyle(SemanticTokens.secondaryText)
+            Button {
+                Task { await controller.openNewSqlTab() }
+            } label: {
+                Label("新建 SQL 标签 (⌘T)", systemImage: "terminal")
             }
-            .padding(.horizontal, SemanticTokens.spacingSM)
-            .padding(.vertical, 4)
-        }
-    }
-
-    private var bottomFooter: some View {
-        HStack(spacing: SemanticTokens.spacingMD) {
-            if let caps = controller.capabilityMatrix {
-                Text("\(caps.dialect.rawValue) \(caps.serverVersion)")
-                    .font(.caption.monospaced())
-                if !caps.baselineVerified {
-                    Text("未验证版本")
-                        .font(.caption)
-                        .foregroundStyle(SemanticTokens.warningAccent)
-                }
-            }
-            Spacer()
-            if let msg = controller.statusMessage {
-                Text(msg)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.regular)
+            if let status = controller.statusMessage, !status.isEmpty {
+                Text(status)
                     .font(.caption)
-                    .foregroundStyle(SemanticTokens.secondaryText)
-                    .lineLimit(1)
+                    .foregroundStyle(SemanticTokens.warningAccent)
+                    .padding(.top, 4)
             }
         }
-        .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

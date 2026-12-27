@@ -1,0 +1,311 @@
+import SwiftUI
+
+/// Tri-modal centered workspace context capsule combining environment badge, safety guard,
+/// TLS posture, dialect/version, connection, database/schema, and active object (`DESIGN.md §3.1, §4.1`).
+public struct WorkspaceContextCapsule: View {
+    public let profile: AppConnectionProfile
+    public let capabilityMatrix: AppCapabilityMatrix?
+    public let activeDatabase: String?
+    public let activeTab: WorkspaceTabItem?
+    public let isCompact: Bool
+
+    @State private var isDetailsPopoverPresented = false
+
+    public init(
+        profile: AppConnectionProfile,
+        capabilityMatrix: AppCapabilityMatrix?,
+        activeDatabase: String?,
+        activeTab: WorkspaceTabItem?,
+        isCompact: Bool
+    ) {
+        self.profile = profile
+        self.capabilityMatrix = capabilityMatrix
+        self.activeDatabase = activeDatabase
+        self.activeTab = activeTab
+        self.isCompact = isCompact
+    }
+
+    public var body: some View {
+        Button {
+            isDetailsPopoverPresented.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                envChip
+                safetyChipIfNeeded
+                tlsChip
+                Divider()
+                    .frame(height: 12)
+                    .opacity(0.45)
+                Text(verbatim: technicalPathText)
+                    .font(SemanticTokens.contextCapsuleMonoFont)
+                    .foregroundStyle(SemanticTokens.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .frame(maxWidth: isCompact ? 420 : 680)
+            .background(toneColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7)
+                    .strokeBorder(toneColor.opacity(0.32), lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isDetailsPopoverPresented, arrowEdge: .bottom) {
+            WorkspaceConnectionDetailsPopover(
+                profile: profile,
+                capabilityMatrix: capabilityMatrix,
+                activeDatabase: activeDatabase,
+                activeTab: activeTab
+            )
+        }
+        .help("点击查看当前连接与目标身份详情")
+        .accessibilityLabel("环境 \(profile.environmentTag.name)，\(technicalPathText)")
+    }
+
+    private var toneColor: Color {
+        SemanticTokens.environmentColor(for: profile.environmentTag.tone)
+    }
+
+    private var envChip: some View {
+        HStack(spacing: 4) {
+            Image(systemName: profile.environmentTag.symbolName)
+                .font(.system(size: 10, weight: .semibold))
+            Text(profile.environmentTag.name)
+                .font(.system(size: 11.5, weight: .semibold))
+        }
+        .foregroundStyle(toneColor)
+    }
+
+    @ViewBuilder
+    private var safetyChipIfNeeded: some View {
+        if profile.safetyProfile != .standard {
+            HStack(spacing: 3) {
+                Image(systemName: profile.safetyProfile == .readOnlyGuard ? "lock.fill" : "shield.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(profile.safetyProfile.rawValue)
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(
+                profile.safetyProfile == .protected
+                    ? SemanticTokens.warningAccent
+                    : SemanticTokens.secondaryText
+            )
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(SemanticTokens.controlBackground.opacity(0.85), in: Capsule())
+        }
+    }
+
+    @ViewBuilder
+    private var tlsChip: some View {
+        if let warning = profile.tlsWarningLabel {
+            HStack(spacing: 3) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9.5))
+                Text(warning)
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(
+                profile.tlsPolicy == .disabled
+                    ? SemanticTokens.dangerAccent
+                    : SemanticTokens.warningAccent
+            )
+        } else if profile.tlsPolicy != .disabled {
+            HStack(spacing: 2) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 9))
+                Text("TLS")
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            }
+            .foregroundStyle(SemanticTokens.secondaryText)
+        }
+    }
+
+    private var technicalPathText: String {
+        var parts: [String] = []
+        if !isCompact {
+            if let caps = capabilityMatrix {
+                let shortDialect = caps.dialect == .mysql84 ? "MySQL" : "PG"
+                parts.append("\(shortDialect) \(caps.serverVersion)")
+            } else {
+                parts.append(profile.dialect.rawValue)
+            }
+        }
+        parts.append(profile.name)
+        if let dbName = resolvedDatabaseName, !dbName.isEmpty {
+            parts.append(dbName)
+        }
+        if let schema = resolvedSchemaName, !schema.isEmpty {
+            parts.append(schema)
+        }
+        if let activeTab {
+            switch activeTab {
+            case let .table(state):
+                parts.append(state.target.objectName)
+            case let .sql(state):
+                parts.append(state.title)
+            }
+        }
+        return parts.joined(separator: " : ")
+    }
+
+    private var resolvedDatabaseName: String? {
+        switch activeTab {
+        case let .table(state):
+            state.target.database
+        case let .sql(state):
+            state.databaseName.isEmpty ? activeDatabase : state.databaseName
+        case nil:
+            activeDatabase ?? profile.defaultDatabase
+        }
+    }
+
+    private var resolvedSchemaName: String? {
+        switch activeTab {
+        case let .table(state):
+            state.target.schema
+        case let .sql(state):
+            state.searchPath
+        case nil:
+            nil
+        }
+    }
+}
+
+/// Read-only connection and target identity details popover triggered from `WorkspaceContextCapsule`.
+struct WorkspaceConnectionDetailsPopover: View {
+    let profile: AppConnectionProfile
+    let capabilityMatrix: AppCapabilityMatrix?
+    let activeDatabase: String?
+    let activeTab: WorkspaceTabItem?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
+            HStack {
+                EnvironmentBadge(
+                    tag: profile.environmentTag,
+                    safetyProfile: profile.safetyProfile,
+                    isDemoData: false
+                )
+                Spacer()
+                Text(verbatim: "r\(profile.configRevision)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(SemanticTokens.tertiaryText)
+            }
+
+            Divider()
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                detailRow("连接配置", value: profile.name)
+                detailRow("地址", value: "\(profile.host):\(String(profile.port))")
+                detailRow("账号", value: profile.username)
+                detailRow("方言引擎", value: versionSummary)
+                detailRow("TLS 策略", value: tlsSummary)
+                if let dbName = activeDatabase ?? profile.defaultDatabase, !dbName.isEmpty {
+                    detailRow("当前库", value: dbName)
+                }
+                if case let .table(state) = activeTab {
+                    let targetPath = state.target.schema.map { "\($0).\(state.target.objectName)" }
+                        ?? state.target.objectName
+                    detailRow("目标对象", value: targetPath)
+                }
+            }
+        }
+        .padding(SemanticTokens.spacingMD)
+        .frame(width: 320)
+    }
+
+    private func detailRow(_ label: String, value: String) -> some View {
+        GridRow {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(SemanticTokens.secondaryText)
+            Text(verbatim: value)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(SemanticTokens.primaryText)
+                .textSelection(.enabled)
+        }
+    }
+
+    private var versionSummary: String {
+        guard let caps = capabilityMatrix else { return profile.dialect.rawValue }
+        let verified = caps.baselineVerified ? "" : "（未验证版本）"
+        return "\(caps.dialect.rawValue) · \(caps.serverVersion)\(verified)"
+    }
+
+    private var tlsSummary: String {
+        switch profile.tlsPolicy {
+        case .verifyFull: "VerifyFull（完整校验证书与主机名）"
+        case .verifyCa: "VerifyCa（校验 CA 证书链）"
+        case .requiredNoVerify: "RequiredNoVerify（加密但不校验证书）"
+        case .disabled: profile.isLocalHost ? "Disabled（本机明文）" : "Disabled（明文传输 · 高风险）"
+        }
+    }
+}
+
+/// Quick database switcher menu placed in the unified toolbar left cluster.
+public struct WorkspaceDatabasePickerMenu: View {
+    public let databases: [AppDatabaseEntry]
+    public let activeDatabase: String?
+    public let onSelectDatabase: (String) -> Void
+
+    public init(
+        databases: [AppDatabaseEntry],
+        activeDatabase: String?,
+        onSelectDatabase: @escaping (String) -> Void
+    ) {
+        self.databases = databases
+        self.activeDatabase = activeDatabase
+        self.onSelectDatabase = onSelectDatabase
+    }
+
+    public var body: some View {
+        Menu {
+            let userDbs = databases.filter { !$0.isSystem }
+            let sysDbs = databases.filter(\.isSystem)
+
+            if userDbs.isEmpty, sysDbs.isEmpty {
+                Text("暂无可选数据库")
+            } else {
+                ForEach(userDbs) { dbEntry in
+                    dbMenuButton(dbEntry)
+                }
+                if !sysDbs.isEmpty {
+                    Divider()
+                    Menu("系统库") {
+                        ForEach(sysDbs) { dbEntry in
+                            dbMenuButton(dbEntry)
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "cylinder.split.1x2")
+                if let activeDatabase, !activeDatabase.isEmpty {
+                    Text(verbatim: activeDatabase)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .frame(maxWidth: 110)
+                }
+            }
+        }
+        .help("切换当前焦点数据库")
+    }
+
+    private func dbMenuButton(_ dbEntry: AppDatabaseEntry) -> some View {
+        Button {
+            onSelectDatabase(dbEntry.name)
+        } label: {
+            HStack {
+                Text(verbatim: dbEntry.name)
+                if dbEntry.name == activeDatabase {
+                    Image(systemName: "checkmark")
+                }
+            }
+        }
+        .disabled(!dbEntry.accessible)
+    }
+}

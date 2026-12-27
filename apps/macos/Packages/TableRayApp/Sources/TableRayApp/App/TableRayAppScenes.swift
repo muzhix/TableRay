@@ -18,6 +18,7 @@ public enum TableRayAppScenes {
             RootWorkspaceContainerView()
         }
         .defaultSize(width: 1280, height: 800)
+        .windowToolbarStyle(.unified(showsTitle: false))
 
         Window("About TableRay", id: "about") {
             AboutWindowView()
