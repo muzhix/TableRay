@@ -25,6 +25,15 @@ public enum SemanticTokens {
     public static let environmentStaging = Color(nsColor: .systemOrange)
     public static let environmentProd = Color(nsColor: .systemRed)
 
+    public static func environmentColor(for tone: EnvironmentTone) -> Color {
+        switch tone {
+        case .dev: environmentDev
+        case .test: environmentTest
+        case .staging: environmentStaging
+        case .prod: environmentProd
+        }
+    }
+
     public static let warningAccent = Color(nsColor: .systemOrange)
     public static let dangerAccent = Color(nsColor: .systemRed)
     public static let successAccent = Color(nsColor: .systemGreen)

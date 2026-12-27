@@ -61,11 +61,6 @@ public struct EnvironmentBadge: View {
     }
 
     private var toneColor: Color {
-        switch tag.tone {
-        case .dev: SemanticTokens.environmentDev
-        case .test: SemanticTokens.environmentTest
-        case .staging: SemanticTokens.environmentStaging
-        case .prod: SemanticTokens.environmentProd
-        }
+        SemanticTokens.environmentColor(for: tag.tone)
     }
 }

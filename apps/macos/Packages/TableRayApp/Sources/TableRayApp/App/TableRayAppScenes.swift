@@ -33,14 +33,19 @@ public struct RootWorkspaceContainerView: View {
         case demoPrototype
     }
 
-    private let channelEnv = ChannelEnvironment.current()
+    private let channelEnv: ChannelEnvironment
+    private let keychainStore: AppleKeychainStore
     @State private var engineClient: EngineClient?
     @State private var initError: String?
     @State private var mode: RootMode = .connectionCenter
     @State private var demoStore = WorkspaceStore(source: SyntheticDemoSource())
     @State private var liveSource: LiveEngineGridSource?
 
-    public init() {}
+    public init() {
+        let env = ChannelEnvironment.current()
+        channelEnv = env
+        keychainStore = AppleKeychainStore(channelEnvironment: env)
+    }
 
     public var body: some View {
         Group {
@@ -49,7 +54,7 @@ public struct RootWorkspaceContainerView: View {
                 if let engineClient {
                     ConnectionCenterView(
                         engine: engineClient,
-                        keychain: AppleKeychainStore(channelEnvironment: channelEnv),
+                        keychain: keychainStore,
                         onOpenWorkspace: { profile, password in
                             let controller = ConnectedWorkspaceController(
                                 profile: profile,

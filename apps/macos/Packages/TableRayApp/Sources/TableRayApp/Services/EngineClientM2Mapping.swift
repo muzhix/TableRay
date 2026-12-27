@@ -167,7 +167,7 @@ enum EngineM2BridgeMapper {
         case .orange: .staging
         case .red: .prod
         }
-        return EnvironmentTag(id: "env_\(tag.name)", name: tag.name, symbolName: tag.symbolName, tone: tone)
+        return EnvironmentTag(id: "env_\(tone.rawValue)", name: tag.name, symbolName: tag.symbolName, tone: tone)
     }
 
     private static func toFfiEnvTag(_ tag: EnvironmentTag) -> FfiEnvironmentTag {

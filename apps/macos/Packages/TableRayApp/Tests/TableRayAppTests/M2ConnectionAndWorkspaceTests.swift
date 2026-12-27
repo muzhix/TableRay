@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import TableRayApp
 
@@ -146,5 +147,117 @@ struct M2ConnectionAndWorkspaceTests {
         #expect(LosslessClipboardFormatter.rawCopyString(for: .text(json)) == json)
         #expect(LosslessClipboardFormatter.rawCopyString(for: .emptyString).isEmpty)
         #expect(LosslessClipboardFormatter.rawCopyString(for: .null) == "NULL")
+    }
+
+    @Test("ConnectionFormHelper strips commas from ports, formats endpoints cleanly, and preserves new-draft mode")
+    func connectionFormPortAndNavigationRegressions() {
+        let withComma = ConnectionFormHelper.sanitizePortInput("3,306")
+        #expect(withComma.text == "3306")
+        #expect(withComma.port == 3306)
+
+        let pgPort = ConnectionFormHelper.sanitizePortInput("15432")
+        #expect(pgPort.text == "15432")
+        #expect(pgPort.port == 15432)
+
+        let invalidZero = ConnectionFormHelper.sanitizePortInput("0")
+        #expect(invalidZero.port == nil)
+
+        let overflow = ConnectionFormHelper.sanitizePortInput("70000")
+        #expect(overflow.port == nil)
+
+        let empty = ConnectionFormHelper.sanitizePortInput("")
+        #expect(empty.text.isEmpty)
+        #expect(empty.port == nil)
+
+        let endpoint = ConnectionFormHelper.formatEndpoint(dialect: .mysql84, host: "127.0.0.1", port: 3306)
+        #expect(endpoint == "MySQL 8.4 · 127.0.0.1:3306")
+        #expect(!endpoint.contains(","))
+
+        // Empty profile list + active new draft must remain in .editingNew even when name is cleared
+        #expect(
+            ConnectionFormHelper.reconcileModeOnReload(
+                currentMode: .editingNew,
+                hasInitialized: true,
+                availableProfileIds: []
+            ) == .editingNew
+        )
+        // Canceling a new draft with no saved profiles returns to Welcome
+        #expect(
+            ConnectionFormHelper.modeAfterCancelingNewDraft(
+                previousProfileId: nil,
+                availableProfileIds: []
+            ) == .welcome
+        )
+        // Canceling a new draft with a previous saved profile restores that profile
+        #expect(
+            ConnectionFormHelper.modeAfterCancelingNewDraft(
+                previousProfileId: "conn_a",
+                availableProfileIds: ["conn_a", "conn_b"]
+            ) == .editingExisting("conn_a")
+        )
+    }
+
+    @Test("EnvironmentTag canonical id roundtrips cleanly across SQLite persistence")
+    func environmentTagRoundtripsWithCanonicalId() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tableray-m2-envtag-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let client = try EngineClient(dataDir: tempDir)
+        let saved = try client.saveProfile(
+            AppProfileDraft(
+                name: "Staging MySQL",
+                environmentTag: .staging,
+                safetyProfile: .protected,
+                dialect: .mysql84,
+                host: "127.0.0.1",
+                port: 3306,
+                username: "ro",
+                tlsPolicy: .disabled
+            )
+        )
+        #expect(saved.profile.environmentTag == .staging)
+        let listed = try client.listProfiles()
+        #expect(listed.first?.environmentTag == .staging)
+    }
+
+    @Test("Lazy password resolution skips Keychain when typed and reports authorization denial clearly")
+    func lazyPasswordResolutionAndKeychainErrorSemantics() throws {
+        final class SpyKeychain: KeychainStoring, @unchecked Sendable {
+            let serviceName = "app.tableray.TableRay.test.spy"
+            var loadCount = 0
+            var stored: [String: String] = ["cred_1": "from-keychain"]
+            func saveSecret(_ secret: String, forAccount account: String) throws { stored[account] = secret }
+            func loadSecret(forAccount account: String) throws -> String? {
+                loadCount += 1
+                return stored[account]
+            }
+
+            func deleteSecret(forAccount account: String) throws { stored.removeValue(forKey: account) }
+        }
+
+        let spy = SpyKeychain()
+        // Typed replacement password must NOT touch Keychain
+        let direct = try ConnectionFormHelper.resolveActionPassword(
+            typedPassword: "new-typed-password",
+            credentialRef: "cred_1",
+            keychain: spy
+        )
+        #expect(direct == "new-typed-password")
+        #expect(spy.loadCount == 0)
+
+        // Empty input with credentialRef reads Keychain once on demand
+        let lazy = try ConnectionFormHelper.resolveActionPassword(
+            typedPassword: "",
+            credentialRef: "cred_1",
+            keychain: spy
+        )
+        #expect(lazy == "from-keychain")
+        #expect(spy.loadCount == 1)
+
+        // Authorization denial status codes produce actionable localized guidance
+        let denied = KeychainStoreError.osStatus(errSecUserCanceled)
+        #expect(denied.isAuthorizationDenied)
+        #expect(denied.localizedDescription.contains("始终允许"))
     }
 }
