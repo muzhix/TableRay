@@ -529,7 +529,7 @@ pub enum PaginationStability {
 | `M2-04` | `T01c` | 双引擎元数据延迟采集与稳定键 `BrowseSpec` 分页 | `已完成` | `2026-12-27` | `domain::metadata`、`mysql`/`postgres` 元数据与稳定键分页、`fixtures/m2/`、`dev-dbs.sh` | Rust 31 项单测与 7-crate DAG 守卫全绿（双库实测于 `M2-09` 合并验证） | 无 |
 | `M2-05` | `T01d` | `NSOutlineView` 对象树、多标签工作区与分页网格 UI | `待开始` | — | `ObjectBrowser/`、`WorkspaceStore`、`DataGrid` 分页复制 | — | 依赖 `M2-03`, `M2-04` |
 | `M2-06` | `T03a` | 纯 Rust 双引擎确定性 SQL 词法切分器 | `已完成` | `2026-12-27` | `tableray-domain::sql_lexer` | `cargo test -p tableray-domain` 15/15 通过（含 MySQL 转义/反引号/`#`、PG `$$`/嵌套注释、`DO $$ BEGIN`、`DELIMITER`/`\dt` 拒认、未闭合停拆、UTF-8 多字节选区） | 无 |
-| `M2-07` | `T03b` | 多结果集、四态事务追踪（PG 中止态）与断线库级待核实 | `待开始` | — | `runtime::session`、双驱动多结果集/事务、UniFFI 刷新 | — | 依赖 `M2-04`, `M2-06` |
+| `M2-07` | `T03b` | 多结果集、四态事务追踪（PG 中止态）与断线库级待核实 | `已完成` | `2026-12-27` | `runtime::session`、双驱动多结果集/事务、`tableray-ffi/m2_types.rs`、`TableRayBridge` 刷新 | `clippy -D warnings`、`./scripts/gen-bindings.sh --check` 零漂移（双库实测于 `M2-09` 验证） | 无 |
 | `M2-08` | `T03c` | SQL 编辑器 UI、多结果集、事务横幅与关闭保护 | `待开始` | — | `SqlEditor/`、关闭保护弹窗、库级待核实横幅 | — | 依赖 `M2-00`, `M2-05`, `M2-07` |
 | `M2-09` | `T01/T03` | 双库端到端验收与三维证据归档 | `待开始` | — | `docs/acceptance/T01.md`、`docs/acceptance/T03.md` | — | 依赖 `M2-08` |
 | `M2-10` | 7 天自用 | 连续 7 天双库日常只读自用与退回复盘 | `待开始` | — | `docs/acceptance/M2-dogfooding.md` | — | 依赖 `M2-09`；决定 M3 准入 |

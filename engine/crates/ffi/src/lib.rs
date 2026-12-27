@@ -2,7 +2,11 @@
 //!
 //! All Swift callers consume this boundary exclusively via `Services/EngineClient` (ADR-0003).
 
+mod m2_types;
+
 use std::sync::Arc;
+
+pub use m2_types::*;
 
 use tableray_domain::{
     CancelDispatchOutcome, ColumnMeta, ConnectionId, Dialect, DriverDescriptor, EngineError,
@@ -431,6 +435,243 @@ impl CoreEngineHandle {
 
     pub fn close_stream(&self, run_id: u64) -> bool {
         self.facade.close_synthetic_stream(run_id)
+    }
+
+    // --- M2 Connection Profiles, Layout, History & Verification API ---
+
+    pub fn list_profiles(&self) -> Result<Vec<FfiConnectionProfile>, FfiError> {
+        let profiles = self.facade.list_profiles().map_err(FfiError::from)?;
+        Ok(profiles.into_iter().map(Into::into).collect())
+    }
+
+    pub fn save_profile(&self, draft: FfiProfileDraft) -> Result<FfiSaveProfileResult, FfiError> {
+        let res = self
+            .facade
+            .save_profile(draft.into())
+            .map_err(FfiError::from)?;
+        Ok(res.into())
+    }
+
+    pub fn delete_profile(&self, connection_id: String) -> Result<bool, FfiError> {
+        self.facade
+            .delete_profile(&connection_id)
+            .map_err(FfiError::from)
+    }
+
+    pub async fn test_connection(&self, req: FfiSessionConnectRequest) -> FfiConnectionTestResult {
+        self.facade.test_connection(req.into()).await.into()
+    }
+
+    pub fn export_profiles_sanitized(&self, selected_ids: Vec<String>) -> Result<String, FfiError> {
+        let ids: Vec<ConnectionId> = selected_ids.into_iter().map(ConnectionId).collect();
+        self.facade
+            .export_profiles_sanitized(&ids)
+            .map_err(FfiError::from)
+    }
+
+    pub fn import_profiles_sanitized(
+        &self,
+        json_payload: String,
+    ) -> Result<Vec<FfiConnectionProfile>, FfiError> {
+        let imported = self
+            .facade
+            .import_profiles_sanitized(&json_payload)
+            .map_err(FfiError::from)?;
+        Ok(imported.into_iter().map(Into::into).collect())
+    }
+
+    pub fn load_workspace_layout(
+        &self,
+        connection_id: String,
+    ) -> Result<Option<FfiWorkspaceLayoutRecord>, FfiError> {
+        let layout = self
+            .facade
+            .load_workspace_layout(&connection_id)
+            .map_err(FfiError::from)?;
+        Ok(layout.map(Into::into))
+    }
+
+    pub fn save_workspace_layout(
+        &self,
+        connection_id: String,
+        open_documents_json: String,
+        table_view_prefs_json: String,
+        panel_geometry_json: String,
+    ) -> Result<FfiWorkspaceLayoutRecord, FfiError> {
+        let saved = self
+            .facade
+            .save_workspace_layout(
+                ConnectionId(connection_id),
+                open_documents_json,
+                table_view_prefs_json,
+                panel_geometry_json,
+            )
+            .map_err(FfiError::from)?;
+        Ok(saved.into())
+    }
+
+    pub fn list_query_history(
+        &self,
+        connection_id: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<FfiQueryHistoryEntry>, FfiError> {
+        let entries = self
+            .facade
+            .list_query_history(connection_id, limit)
+            .map_err(FfiError::from)?;
+        Ok(entries.into_iter().map(Into::into).collect())
+    }
+
+    pub fn list_open_verifications(&self) -> Result<Vec<FfiVerificationItem>, FfiError> {
+        let items = self
+            .facade
+            .list_open_verifications()
+            .map_err(FfiError::from)?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub fn clear_verification_manually(
+        &self,
+        verification_id: String,
+        reason: String,
+    ) -> Result<FfiVerificationItem, FfiError> {
+        let cleared = self
+            .facade
+            .clear_verification_manually(&verification_id, &reason)
+            .map_err(FfiError::from)?;
+        Ok(cleared.into())
+    }
+
+    // --- M2 Lazy Metadata & Stable-Key Pagination API ---
+
+    pub async fn inspect_capabilities(
+        &self,
+        session_id: u64,
+    ) -> Result<FfiCapabilityMatrix, FfiError> {
+        let caps = self
+            .facade
+            .inspect_capabilities(session_id)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(caps.into())
+    }
+
+    pub async fn list_databases(&self, session_id: u64) -> Result<Vec<FfiDatabaseEntry>, FfiError> {
+        let dbs = self
+            .facade
+            .list_databases(session_id)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(dbs.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn list_schemas(
+        &self,
+        session_id: u64,
+        database: String,
+    ) -> Result<Vec<FfiSchemaNamespaceEntry>, FfiError> {
+        let schemas = self
+            .facade
+            .list_schemas(session_id, database)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(schemas.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn list_objects(
+        &self,
+        session_id: u64,
+        connection_id: String,
+        config_revision: u64,
+        database: String,
+        schema: Option<String>,
+    ) -> Result<Vec<FfiObjectSummary>, FfiError> {
+        let objs = self
+            .facade
+            .list_objects(
+                session_id,
+                ConnectionId(connection_id),
+                config_revision,
+                database,
+                schema,
+            )
+            .await
+            .map_err(FfiError::from)?;
+        Ok(objs.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn describe_table_keys(
+        &self,
+        session_id: u64,
+        target: FfiObjectIdentity,
+    ) -> Result<FfiTableKeyInfo, FfiError> {
+        let info = self
+            .facade
+            .describe_table_keys(session_id, target.into())
+            .await
+            .map_err(FfiError::from)?;
+        Ok(info.into())
+    }
+
+    pub async fn browse_table(
+        &self,
+        session_id: u64,
+        spec: FfiBrowseSpec,
+    ) -> Result<FfiBrowsePageResult, FfiError> {
+        let page = self
+            .facade
+            .browse_table(session_id, spec.into())
+            .await
+            .map_err(FfiError::from)?;
+        Ok(page.into())
+    }
+
+    // --- M2 Multi-Resultset SQL Execution & Explicit Transaction Control ---
+
+    pub async fn execute_sql_multi(
+        &self,
+        session_id: u64,
+        dialect: FfiDialect,
+        full_sql: String,
+        scope: FfiExecScope,
+        row_cap: Option<u64>,
+    ) -> Result<FfiMultiResultExecutionReport, FfiError> {
+        let report = self
+            .facade
+            .execute_sql_multi(session_id, dialect.into(), &full_sql, scope.into(), row_cap)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(report.into())
+    }
+
+    pub async fn commit_tx(&self, session_id: u64) -> Result<FfiTransactionState, FfiError> {
+        let state = self
+            .facade
+            .commit_tx(session_id)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(state.into())
+    }
+
+    pub async fn rollback_tx(&self, session_id: u64) -> Result<FfiTransactionState, FfiError> {
+        let state = self
+            .facade
+            .rollback_tx(session_id)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(state.into())
+    }
+
+    pub async fn session_status(
+        &self,
+        session_id: u64,
+    ) -> Result<FfiSessionStatusSnapshot, FfiError> {
+        let snap = self
+            .facade
+            .session_status(session_id)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(snap.into())
     }
 }
 
