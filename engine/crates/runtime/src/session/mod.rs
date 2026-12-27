@@ -8,8 +8,8 @@ use tableray_domain::{
     DriverSession, EngineError, ErrorCategory, ExecutionPhase, KnownEffect,
     MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowIdentity, RunState,
     SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
-    SqlStatementSpan, TableKeyInfo, TransactionState, TypedBatch, TypedValue, VerificationScope,
-    VerificationSourceKind,
+    SqlStatementSpan, TableEditCapability, TableKeyInfo, TransactionState, TypedBatch, TypedValue,
+    VerificationScope, VerificationSourceKind,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -90,6 +90,10 @@ enum SessionCommand {
     DescribeTableKeys {
         target: ObjectIdentity,
         reply: oneshot::Sender<Result<TableKeyInfo, EngineError>>,
+    },
+    DescribeTableEditCapability {
+        target: ObjectIdentity,
+        reply: oneshot::Sender<Result<TableEditCapability, EngineError>>,
     },
     BrowseTable {
         spec: BrowseSpec,
@@ -512,6 +516,23 @@ impl SessionRegistry {
         reply_rx.await.map_err(|_| dropped_reply_err())?
     }
 
+    pub async fn describe_table_edit_capability(
+        &self,
+        session_id: u64,
+        target: ObjectIdentity,
+    ) -> Result<TableEditCapability, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::DescribeTableEditCapability {
+                target,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
     pub async fn browse_table(
         &self,
         session_id: u64,
@@ -901,6 +922,22 @@ async fn run_session_actor(
                 .await
                 {
                     Ok(sess) => sess.describe_table_keys(&target).await,
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::DescribeTableEditCapability { target, reply } => {
+                let res = match ensure_connected_for_database(
+                    &driver,
+                    &mut connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                    &target.database,
+                )
+                .await
+                {
+                    Ok(sess) => sess.describe_table_edit_capability(&target).await,
                     Err(err) => Err(err),
                 };
                 let _ = reply.send(res);
@@ -1464,6 +1501,43 @@ mod tests {
                     }],
                     is_partitioned_parent: false,
                     is_foreign_table: false,
+                })
+            })
+        }
+
+        fn describe_table_edit_capability<'a>(
+            &'a mut self,
+            target: &'a ObjectIdentity,
+        ) -> BoxFuture<'a, Result<TableEditCapability, EngineError>> {
+            let target = target.clone();
+            Box::pin(async move {
+                let col = tableray_domain::ColumnEditInfo {
+                    meta: ColumnMeta {
+                        ordinal: 0,
+                        name: "id".to_owned(),
+                        dialect_type: "bigint".to_owned(),
+                        nullable: false,
+                    },
+                    is_primary_key: true,
+                    is_generated: false,
+                    is_auto_increment_or_identity: true,
+                    has_default: false,
+                    edit_mode: tableray_domain::ColumnEditMode::ReadOnly {
+                        reason: "PK".to_owned(),
+                    },
+                };
+                let digest = tableray_domain::compute_table_schema_digest(
+                    &target,
+                    &["id".to_owned()],
+                    std::slice::from_ref(&col),
+                );
+                Ok(TableEditCapability {
+                    target,
+                    schema_digest: digest,
+                    editable: true,
+                    read_only_reason: None,
+                    primary_key_columns: vec!["id".to_owned()],
+                    columns: vec![col],
                 })
             })
         }

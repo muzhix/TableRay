@@ -3,11 +3,12 @@ use std::time::Instant;
 
 use futures_util::TryStreamExt;
 use tableray_domain::{
-    BrowsePageResult, BrowseSpec, CapabilityLevel, CapabilityMatrix, ColumnMeta, ConnectionId,
-    DatabaseEntry, Dialect, EngineError, ErrorCategory, ExecutionPhase, FilterOperator,
-    KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary, ObjectType,
-    PaginationStability, ResultSetSummary, SafetyProfile, SchemaNamespaceEntry, SqlStatementSpan,
-    TableKeyInfo, TransactionState, validate_sql_identifier,
+    BrowsePageResult, BrowseSpec, CapabilityLevel, CapabilityMatrix, ColumnEditInfo,
+    ColumnEditMode, ColumnMeta, ConnectionId, DatabaseEntry, Dialect, EngineError, ErrorCategory,
+    ExecutionPhase, FilterOperator, KnownEffect, MultiResultExecutionReport, ObjectIdentity,
+    ObjectSummary, ObjectType, PaginationStability, ResultSetSummary, SafetyProfile,
+    SchemaNamespaceEntry, SqlStatementSpan, TableEditCapability, TableKeyInfo, TransactionState,
+    compute_table_schema_digest, validate_sql_identifier,
 };
 use tokio_postgres::Client;
 use tokio_postgres::types::ToSql;
@@ -264,6 +265,203 @@ pub(crate) async fn describe_table_keys(
         is_partitioned_parent: relkind == "p",
         is_foreign_table: relkind == "f",
     })
+}
+
+pub(crate) async fn describe_table_edit_capability(
+    client: &Client,
+    target: &ObjectIdentity,
+    safety_profile: SafetyProfile,
+) -> Result<TableEditCapability, EngineError> {
+    let schema = target.schema.as_deref().unwrap_or("public");
+    validate_sql_identifier(schema, "schema")?;
+    validate_sql_identifier(&target.object_name, "table")?;
+
+    let rel_row = client
+        .query_opt(
+            "SELECT c.oid,
+                    c.relkind::text,
+                    has_table_privilege(c.oid, 'INSERT'),
+                    has_table_privilege(c.oid, 'UPDATE'),
+                    has_table_privilege(c.oid, 'DELETE')
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = $1 AND c.relname = $2",
+            &[&schema, &target.object_name],
+        )
+        .await
+        .map_err(|err| map_pg_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+
+    let Some(rel) = rel_row else {
+        return Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!("未找到目标对象 \"{schema}\".\"{}\"", target.object_name),
+            "请刷新对象树后再试。",
+        ));
+    };
+
+    let table_oid: u32 = rel.get(0);
+    let relkind: String = rel.get(1);
+    let can_insert: bool = rel.get(2);
+    let can_update: bool = rel.get(3);
+    let can_delete: bool = rel.get(4);
+
+    let ro_row = client
+        .query_one(
+            "SELECT current_setting('default_transaction_read_only')",
+            &[],
+        )
+        .await
+        .map_err(|err| map_pg_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+    let ro_setting: String = ro_row.get(0);
+    let server_read_only = ro_setting.eq_ignore_ascii_case("on");
+
+    let col_rows = client
+        .query(
+            "SELECT a.attname,
+                    pg_catalog.format_type(a.atttypid, a.atttypmod),
+                    NOT a.attnotnull,
+                    a.attgenerated::text,
+                    a.attidentity::text,
+                    a.atthasdef,
+                    t.typname,
+                    t.typtype::text
+             FROM pg_catalog.pg_attribute a
+             JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+             WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
+             ORDER BY a.attnum ASC",
+            &[&table_oid],
+        )
+        .await
+        .map_err(|err| map_pg_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+
+    let pk_rows = client
+        .query(
+            "SELECT a.attname
+             FROM pg_catalog.pg_index i
+             JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+             WHERE i.indrelid = $1 AND i.indisprimary
+             ORDER BY k.ord ASC",
+            &[&table_oid],
+        )
+        .await
+        .map_err(|err| map_pg_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+    let primary_key_columns: Vec<String> = pk_rows.into_iter().map(|r| r.get(0)).collect();
+    let pk_set: HashSet<&str> = primary_key_columns.iter().map(String::as_str).collect();
+
+    let read_only_reason = if safety_profile == SafetyProfile::ReadOnlyGuard {
+        Some("当前连接启用了 ReadOnlyGuard 只读护栏，禁止图形编辑。".to_owned())
+    } else if server_read_only {
+        Some("当前 PostgreSQL 会话为只读模式，禁止图形编辑。".to_owned())
+    } else if relkind == "p" {
+        Some("PostgreSQL 分区父表暂不支持原位图形编辑，请编辑具体分区子表。".to_owned())
+    } else if relkind == "f" {
+        Some("PostgreSQL 外部表不支持原位图形编辑。".to_owned())
+    } else if relkind != "r" {
+        Some("仅支持 PostgreSQL 普通实体表原位编辑，视图/物化视图不可图形编辑。".to_owned())
+    } else if primary_key_columns.is_empty() {
+        Some("当前表缺少主键，1.0 仅允许具备完整主键的单表原位编辑。".to_owned())
+    } else if !can_insert && !can_update && !can_delete {
+        Some("当前账号缺少该表的 INSERT / UPDATE / DELETE 写权限。".to_owned())
+    } else {
+        None
+    };
+
+    let table_editable = read_only_reason.is_none();
+    let columns: Vec<ColumnEditInfo> = col_rows
+        .into_iter()
+        .enumerate()
+        .map(|(idx, row)| {
+            let name: String = row.get(0);
+            let dialect_type: String = row.get(1);
+            let nullable: bool = row.get(2);
+            let attgenerated: String = row.get(3);
+            let attidentity: String = row.get(4);
+            let atthasdef: bool = row.get(5);
+            let typname: String = row.get(6);
+            let typtype: String = row.get(7);
+
+            let is_primary_key = pk_set.contains(name.as_str());
+            let is_generated = !attgenerated.trim().is_empty();
+            let is_identity_always = attidentity == "a";
+            let is_auto_inc = attidentity == "a" || attidentity == "d";
+            let has_default = atthasdef || is_auto_inc;
+
+            let edit_mode = if !table_editable {
+                ColumnEditMode::ReadOnly {
+                    reason: read_only_reason
+                        .clone()
+                        .unwrap_or_else(|| "表不可编辑".to_owned()),
+                }
+            } else if is_generated {
+                ColumnEditMode::ReadOnly {
+                    reason: "PostgreSQL 生成列（GENERATED）不可直接编辑。".to_owned(),
+                }
+            } else if is_identity_always {
+                ColumnEditMode::ReadOnly {
+                    reason: "GENERATED ALWAYS AS IDENTITY 列不可原位修改。".to_owned(),
+                }
+            } else if is_primary_key {
+                ColumnEditMode::ReadOnly {
+                    reason: "主键列不允许在已有行上原位修改。".to_owned(),
+                }
+            } else if is_pg_non_text_editable_type(&typname, &typtype) {
+                ColumnEditMode::NullOnlyWhenNullable {
+                    reason: format!(
+                        "类型 {dialect_type} 不可原位文本编辑（可查看/导出；可空列允许置为 NULL）。"
+                    ),
+                }
+            } else {
+                ColumnEditMode::Editable
+            };
+
+            ColumnEditInfo {
+                meta: ColumnMeta {
+                    ordinal: idx as u32,
+                    name,
+                    dialect_type,
+                    nullable,
+                },
+                is_primary_key,
+                is_generated,
+                is_auto_increment_or_identity: is_auto_inc,
+                has_default,
+                edit_mode,
+            }
+        })
+        .collect();
+
+    let schema_digest = compute_table_schema_digest(target, &primary_key_columns, &columns);
+    Ok(TableEditCapability {
+        target: target.clone(),
+        schema_digest,
+        editable: table_editable,
+        read_only_reason,
+        primary_key_columns,
+        columns,
+    })
+}
+
+fn is_pg_non_text_editable_type(typname: &str, typtype: &str) -> bool {
+    let lower = typname.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "bytea"
+            | "geometry"
+            | "geography"
+            | "box"
+            | "path"
+            | "polygon"
+            | "circle"
+            | "line"
+            | "lseg"
+    ) {
+        return true;
+    }
+    matches!(typtype, "c" | "p")
 }
 
 pub(crate) async fn browse_table(

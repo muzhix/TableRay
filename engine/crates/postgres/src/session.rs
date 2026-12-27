@@ -9,8 +9,8 @@ use tableray_domain::{
     EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
     ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile, SchemaNamespaceEntry,
     SessionConnectRequest, SessionGeneration, SessionPurpose, SqlStatementSpan,
-    StreamFinishSummary, TableKeyInfo, TlsPolicy, TransactionState, TypedBatch, TypedRow,
-    TypedValue, validate_sql_identifier,
+    StreamFinishSummary, TableEditCapability, TableKeyInfo, TlsPolicy, TransactionState,
+    TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
 };
 use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
 use tokio::task::JoinHandle;
@@ -437,6 +437,20 @@ impl DriverSession for PostgresSession {
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableKeyInfo, EngineError>> {
         Box::pin(async move { crate::metadata::describe_table_keys(&self.client, target).await })
+    }
+
+    fn describe_table_edit_capability<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<TableEditCapability, EngineError>> {
+        Box::pin(async move {
+            crate::metadata::describe_table_edit_capability(
+                &self.client,
+                target,
+                self.safety_profile,
+            )
+            .await
+        })
     }
 
     fn browse_table<'a>(

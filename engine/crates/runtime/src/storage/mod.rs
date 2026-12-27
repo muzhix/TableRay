@@ -1,3 +1,5 @@
+mod m3;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -14,10 +16,12 @@ use tableray_domain::{
     VerificationStatus, WorkspaceLayoutRecord,
 };
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
-const MIGRATION_V001_SQL: &str = include_str!("../../migrations/V001__init.sql");
-const MIGRATION_V002_SQL: &str =
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub(super) const MIGRATION_V001_SQL: &str = include_str!("../../migrations/V001__init.sql");
+pub(super) const MIGRATION_V002_SQL: &str =
     include_str!("../../migrations/V002__sidebar_queries_and_history_enrichment.sql");
+const MIGRATION_V003_SQL: &str =
+    include_str!("../../migrations/V003__m3_plan_and_receipt_indexes.sql");
 const MAX_HISTORY_ROWS_PER_CONNECTION: i64 = 1000;
 const DEFAULT_MAX_RECENT_SQL_FILES: i64 = 10;
 
@@ -1023,6 +1027,27 @@ fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
             })?;
         }
 
+        if db_version < 3 {
+            tx.execute_batch(MIGRATION_V003_SQL).map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Connect,
+                    format!("Failed to apply V003__m3_plan_and_receipt_indexes.sql: {err}"),
+                )
+            })?;
+            let checksum = sha256_hex(MIGRATION_V003_SQL.as_bytes());
+            tx.execute(
+                "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![3_i64, utc_rfc3339_now(), backup_uri, checksum],
+            )
+            .map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Connect,
+                    format!("Failed to record V003 migration metadata: {err}"),
+                )
+            })?;
+        }
+
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
             .map_err(|err| {
                 storage_err(
@@ -1038,6 +1063,8 @@ fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
             )
         })?;
     }
+
+    m3::recover_orphaned_running_write_tasks(&mut conn)?;
 
     Ok(conn)
 }
@@ -1324,7 +1351,7 @@ fn escape_like(input: &str) -> String {
         .replace('_', "\\_")
 }
 
-fn map_verification_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VerificationItem> {
+pub(super) fn map_verification_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VerificationItem> {
     let source_str: String = row.get(1)?;
     let scope_json: String = row.get(3)?;
     let status_str: String = row.get(5)?;
@@ -1436,7 +1463,7 @@ pub fn format_unix_secs_rfc3339(secs: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-fn storage_err(phase: ExecutionPhase, detail: impl Into<String>) -> EngineError {
+pub(super) fn storage_err(phase: ExecutionPhase, detail: impl Into<String>) -> EngineError {
     EngineError::new(
         ErrorCategory::Internal,
         phase,

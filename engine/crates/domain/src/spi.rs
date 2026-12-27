@@ -9,7 +9,7 @@ use crate::{
     DatabaseEntry, Dialect, DriverDescriptor, EngineError, EphemeralCredential, ErrorCategory,
     ExecutionPhase, KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary,
     SafetyProfile, SchemaNamespaceEntry, SessionGeneration, SessionPurpose, SqlStatementSpan,
-    TableKeyInfo, TlsPolicy, TransactionState, TypedBatch, TypedValue,
+    TableEditCapability, TableKeyInfo, TlsPolicy, TransactionState, TypedBatch, TypedValue,
 };
 
 /// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
@@ -150,6 +150,12 @@ pub trait DriverSession: Send {
         &'a mut self,
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableKeyInfo, EngineError>>;
+
+    /// Probes table- and column-level GUI editability capability (`blueprint.md §6.1`, `M3-01`).
+    fn describe_table_edit_capability<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<TableEditCapability, EngineError>>;
 
     /// Executes a parameterized, stable-key paginated table browse query (`BrowseSpec`).
     fn browse_table<'a>(

@@ -21,8 +21,8 @@ use tableray_domain::{
     ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DatabaseEntry, Dialect,
     DriverDescriptor, EngineError, ErrorCategory, ExecScope, ExecutionPhase, KnownEffect,
     MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowIdentity, RunEvent,
-    SchemaNamespaceEntry, SessionConnectRequest, TableKeyInfo, TransactionState, TypedBatch,
-    TypedValue, split_sql_statements,
+    SchemaNamespaceEntry, SessionConnectRequest, TableEditCapability, TableKeyInfo,
+    TransactionState, TypedBatch, TypedValue, split_sql_statements,
 };
 
 use crate::query::RunRegistry;
@@ -408,6 +408,16 @@ impl CoreEngineFacade {
         target: ObjectIdentity,
     ) -> Result<TableKeyInfo, EngineError> {
         self.sessions.describe_table_keys(session_id, target).await
+    }
+
+    pub async fn describe_table_edit_capability(
+        &self,
+        session_id: u64,
+        target: ObjectIdentity,
+    ) -> Result<TableEditCapability, EngineError> {
+        self.sessions
+            .describe_table_edit_capability(session_id, target)
+            .await
     }
 
     pub async fn browse_table(

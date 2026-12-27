@@ -5,11 +5,12 @@ use futures_util::StreamExt;
 use mysql_async::prelude::*;
 use mysql_async::{Conn, Params, Row, Value};
 use tableray_domain::{
-    BrowsePageResult, BrowseSpec, CapabilityLevel, CapabilityMatrix, ColumnMeta, ConnectionId,
-    DatabaseEntry, Dialect, EngineError, ErrorCategory, ExecutionPhase, FilterOperator,
-    KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary, ObjectType,
-    PaginationStability, ResultSetSummary, SafetyProfile, ServerWarning, SqlStatementSpan,
-    TableKeyInfo, TransactionState, validate_sql_identifier,
+    BrowsePageResult, BrowseSpec, CapabilityLevel, CapabilityMatrix, ColumnEditInfo,
+    ColumnEditMode, ColumnMeta, ConnectionId, DatabaseEntry, Dialect, EngineError, ErrorCategory,
+    ExecutionPhase, FilterOperator, KnownEffect, MultiResultExecutionReport, ObjectIdentity,
+    ObjectSummary, ObjectType, PaginationStability, ResultSetSummary, SafetyProfile, ServerWarning,
+    SqlStatementSpan, TableEditCapability, TableKeyInfo, TransactionState,
+    compute_table_schema_digest, validate_sql_identifier,
 };
 
 use crate::decode::{columns_to_meta, decode_row_with_threshold};
@@ -176,6 +177,183 @@ pub(crate) async fn describe_table_keys(
         is_partitioned_parent: false,
         is_foreign_table: false,
     })
+}
+
+pub(crate) async fn describe_table_edit_capability(
+    conn: &mut Conn,
+    target: &ObjectIdentity,
+    safety_profile: SafetyProfile,
+) -> Result<TableEditCapability, EngineError> {
+    validate_sql_identifier(&target.database, "database")?;
+    validate_sql_identifier(&target.object_name, "table")?;
+
+    let table_row: Option<(String, Option<String>)> = conn
+        .exec_first(
+            "SELECT TABLE_TYPE, ENGINE
+             FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+            Params::Positional(vec![
+                Value::Bytes(target.database.as_bytes().to_vec()),
+                Value::Bytes(target.object_name.as_bytes().to_vec()),
+            ]),
+        )
+        .await
+        .map_err(|err| map_mysql_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+
+    let Some((table_type, engine_opt)) = table_row else {
+        return Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "未找到目标表 `{}`.`{}`",
+                target.database, target.object_name
+            ),
+            "请刷新对象树后再试。",
+        ));
+    };
+
+    type MySqlColumnEditRow = (u32, String, String, String, String, Option<String>, String);
+    let col_rows: Vec<MySqlColumnEditRow> = conn
+        .exec(
+            "SELECT ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA
+             FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+             ORDER BY ORDINAL_POSITION ASC",
+            Params::Positional(vec![
+                Value::Bytes(target.database.as_bytes().to_vec()),
+                Value::Bytes(target.object_name.as_bytes().to_vec()),
+            ]),
+        )
+        .await
+        .map_err(|err| map_mysql_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+
+    let pk_columns: Vec<String> = conn
+        .exec(
+            "SELECT COLUMN_NAME
+             FROM information_schema.KEY_COLUMN_USAGE
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND CONSTRAINT_NAME = 'PRIMARY'
+             ORDER BY ORDINAL_POSITION ASC",
+            Params::Positional(vec![
+                Value::Bytes(target.database.as_bytes().to_vec()),
+                Value::Bytes(target.object_name.as_bytes().to_vec()),
+            ]),
+        )
+        .await
+        .map_err(|err| map_mysql_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+
+    let pk_set: HashSet<&str> = pk_columns.iter().map(String::as_str).collect();
+    let ro_flag: Option<u8> = conn
+        .query_first("SELECT COALESCE(@@SESSION.transaction_read_only, 0)")
+        .await
+        .map_err(|err| map_mysql_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+    let server_read_only = ro_flag == Some(1);
+
+    let read_only_reason = if safety_profile == SafetyProfile::ReadOnlyGuard {
+        Some("当前连接启用了 ReadOnlyGuard 只读护栏，禁止图形编辑。".to_owned())
+    } else if server_read_only {
+        Some("当前数据库会话为只读模式，禁止图形编辑。".to_owned())
+    } else if !table_type.eq_ignore_ascii_case("BASE TABLE") {
+        Some("仅支持实体基表原位编辑，视图或系统对象不可图形编辑。".to_owned())
+    } else if !engine_opt
+        .as_deref()
+        .is_some_and(|e| e.eq_ignore_ascii_case("InnoDB"))
+    {
+        Some(format!(
+            "1.0 MySQL 图形编辑仅支持 InnoDB 事务表（当前引擎：{}）。",
+            engine_opt.unwrap_or_else(|| "未知".to_owned())
+        ))
+    } else if pk_columns.is_empty() {
+        Some("当前表缺少主键，1.0 仅允许具备完整主键的单表原位编辑。".to_owned())
+    } else {
+        None
+    };
+
+    let table_editable = read_only_reason.is_none();
+    let columns: Vec<ColumnEditInfo> = col_rows
+        .into_iter()
+        .enumerate()
+        .map(
+            |(idx, (_, name, dialect_type, data_type, is_null, col_default, extra))| {
+                let nullable = is_null.eq_ignore_ascii_case("YES");
+                let is_primary_key = pk_set.contains(name.as_str());
+                let extra_upper = extra.to_uppercase();
+                let is_generated = extra_upper.contains("GENERATED");
+                let is_auto_inc = extra_upper.contains("AUTO_INCREMENT");
+                let has_default = col_default.is_some() || is_auto_inc;
+
+                let edit_mode = if !table_editable {
+                    ColumnEditMode::ReadOnly {
+                        reason: read_only_reason
+                            .clone()
+                            .unwrap_or_else(|| "表不可编辑".to_owned()),
+                    }
+                } else if is_generated {
+                    ColumnEditMode::ReadOnly {
+                        reason: "生成列（GENERATED）不可直接编辑。".to_owned(),
+                    }
+                } else if is_primary_key {
+                    ColumnEditMode::ReadOnly {
+                        reason: "主键列不允许在已有行上原位修改。".to_owned(),
+                    }
+                } else if is_mysql_non_text_editable_type(&data_type) {
+                    ColumnEditMode::NullOnlyWhenNullable {
+                        reason: format!(
+                            "类型 {data_type} 不可原位文本编辑（可查看/导出；可空列允许置为 NULL）。"
+                        ),
+                    }
+                } else {
+                    ColumnEditMode::Editable
+                };
+
+                ColumnEditInfo {
+                    meta: ColumnMeta {
+                        ordinal: idx as u32,
+                        name,
+                        dialect_type,
+                        nullable,
+                    },
+                    is_primary_key,
+                    is_generated,
+                    is_auto_increment_or_identity: is_auto_inc,
+                    has_default,
+                    edit_mode,
+                }
+            },
+        )
+        .collect();
+
+    let schema_digest = compute_table_schema_digest(target, &pk_columns, &columns);
+    Ok(TableEditCapability {
+        target: target.clone(),
+        schema_digest,
+        editable: table_editable,
+        read_only_reason,
+        primary_key_columns: pk_columns,
+        columns,
+    })
+}
+
+fn is_mysql_non_text_editable_type(data_type: &str) -> bool {
+    matches!(
+        data_type.to_ascii_lowercase().as_str(),
+        "blob"
+            | "tinyblob"
+            | "mediumblob"
+            | "longblob"
+            | "binary"
+            | "varbinary"
+            | "geometry"
+            | "point"
+            | "linestring"
+            | "polygon"
+            | "multipoint"
+            | "multilinestring"
+            | "multipolygon"
+            | "geomcollection"
+            | "geometrycollection"
+    )
 }
 
 pub(crate) async fn browse_table(
