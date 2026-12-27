@@ -16,8 +16,13 @@ public final class ConnectedWorkspaceController {
     public var capabilityMatrix: AppCapabilityMatrix?
     public var treeRoots: [ObjectTreeNode] = []
     public var treeFilterText: String = ""
+    public var showOnlyTablesInSidebar: Bool = false
     public var discoveredDatabases: [AppDatabaseEntry] = []
     public var activeDatabaseName: String?
+    public var activeDatabaseObjectCount: Int = 0
+    public var loadedObjectsCatalog: [AppObjectSummary] = []
+    var activeDatabaseCachedObjects: [AppObjectSummary] = []
+
     public var tabRegistry = UniqueTabRegistry()
     public var openVerifications: [AppVerificationItem] = []
     public var queryHistory: [AppQueryHistoryEntry] = []
@@ -72,49 +77,6 @@ public final class ConnectedWorkspaceController {
         }
     }
 
-    public func loadLazyRootTree() async {
-        guard let metaId = metadataSessionId else { return }
-        do {
-            let databases = try await engine.listDatabases(sessionId: metaId)
-            discoveredDatabases = databases
-            if activeDatabaseName == nil {
-                activeDatabaseName = resolveInitialActiveDatabase(from: databases)
-            }
-            let dbNodes = databases.map { dbEntry in
-                ObjectTreeNode(
-                    id: "db:\(dbEntry.name)",
-                    kind: .database(dbEntry),
-                    children: [ObjectTreeNode(id: "ph:\(dbEntry.name)", kind: .placeholder("展开以延迟加载…"))],
-                    isLoaded: false
-                )
-            }
-            let currentSection = ObjectTreeNode(
-                id: "sec:databases",
-                kind: .section(title: "数据库（按需展开）"),
-                children: dbNodes,
-                isLoaded: true
-            )
-            treeRoots = [currentSection]
-
-            if let targetDb = activeDatabaseName {
-                let match = dbNodes.first { node in
-                    if case let .database(entry) = node.kind { return entry.name == targetDb }
-                    return false
-                }
-                if let match {
-                    await expandTreeNode(match)
-                }
-            }
-        } catch {
-            statusMessage = error.localizedDescription
-        }
-    }
-
-    public func selectActiveDatabase(_ database: String) async {
-        activeDatabaseName = database
-        await loadLazyRootTree()
-    }
-
     public func disambiguatedTabTitle(for tab: WorkspaceTabItem) -> String {
         switch tab {
         case let .sql(state):
@@ -156,103 +118,6 @@ public final class ConnectedWorkspaceController {
                 break
             }
         }
-    }
-
-    func resolveInitialActiveDatabase(from databases: [AppDatabaseEntry]) -> String? {
-        if let defDb = profile.defaultDatabase, !defDb.isEmpty {
-            let hasDefault = databases.contains { $0.name == defDb && $0.accessible }
-            if hasDefault {
-                return defDb
-            }
-        }
-        if let firstUser = databases.first(where: { !$0.isSystem && $0.accessible }) {
-            return firstUser.name
-        }
-        return databases.first(where: \.accessible)?.name
-    }
-
-    public func expandTreeNode(_ node: ObjectTreeNode) async {
-        guard let metaId = metadataSessionId else { return }
-        switch node.kind {
-        case let .database(dbEntry):
-            await expandDatabaseNode(node, database: dbEntry.name, sessionId: metaId)
-        case let .schema(database, schemaEntry):
-            await expandSchemaNode(node, database: database, schema: schemaEntry.name, sessionId: metaId)
-        case .section, .object, .placeholder:
-            break
-        }
-        treeRoots = Array(treeRoots)
-    }
-
-    private func expandDatabaseNode(_ node: ObjectTreeNode, database: String, sessionId: UInt64) async {
-        do {
-            if profile.dialect == .postgres17 {
-                let schemas = try await engine.listSchemas(sessionId: sessionId, database: database)
-                let userSchemas = schemas.filter { !$0.isSystem }
-                let schemaNodes = userSchemas.map { schema in
-                    ObjectTreeNode(
-                        id: "schema:\(database):\(schema.name)",
-                        kind: .schema(database: database, entry: schema),
-                        children: [
-                            ObjectTreeNode(id: "ph:\(database):\(schema.name)", kind: .placeholder("展开以加载对象…")),
-                        ],
-                        isLoaded: false
-                    )
-                }
-                node.children = schemaNodes
-                node.isLoaded = true
-                if let defNode = schemaNodes.first(where: {
-                    if case let .schema(_, entry) = $0.kind { return entry.isDefault }
-                    return false
-                }) {
-                    await expandSchemaNode(defNode, database: database, schema: "public", sessionId: sessionId)
-                }
-            } else {
-                let objects = try await engine.listObjects(
-                    sessionId: sessionId,
-                    connectionId: profile.connectionId,
-                    configRevision: profile.configRevision,
-                    database: database,
-                    schema: nil
-                )
-                node.children = makeObjectNodes(objects)
-                node.isLoaded = true
-            }
-        } catch {
-            node.children = [ObjectTreeNode(id: "err:\(database)", kind: .placeholder("无权限或加载失败"))]
-            node.isLoaded = true
-            statusMessage = error.localizedDescription
-        }
-    }
-
-    private func expandSchemaNode(
-        _ node: ObjectTreeNode,
-        database: String,
-        schema: String,
-        sessionId: UInt64
-    ) async {
-        do {
-            let objects = try await engine.listObjects(
-                sessionId: sessionId,
-                connectionId: profile.connectionId,
-                configRevision: profile.configRevision,
-                database: database,
-                schema: schema
-            )
-            node.children = makeObjectNodes(objects)
-            node.isLoaded = true
-        } catch {
-            node.children = [ObjectTreeNode(id: "err:\(database):\(schema)", kind: .placeholder("无权限或加载失败"))]
-            node.isLoaded = true
-            statusMessage = error.localizedDescription
-        }
-    }
-
-    private func makeObjectNodes(_ objects: [AppObjectSummary]) -> [ObjectTreeNode] {
-        if objects.isEmpty {
-            return [ObjectTreeNode(id: "empty:\(UUID().uuidString)", kind: .placeholder("无对象"))]
-        }
-        return objects.map { ObjectTreeNode(id: "obj:\($0.id)", kind: .object($0), isLoaded: true) }
     }
 
     func makeConnectRequest(
@@ -334,34 +199,52 @@ public extension ConnectedWorkspaceController {
         }
     }
 
-    /// Losslessly copies the selected cell to `NSPasteboard`, pulling the complete raw value first if `Unloaded`.
-    func copySelectedCellLosslessly(tabId: String) async {
+    /// Pulls and caches the complete raw `AppTypedValue` for an `Unloaded` cell on demand.
+    func fetchFullCellValue(tabId: String, rowIndex: Int, column: AppColumnMeta) async -> AppTypedValue? {
         guard let browseId = browseSessionId,
               let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
               case let .table(state) = item,
-              let rowIdx = state.selectedRowIndex,
-              rowIdx < state.rows.count,
-              state.selectedColumnIndex < state.columns.count
-        else { return }
+              rowIndex >= 0, rowIndex < state.rows.count
+        else { return nil }
 
-        let column = state.columns[state.selectedColumnIndex]
-        let row = state.rows[rowIdx]
-        var value = row.values[Int(column.ordinal)]
-
-        if value.isUnloaded, !state.pkColumns.isEmpty {
-            let pkValues: [AppNamedTypedValue] = state.pkColumns.compactMap { pkName in
-                guard let colMeta = state.columns.first(where: { $0.name == pkName }) else { return nil }
-                return AppNamedTypedValue(columnName: pkName, value: row.values[Int(colMeta.ordinal)])
-            }
-            let rowId = AppRowIdentity(target: state.target, pkValues: pkValues)
-            if let full = try? await engine.fetchCellFullValue(
-                sessionId: browseId,
-                rowId: rowId,
-                columnName: column.name
-            ) {
-                value = full
-            }
+        let cacheKey = "\(rowIndex):\(column.ordinal)"
+        if let cached = state.loadedFullValues[cacheKey] {
+            return cached
         }
+        let row = state.rows[rowIndex]
+        let baseValue = Int(column.ordinal) < row.values.count ? row.values[Int(column.ordinal)] : .null
+        guard baseValue.isUnloaded, !state.pkColumns.isEmpty else {
+            return baseValue
+        }
+        let pkValues: [AppNamedTypedValue] = state.pkColumns.compactMap { pkName in
+            guard let colMeta = state.columns.first(where: { $0.name == pkName }) else { return nil }
+            return AppNamedTypedValue(columnName: pkName, value: row.values[Int(colMeta.ordinal)])
+        }
+        let rowId = AppRowIdentity(target: state.target, pkValues: pkValues)
+        guard let full = try? await engine.fetchCellFullValue(
+            sessionId: browseId,
+            rowId: rowId,
+            columnName: column.name
+        ) else {
+            return baseValue
+        }
+        tabRegistry.updateTableTab(id: tabId) { $0.loadedFullValues[cacheKey] = full }
+        return full
+    }
+
+    /// Losslessly copies the selected cell to `NSPasteboard`, pulling the complete raw value first if `Unloaded`.
+    func copySelectedCellLosslessly(tabId: String, rowOverride: Int? = nil, columnOverride: Int? = nil) async {
+        guard let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
+              case let .table(state) = item,
+              let rowIdx = rowOverride ?? state.selectedRowIndex,
+              rowIdx >= 0, rowIdx < state.rows.count
+        else { return }
+        let colIdx = columnOverride ?? state.selectedColumnIndex
+        guard colIdx >= 0, colIdx < state.columns.count else { return }
+
+        let column = state.columns[colIdx]
+        let value = await fetchFullCellValue(tabId: tabId, rowIndex: rowIdx, column: column)
+            ?? state.rows[rowIdx].values[Int(column.ordinal)]
 
         let rawText = LosslessClipboardFormatter.rawCopyString(for: value)
         NSPasteboard.general.clearContents()

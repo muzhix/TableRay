@@ -10,6 +10,7 @@ public struct ConnectedWorkspaceView: View {
     @State private var clearingVerificationId: String?
     @State private var clearReasonInput = ""
     @State private var isCompactWindow = false
+    @State private var sidebarTab: WorkspaceSidebarTab = .objects
 
     public init(
         controller: ConnectedWorkspaceController,
@@ -26,7 +27,7 @@ public struct ConnectedWorkspaceView: View {
                 verificationBannerIfNeeded
                 HSplitView {
                     if controller.isSidebarVisible, !compact {
-                        sidebarPane
+                        WorkspaceSidebarView(controller: controller, selectedTab: $sidebarTab)
                             .frame(minWidth: 200, idealWidth: SemanticTokens.defaultSidebarWidth, maxWidth: 340)
                     }
                     tabWorkspacePane
@@ -47,9 +48,6 @@ public struct ConnectedWorkspaceView: View {
         }
         .onDisappear {
             Task { await controller.closeAllSessions() }
-        }
-        .sheet(isPresented: $controller.isHistoryPresented) {
-            queryHistorySheet
         }
         .sheet(item: clearVerificationBinding) { item in
             clearVerificationSheet(item: item)
@@ -126,12 +124,13 @@ public struct ConnectedWorkspaceView: View {
             .keyboardShortcut("r", modifiers: .command)
 
             Button {
+                controller.isSidebarVisible = true
+                sidebarTab = .history
                 controller.refreshQueryHistory()
-                controller.isHistoryPresented = true
             } label: {
                 Image(systemName: "clock")
             }
-            .help("本地查询历史")
+            .help("查看本地查询历史")
 
             Button {
                 controller.isQuickOpenPresented = true
@@ -169,33 +168,6 @@ public struct ConnectedWorkspaceView: View {
             .padding(.vertical, 6)
             .background(SemanticTokens.controlBackground)
             Divider()
-        }
-    }
-
-    private var sidebarPane: some View {
-        VStack(spacing: 0) {
-            TextField("过滤对象…", text: $controller.treeFilterText)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
-                .padding(SemanticTokens.spacingSM)
-            Divider()
-            ObjectBrowserOutlineView(
-                rootNodes: controller.treeRoots,
-                filterText: controller.treeFilterText,
-                onExpandNode: { node in
-                    Task { await controller.expandTreeNode(node) }
-                },
-                onOpenObject: { summary in
-                    Task { await controller.openTable(summary) }
-                },
-                onNewSqlForContext: { database, schema in
-                    Task { await controller.openNewSqlTab(database: database, schema: schema) }
-                },
-                onRefreshNode: { node in
-                    node.isLoaded = false
-                    Task { await controller.expandTreeNode(node) }
-                }
-            )
         }
     }
 
@@ -259,38 +231,6 @@ public struct ConnectedWorkspaceView: View {
 }
 
 private extension ConnectedWorkspaceView {
-    var queryHistorySheet: some View {
-        VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
-            HStack {
-                Text("本地查询历史")
-                    .font(.headline)
-                Spacer()
-                Button("关闭") { controller.isHistoryPresented = false }
-            }
-            if controller.profile.safetyProfile != .standard {
-                Label(
-                    "当前连接处于「\(controller.profile.safetyProfile.rawValue)」档位，查询历史默认不落盘。",
-                    systemImage: "shield.fill"
-                )
-                .font(.caption)
-                .foregroundStyle(SemanticTokens.warningAccent)
-            }
-            List(controller.queryHistory) { entry in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.sqlText)
-                        .font(.caption.monospaced())
-                        .lineLimit(3)
-                    let meta = "\(entry.databaseName) · \(entry.executionStatus)"
-                    Text("\(meta) · \(entry.durationMs) ms · \(entry.executedAt)")
-                        .font(.caption2)
-                        .foregroundStyle(SemanticTokens.secondaryText)
-                }
-            }
-        }
-        .padding(SemanticTokens.spacingMD)
-        .frame(width: 560, height: 380)
-    }
-
     var clearVerificationBinding: Binding<AppVerificationItem?> {
         Binding(
             get: {
