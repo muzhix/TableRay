@@ -3,3 +3,5 @@ TABLERAY_CHANNEL = release
 TABLERAY_KEYCHAIN_SERVICE = app.tableray.TableRay.credentials
 TABLERAY_DATA_DIR_NAME = TableRay
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = RELEASE
+
+#include? "LocalSigning.xcconfig"

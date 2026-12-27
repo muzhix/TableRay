@@ -88,7 +88,7 @@ jobs:
         run: |
           if [[ -d "apps/macos/TableRay.xcodeproj" ]]; then
             ./scripts/check.sh
-            ./scripts/build-macos.sh
+            ./scripts/build-macos.sh --unsigned
           else
             echo "::warning::apps/macos/TableRay.xcodeproj not yet created (pending M0-06 on Apple Silicon macOS); Swift/Xcode build stage deferred."
           fi

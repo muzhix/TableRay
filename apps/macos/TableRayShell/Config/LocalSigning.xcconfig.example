@@ -1,0 +1,18 @@
+// Local Apple Development signing overrides for TableRay (DO NOT COMMIT LocalSigning.xcconfig).
+//
+// Usage:
+//   1. Copy this file to `LocalSigning.xcconfig` in the same directory:
+//        cp apps/macos/TableRayShell/Config/LocalSigning.xcconfig.example \
+//           apps/macos/TableRayShell/Config/LocalSigning.xcconfig
+//   2. Find your real 10-character Team ID (`OU=...` in the certificate subject; note that for
+//      `Apple Development` certificates, the ID in parentheses is the User ID, NOT the Team ID):
+//        security find-certificate -c "Apple Development" -p | openssl x509 -noout -subject
+//      Or alternatively, set `CODE_SIGN_IDENTITY` directly to a 40-char SHA-1 hash from
+//      `security find-identity -v -p codesigning` (useful when multiple certs share the same name).
+//   3. Rebuild via `./scripts/build-macos.sh --release` (or open `apps/macos/TableRay.xcodeproj` in Xcode).
+//
+// With Apple Development signing enabled, macOS Keychain binds item ACLs to a stable certificate-based
+// Designated Requirement instead of an unsigned/adhoc `cdhash`, eliminating repeated authorization prompts.
+
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+CODE_SIGN_IDENTITY = Apple Development

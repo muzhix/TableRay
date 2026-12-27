@@ -10,6 +10,7 @@ apps/macos/.build/
 apps/macos/Packages/*/.build/
 apps/macos/Packages/TableRayBridge/Binaries/*.xcframework/
 apps/macos/build/
+apps/macos/TableRayShell/Config/LocalSigning.xcconfig
 DerivedData/
 *.xcuserstate
 xcuserdata/

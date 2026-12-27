@@ -3,3 +3,5 @@ TABLERAY_CHANNEL = debug
 TABLERAY_KEYCHAIN_SERVICE = app.tableray.TableRay.debug.credentials
 TABLERAY_DATA_DIR_NAME = TableRay-Debug
 SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG
+
+#include? "LocalSigning.xcconfig"
