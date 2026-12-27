@@ -530,7 +530,7 @@ pub enum PaginationStability {
 | `M2-05` | `T01d` | `NSOutlineView` 对象树、多标签工作区与分页网格 UI | `已完成` | `2026-12-27` | `ObjectBrowserOutlineView`、`TabDocumentModels`、`ConnectedWorkspaceController`、`PaginatedTableTabView` | 同窗单表唯一标签、PG 多 Schema 消歧、无损剪贴板格式化与关闭保护单测全绿 | 无 |
 | `M2-06` | `T03a` | 纯 Rust 双引擎确定性 SQL 词法切分器 | `已完成` | `2026-12-27` | `tableray-domain::sql_lexer` | `cargo test -p tableray-domain` 15/15 通过（含 MySQL 转义/反引号/`#`、PG `$$`/嵌套注释、`DO $$ BEGIN`、`DELIMITER`/`\dt` 拒认、未闭合停拆、UTF-8 多字节选区） | 无 |
 | `M2-07` | `T03b` | 多结果集、四态事务追踪（PG 中止态）与断线库级待核实 | `已完成` | `2026-12-27` | `runtime::session`、双驱动多结果集/事务、`tableray-ffi/m2_types.rs`、`TableRayBridge` 刷新 | `clippy -D warnings`、`./scripts/gen-bindings.sh --check` 零漂移（双库实测于 `M2-09` 验证） | 无 |
-| `M2-08` | `T03c` | SQL 编辑器 UI、多结果集、事务横幅与关闭保护 | `待开始` | — | `SqlEditor/`、关闭保护弹窗、库级待核实横幅 | — | 依赖 `M2-00`, `M2-05`, `M2-07` |
+| `M2-08` | `T03c` | SQL 编辑器 UI、多结果集、事务横幅与关闭保护 | `已完成` | `2026-12-27` | `SqlTabWorkspaceView`、`SqlLocalSaveButton`、`ConnectedWorkspaceView`、`TableRayAppScenes` 集成 | `swiftlint --strict` 0 违例（含 `no_cmd_s_for_db_commit`）、`check-boundaries.sh` 通过、19/19 Swift 单测全绿 | 无 |
 | `M2-09` | `T01/T03` | 双库端到端验收与三维证据归档 | `待开始` | — | `docs/acceptance/T01.md`、`docs/acceptance/T03.md` | — | 依赖 `M2-08` |
 | `M2-10` | 7 天自用 | 连续 7 天双库日常只读自用与退回复盘 | `待开始` | — | `docs/acceptance/M2-dogfooding.md` | — | 依赖 `M2-09`；决定 M3 准入 |
 

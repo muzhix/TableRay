@@ -27,32 +27,86 @@ public enum TableRayAppScenes {
 }
 
 public struct RootWorkspaceContainerView: View {
+    private enum RootMode {
+        case connectionCenter
+        case connected(ConnectedWorkspaceController)
+        case demoPrototype
+    }
+
     private let channelEnv = ChannelEnvironment.current()
-    @State private var store = WorkspaceStore(source: SyntheticDemoSource())
+    @State private var engineClient: EngineClient?
+    @State private var initError: String?
+    @State private var mode: RootMode = .connectionCenter
+    @State private var demoStore = WorkspaceStore(source: SyntheticDemoSource())
     @State private var liveSource: LiveEngineGridSource?
 
     public init() {}
 
     public var body: some View {
-        WorkspaceView(store: store, onToggleLiveSource: toggleSource)
-            .onDisappear {
-                Task { await liveSource?.closeAllSessions() }
+        Group {
+            switch mode {
+            case .connectionCenter:
+                if let engineClient {
+                    ConnectionCenterView(
+                        engine: engineClient,
+                        keychain: AppleKeychainStore(channelEnvironment: channelEnv),
+                        onOpenWorkspace: { profile, password in
+                            let controller = ConnectedWorkspaceController(
+                                profile: profile,
+                                password: password,
+                                engine: engineClient
+                            )
+                            mode = .connected(controller)
+                        },
+                        onEnterDemo: { mode = .demoPrototype }
+                    )
+                } else {
+                    VStack(spacing: SemanticTokens.spacingSM) {
+                        ProgressView("正在初始化 TableRay 核心引擎…")
+                        if let initError {
+                            Text(initError)
+                                .font(.caption)
+                                .foregroundStyle(SemanticTokens.dangerAccent)
+                        }
+                    }
+                    .frame(minWidth: 1024, minHeight: 700)
+                }
+            case let .connected(controller):
+                ConnectedWorkspaceView(
+                    controller: controller,
+                    onBackToConnectionCenter: { mode = .connectionCenter }
+                )
+            case .demoPrototype:
+                WorkspaceView(store: demoStore, onToggleLiveSource: toggleDemoSource)
             }
+        }
+        .onAppear {
+            if engineClient == nil {
+                do {
+                    engineClient = try EngineClient(dataDir: channelEnv.dataDirectoryURL)
+                } catch {
+                    initError = error.localizedDescription
+                }
+            }
+        }
+        .onDisappear {
+            Task { await liveSource?.closeAllSessions() }
+        }
     }
 
-    private func toggleSource() {
+    private func toggleDemoSource() {
         Task {
-            if store.isDemoSource {
+            if demoStore.isDemoSource {
                 do {
-                    let client = try EngineClient(dataDir: channelEnv.dataDirectoryURL)
+                    let client = try engineClient ?? EngineClient(dataDir: channelEnv.dataDirectoryURL)
                     let live = LiveEngineGridSource(engine: client)
                     liveSource = live
-                    await store.switchSource(live)
+                    await demoStore.switchSource(live)
                 } catch {
-                    store.statusMessage = "初始化引擎失败：\(error.localizedDescription)"
+                    demoStore.statusMessage = "初始化引擎失败：\(error.localizedDescription)"
                 }
             } else {
-                await store.switchSource(SyntheticDemoSource())
+                await demoStore.switchSource(SyntheticDemoSource())
             }
         }
     }
