@@ -90,7 +90,7 @@ enum EngineM3BridgeMapper {
     static func fromFfiRowApplyOutcome(_ outcome: FfiRowApplyOutcome) -> AppRowApplyOutcome {
         switch outcome {
         case let .committed(taskId, receiptId, inserted, updated, deleted):
-            return .committed(
+            .committed(
                 taskId: taskId,
                 receiptId: receiptId,
                 inserted: inserted,
@@ -98,7 +98,7 @@ enum EngineM3BridgeMapper {
                 deleted: deleted
             )
         case let .committedReadbackFailed(taskId, receiptId, inserted, updated, deleted, detail):
-            return .committedReadbackFailed(
+            .committedReadbackFailed(
                 taskId: taskId,
                 receiptId: receiptId,
                 inserted: inserted,
@@ -107,7 +107,7 @@ enum EngineM3BridgeMapper {
                 readbackErrorDetail: detail
             )
         case let .conflict(taskId, receiptId, conflicts):
-            return .conflict(
+            .conflict(
                 taskId: taskId,
                 receiptId: receiptId,
                 conflicts: conflicts.enumerated().map { idx, item in
@@ -115,7 +115,7 @@ enum EngineM3BridgeMapper {
                 }
             )
         case let .pendingVerification(taskId, receiptId, verificationId, errorDetail):
-            return .pendingVerification(
+            .pendingVerification(
                 taskId: taskId,
                 receiptId: receiptId,
                 verificationId: verificationId,

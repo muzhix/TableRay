@@ -14,6 +14,7 @@ public extension GridTableViewRepresentable {
         var currentFontSize: CGFloat = 12
         var lastFocusedRow: Int?
         var lastFocusedCol: Int = 0
+        var lastEditDraft: TableEditDraft?
         var isSyncingColumns = false
         var visibleDataColumns: [AppColumnMeta] = []
 
@@ -25,8 +26,22 @@ public extension GridTableViewRepresentable {
             tableView.onSpacePressed = parent.onSpacePressed
             tableView.onEscapePressed = parent.onEscapePressed
             tableView.onCopyShortcut = { [weak self] in self?.triggerCopyCurrentCell() }
+            tableView.onPasteShortcut = { [weak self] text in self?.parent.onPasteTsv?(text) }
+            tableView.onUndoShortcut = { [weak self] in self?.parent.onUndoDraft?() }
+            tableView.onReturnPressed = parent.onEditCell.map { handler in
+                { [weak self] in
+                    guard let self, let row = parent.selectedRowIndex else { return }
+                    handler(row, parent.selectedColumnIndex)
+                }
+            }
             tableView.onCellClicked = { [weak self] row, tableColIdx in
                 self?.handleCellClick(row: row, tableColIdx: tableColIdx)
+            }
+            tableView.onCellDoubleClicked = { [weak self] row, tableColIdx in
+                guard let self,
+                      let ordinal = resolveDataOrdinal(forTableColumnIndex: tableColIdx)
+                else { return }
+                parent.onEditCell?(row, ordinal)
             }
         }
 
@@ -92,6 +107,13 @@ public extension GridTableViewRepresentable {
             return changed
         }
 
+        @discardableResult
+        func syncEditDraft(_ draft: TableEditDraft?) -> Bool {
+            let changed = draft != lastEditDraft
+            lastEditDraft = draft
+            return changed
+        }
+
         public func numberOfRows(in _: NSTableView) -> Int {
             parent.rows.count
         }
@@ -153,6 +175,14 @@ extension GridTableViewRepresentable.Coordinator {
         menu.addItem(makeMenuItem("精确复制单元格原值 (⌘C)", action: #selector(contextCopyCell)))
         menu.addItem(makeMenuItem("复制整行为 JSON", action: #selector(contextCopyRowJson)))
         menu.addItem(.separator())
+        if parent.onEditCell != nil {
+            menu.addItem(makeMenuItem("编辑单元格 (↵)", action: #selector(contextEditCell)))
+            menu.addItem(makeMenuItem("设为 NULL", action: #selector(contextSetNull)))
+            menu.addItem(makeMenuItem("设为空字符串 \"\"", action: #selector(contextSetEmpty)))
+            menu.addItem(makeMenuItem("撤销此单元格修改", action: #selector(contextRevertCell)))
+            menu.addItem(makeMenuItem("标记 / 取消删除当前行", action: #selector(contextToggleDeleteRow)))
+            menu.addItem(.separator())
+        }
         menu.addItem(makeMenuItem("在右侧检查器查看整行 (Space)", action: #selector(contextInspectRow)))
         menu.addItem(makeMenuItem("以此值筛选当前列", action: #selector(contextFilterByCell)))
         return menu
@@ -210,15 +240,22 @@ extension GridTableViewRepresentable.Coordinator {
             }()
 
         let rowValues = parent.rows[row].values
-        let value = ordinalIdx < rowValues.count ? rowValues[ordinalIdx] : .null
+        let baseValue = ordinalIdx < rowValues.count ? rowValues[ordinalIdx] : .null
+        let value = parent.editDraft?.effectiveValue(
+            rowIndex: row,
+            columnOrdinal: ordinalIdx,
+            baseline: baseValue
+        ) ?? baseValue
+        let badge = parent.editDraft?.badge(rowIndex: row, columnOrdinal: ordinalIdx)
         let display = TypedValueFormatter.gridDisplay(for: value)
-        cell.label.stringValue = display.text
+        cell.label.stringValue = badge.map { "\($0.symbolText) \(display.text)" } ?? display.text
         cell.label.font = display.isSentinel
             ? SemanticTokens.gridSentinelNSFont(size: max(11, parent.gridFontSize - 0.5))
             : SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
         cell.label.textColor = display.isSentinel ? .tertiaryLabelColor : .labelColor
         cell.label.alignment = display.isNumeric ? .right : .left
         cell.setFocusedCellHighlight(parent.selectedRowIndex == row && parent.selectedColumnIndex == ordinalIdx)
+        cell.applyDraftBadge(badge)
         return cell
     }
 
@@ -233,7 +270,19 @@ extension GridTableViewRepresentable.Coordinator {
                 view.label.alignment = .right
                 return view
             }()
-        cell.label.stringValue = String(parent.pageOffset + UInt64(row) + 1)
+        let rowNum = String(parent.pageOffset + UInt64(row) + 1)
+        let isDeleted = parent.editDraft?.deletedRowIndices.contains(row) ?? false
+        let isConflict = parent.editDraft?.conflictDeletedRows.contains(row) ?? false
+        if isConflict {
+            cell.label.stringValue = "! \(rowNum)"
+            cell.applyDraftBadge(.conflict)
+        } else if isDeleted {
+            cell.label.stringValue = "− \(rowNum)"
+            cell.applyDraftBadge(.deleted)
+        } else {
+            cell.label.stringValue = rowNum
+            cell.applyDraftBadge(nil)
+        }
         cell.setFocusedCellHighlight(false)
         return cell
     }
@@ -325,5 +374,25 @@ extension GridTableViewRepresentable.Coordinator {
               ordinal < parent.rows[row].values.count
         else { return }
         parent.onFilterByCellValue?(colMeta.name, parent.rows[row].values[ordinal])
+    }
+
+    @objc private func contextEditCell() {
+        if let (row, ordinal) = targetRowAndOrdinal() { parent.onEditCell?(row, ordinal) }
+    }
+
+    @objc private func contextSetNull() {
+        if let (row, ordinal) = targetRowAndOrdinal() { parent.onSetNullCell?(row, ordinal) }
+    }
+
+    @objc private func contextSetEmpty() {
+        if let (row, ordinal) = targetRowAndOrdinal() { parent.onSetEmptyCell?(row, ordinal) }
+    }
+
+    @objc private func contextRevertCell() {
+        if let (row, ordinal) = targetRowAndOrdinal() { parent.onRevertCell?(row, ordinal) }
+    }
+
+    @objc private func contextToggleDeleteRow() {
+        if let (row, _) = targetRowAndOrdinal() { parent.onToggleDeleteRow?(row) }
     }
 }

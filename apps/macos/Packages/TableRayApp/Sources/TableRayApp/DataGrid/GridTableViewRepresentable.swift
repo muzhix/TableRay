@@ -7,7 +7,11 @@ final class TableRayGridTableView: NSTableView {
     var onSpacePressed: (() -> Void)?
     var onEscapePressed: (() -> Void)?
     var onCopyShortcut: (() -> Void)?
+    var onPasteShortcut: ((String) -> Void)?
+    var onUndoShortcut: (() -> Void)?
+    var onReturnPressed: (() -> Void)?
     var onCellClicked: ((Int, Int) -> Void)?
+    var onCellDoubleClicked: ((Int, Int) -> Void)?
 
     override func keyDown(with event: NSEvent) {
         if let editor = currentEditor() as? NSTextView, editor.hasMarkedText() {
@@ -17,6 +21,21 @@ final class TableRayGridTableView: NSTableView {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
             onCopyShortcut?()
+            return
+        }
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+            if let text = NSPasteboard.general.string(forType: .string) {
+                onPasteShortcut?(text)
+            }
+            return
+        }
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "z" {
+            onUndoShortcut?()
+            return
+        }
+        // Return (36) opens cell editor when editing is enabled on this grid.
+        if event.keyCode == 36, currentEditor() == nil, let onReturnPressed {
+            onReturnPressed()
             return
         }
         // Space key (keyCode 49) toggles Row Inspector ONLY when not editing a cell.
@@ -39,6 +58,9 @@ final class TableRayGridTableView: NSTableView {
         super.mouseDown(with: event)
         if row >= 0, col >= 0 {
             onCellClicked?(row, col)
+            if event.clickCount == 2 {
+                onCellDoubleClicked?(row, col)
+            }
         }
     }
 }
@@ -79,6 +101,21 @@ final class TableRayGridCellView: NSTableCellView {
         layer?.borderColor = focused ? SemanticTokens.gridSelectedCellBorderNSColor.cgColor : nil
         layer?.cornerRadius = focused ? 2 : 0
     }
+
+    func applyDraftBadge(_ badge: DraftCellBadgeKind?) {
+        switch badge {
+        case .none:
+            layer?.backgroundColor = nil
+        case .added:
+            layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.14).cgColor
+        case .modified:
+            layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.14).cgColor
+        case .deleted:
+            layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.14).cgColor
+        case .conflict:
+            layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.22).cgColor
+        }
+    }
 }
 
 /// High-density AppKit `NSTableView` wrapper implementing all 4 `ADR-0009` optimizations plus
@@ -95,6 +132,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
     public let savedColumnWidths: [String: CGFloat]
     public let activeSort: AppSortSpec?
     public let gridFontSize: CGFloat
+    public let editDraft: TableEditDraft?
     public let onSelectCell: (Int, Int) -> Void
     public let onSpacePressed: () -> Void
     public let onEscapePressed: () -> Void
@@ -103,6 +141,13 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
     public let onCopyCell: ((Int, Int) -> Void)?
     public let onCopyRowAsJson: ((Int) -> Void)?
     public let onFilterByCellValue: ((String, AppTypedValue) -> Void)?
+    public let onEditCell: ((Int, Int) -> Void)?
+    public let onSetNullCell: ((Int, Int) -> Void)?
+    public let onSetEmptyCell: ((Int, Int) -> Void)?
+    public let onRevertCell: ((Int, Int) -> Void)?
+    public let onToggleDeleteRow: ((Int) -> Void)?
+    public let onPasteTsv: ((String) -> Void)?
+    public let onUndoDraft: (() -> Void)?
 
     public init(
         columns: [AppColumnMeta],
@@ -116,6 +161,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         savedColumnWidths: [String: CGFloat] = [:],
         activeSort: AppSortSpec? = nil,
         gridFontSize: CGFloat = 12,
+        editDraft: TableEditDraft? = nil,
         onSelectCell: @escaping (Int, Int) -> Void,
         onSpacePressed: @escaping () -> Void,
         onEscapePressed: @escaping () -> Void,
@@ -123,7 +169,14 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         onColumnWidthChanged: ((String, CGFloat) -> Void)? = nil,
         onCopyCell: ((Int, Int) -> Void)? = nil,
         onCopyRowAsJson: ((Int) -> Void)? = nil,
-        onFilterByCellValue: ((String, AppTypedValue) -> Void)? = nil
+        onFilterByCellValue: ((String, AppTypedValue) -> Void)? = nil,
+        onEditCell: ((Int, Int) -> Void)? = nil,
+        onSetNullCell: ((Int, Int) -> Void)? = nil,
+        onSetEmptyCell: ((Int, Int) -> Void)? = nil,
+        onRevertCell: ((Int, Int) -> Void)? = nil,
+        onToggleDeleteRow: ((Int) -> Void)? = nil,
+        onPasteTsv: ((String) -> Void)? = nil,
+        onUndoDraft: (() -> Void)? = nil
     ) {
         self.columns = columns
         self.rows = rows
@@ -136,6 +189,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         self.savedColumnWidths = savedColumnWidths
         self.activeSort = activeSort
         self.gridFontSize = gridFontSize
+        self.editDraft = editDraft
         self.onSelectCell = onSelectCell
         self.onSpacePressed = onSpacePressed
         self.onEscapePressed = onEscapePressed
@@ -144,6 +198,13 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         self.onCopyCell = onCopyCell
         self.onCopyRowAsJson = onCopyRowAsJson
         self.onFilterByCellValue = onFilterByCellValue
+        self.onEditCell = onEditCell
+        self.onSetNullCell = onSetNullCell
+        self.onSetEmptyCell = onSetEmptyCell
+        self.onRevertCell = onRevertCell
+        self.onToggleDeleteRow = onToggleDeleteRow
+        self.onPasteTsv = onPasteTsv
+        self.onUndoDraft = onUndoDraft
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -192,11 +253,12 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
             row: selectedRowIndex,
             col: selectedColumnIndex
         )
+        let draftChanged = context.coordinator.syncEditDraft(editDraft)
         context.coordinator.syncSortIndicator(activeSort)
 
         if columnsChanged || rowsChanged || fontChanged {
             tableView.reloadData()
-        } else if focusCellChanged {
+        } else if focusCellChanged || draftChanged {
             let visibleRows = tableView.rows(in: tableView.visibleRect)
             if visibleRows.length > 0 {
                 let rowSet = IndexSet(integersIn: visibleRows.location ..< NSMaxRange(visibleRows))
