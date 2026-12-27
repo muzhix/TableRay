@@ -11,7 +11,7 @@
 | **依据文档** | [blueprint.md](../blueprint.md)（V1.2） · [DESIGN.md](../DESIGN.md)（V1.1） · [dev-landing.md](../dev-landing.md)（V1.2） · [GLOSSARY.md](../GLOSSARY.md) · [AGENTS.md](../AGENTS.md) · [plan-m2.md](plan-m2.md) |
 | **关联 ADR** | [ADR-0001](adr/0001-row-level-loaded-column-conflict-verification.md) · [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) · [ADR-0006](adr/0006-uniffi-batch-encoding-and-polling.md) · [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md) · [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md) · [ADR-0009](adr/0009-nstableview-wide-grid-performance.md) |
 | **参考工时** | `125～220 h`（双引擎基线，按单人 + AI 协作口径估算） |
-| **阶段状态** | `计划已定型，待启动（硬前置门禁：M3-01～M3-04 完成 D07 双库无界面并发与真实 TCP 故障注入验收后，方可合入桌面端编辑提交 UI）` |
+| **阶段状态** | `M3-01～M3-09 工程实现与双库自动化验收（含 D07 硬闸门、全量 check.sh 与 Debug .app 构建）全部完成；待人类桌面执行 M3-11/R2 人工验收（见 docs/acceptance/M3-manual-acceptance.md）与百万行导出正式压测补录` |
 
 > 本文档受 [AGENTS.md](../AGENTS.md) 约束，既是 M3 的详细工程技术方案，也是本阶段的动态执行台账；每完成一张开发卡，须在第 7 节原位更新完成状态、实测证据、验收文档链接与阻断项。
 
@@ -681,39 +681,39 @@ pub enum ExportScope {
 
 | 卡号 | 映射需求 | 任务名称 | 状态 | 完成日期 | 关键产出 / 验收文档 | 实测命令与结果摘要 | 阻断项 / 备注 |
 |---|---|---|---|---|---|---|---|
-| `M3-01` | `T02a` | 可编辑性探测、领域模型与 `V003` 防重存储 | `待开始` | — | `domain::edit`、`V003__m3_plan_and_receipt_indexes.sql`、双驱动可编辑性探测 | — | 无 |
-| `M3-02` | `T02b` | 双库短事务整行锁定复核引擎（`ADR-0001`） | `待开始` | — | `runtime::grid::{draft,plan,apply,compare}`、双驱动 `Apply` 短事务原语 | — | 依赖 `M3-01` |
-| `M3-03` | `ADR-0002` | 统一任务中心、写前分级门控与一键只读核验引擎 | `待开始` | — | `runtime::task::{manager,verification}`、重启残留恢复 | — | 依赖 `M3-01` |
-| `M3-04` | **`D07` 硬闸门** | 本地真实 TCP 协议帧故障代理与双库无界面验收 | `待开始` | — | `tcp_fault_proxy.rs`、`fixtures/m3/`、`d07_t02_t06.rs`、`docs/acceptance/D07.md` | — | 依赖 `M3-02`, `M3-03`；**未全绿前禁合入桌面写入 UI** |
-| `M3-05` | `T06a` | CSV/JSON 正式流式原子导出引擎与百万行内存门禁 | `待开始` | — | `domain::export`、`runtime::transfer::export` | — | 依赖 `M3-03` |
-| `M3-06` | FFI 边界 | `tableray_ffi_v1` M3 增量契约与 Swift `EngineClientM3` | `待开始` | — | `ffi/src/m3_types.rs`、`TableRayBridge`、`EngineClientM3*.swift` | — | 依赖 `M3-04`, `M3-05` |
-| `M3-07` | `T02c` | `DataGrid` 本地暂存编辑、三元标记、越界粘贴与草稿关闭保护 | `待开始` | — | `TableEditDraftStore`、内联编辑、`PastePreviewSheet`、关闭/翻页保护 | — | 依赖 `M3-06` |
-| `M3-08` | `T02d` | 变更审查、`Protected` 二次核对与三值并发冲突面板 | `待开始` | — | `EditReviewSheet`、`ConflictResolutionSheet`、`CommittedReadbackFailed` 保护 | — | 依赖 `M3-07` |
-| `M3-09` | `T06b` | 导出面板、统一任务中心、待核实核验弹窗与菜单栏联动 | `待开始` | — | `TransferTasks/`（导出/任务中心/核验弹窗）、`StatusBarController` 联动 | — | 依赖 `M3-06` |
-| `M3-10` | `T02/T06` | 双库端到端回归与 100 万行流式导出正式内存压测 | `待开始` | — | `./scripts/test-dbs.sh --all`、`./scripts/bench-results.sh`、Release 实测 | — | 依赖 `M3-08`, `M3-09` |
-| `M3-11` | `R2` 评审 | `R2 · 编辑` 视觉/安全理解评审与三维验收归档 | `待开始` | — | `docs/acceptance/T02.md`、`docs/acceptance/T06-export.md`、`R2` 截图集 | — | 依赖 `M3-10` |
+| `M3-01` | `T02a` | 可编辑性探测、领域模型与 `V003` 防重存储 | `已完成` | 2026-12-27 | `domain/{edit,task,export}.rs`、`V003__m3_plan_and_receipt_indexes.sql`、`runtime/src/storage/m3.rs`、双驱动可编辑性探测（`0a5df24`） | `cargo fmt`、`clippy -D warnings`、`check-boundaries.sh`、38/38 Rust 单测通过 | 无 |
+| `M3-02` | `T02b` | 双库短事务整行锁定复核引擎（`ADR-0001`） | `已完成` | 2026-12-27 | `mysql/src/apply.rs`、`postgres/src/apply.rs`、`runtime/src/grid/{mod,compare,plan,apply}.rs`（`8d56b6f`） | 42/42 Rust 单测 + 真实双库 `D07-01..04/08` 全部通过 | 无 |
+| `M3-03` | `ADR-0002` | 统一任务中心、写前分级门控与一键只读核验引擎 | `已完成` | 2026-12-27 | `runtime/src/task/{mod,manager,verification}.rs`、重启遗留 `running` 自动恢复（`8d56b6f`） | 42/42 Rust 单测 + 真实双库 `D07-05..07` 全部通过 | 无 |
+| `M3-04` | **`D07` 硬闸门** | 本地真实 TCP 协议帧故障代理与双库无界面验收 | `已完成` | 2026-12-27 | `tcp_fault_proxy.rs`、`fixtures/m3/`、`d07_t02_t06.rs`、[docs/acceptance/D07.md](acceptance/D07.md)（`787f402`） | `TABLERAY_TEST_PG_PORT=15433 ./scripts/test-dbs.sh --d07` 在 MySQL 8.4.4 与 PG 17.2 8/8 全绿 | **硬闸门已通过，解锁 UI 合入** |
+| `M3-05` | `T06a` | CSV/JSON 正式流式原子导出引擎 | `已完成` | 2026-12-27 | `runtime/src/transfer/export.rs`、`CoreEngineFacade` 预览/导出/任务集成（`4cc3cd4`） | 47/47 Rust 单测全绿（含公式防注入不误伤负数、大整数保真、`ENOSPC` 目标文件 SHA-256 不变） | 100 万行正式压测归入 `M3-10` 人工实测 |
+| `M3-06` | FFI 边界 | `tableray_ffi_v1` M3 增量契约与 Swift `EngineClientM3` | `已完成` | 2026-12-27 | `ffi/src/m3_types.rs`、`TableRayBridge`、`Services/Engine{ModelsM3,ClientM3,ClientM3Mapping}.swift`（`954307d`） | `./scripts/gen-bindings.sh --check` 零漂移、`check-boundaries.sh` 全绿、`swiftlint --strict` 0 违例 | 无 |
+| `M3-07` | `T02c` | `DataGrid` 本地暂存编辑、三元标记、越界粘贴与草稿关闭保护 | `已完成` | 2026-12-27 | `TableEditDraftStore`、`TablePasteAnalyzer`、`PastePreviewSheet`、`CellEditSheet`、`TableDraftOverlayViews`、`TableBottomFooterView` `+ 新增行`（`dfaff60`, `7cd5f81`） | `swift test` 41/41 通过、`S4` 200 列滚动 `P95=2.35ms <= 20ms`、`swiftlint --strict` 0/93 违例 | 实机桌面交互待人工验收 |
+| `M3-08` | `T02d` | 变更审查、`Protected` 二次核对与三值并发冲突面板 | `已完成` | 2026-12-27 | `EditReviewSheet`、`ConflictResolutionSheet`、`TableCommittedReadbackFailedBanner`、`ConnectedWorkspaceController+Edit`（`dfaff60`, `7cd5f81`） | `M3EditAndExportTests` + `./scripts/check.sh` + `./scripts/build-macos.sh` 全绿 | 实机双库 GUI 流程待人工验收 |
+| `M3-09` | `T06b` | 导出面板、统一任务中心、待核实核验弹窗与菜单栏联动 | `已完成` | 2026-12-27 | `TransferTasks/{ExportSheetView,TaskCenterView,VerificationProbeSheet}.swift`、`ConnectedWorkspaceController+Tasks`、`StatusBarController` 联动（`7cd5f81`） | `M3EditAndExportTests` + `./scripts/check.sh` + `./scripts/build-macos.sh` 全绿 | 实机导出取消与菜单栏联动待人工验收 |
+| `M3-10` | `T02/T06` | 双库端到端回归与 100 万行流式导出正式内存压测 | `部分完成（待 Release 与百万行压测）` | 2026-12-27 | `./scripts/check.sh`、`./scripts/test-dbs.sh --all`、`./scripts/build-macos.sh`（Debug）全绿 | 双库 `--all`（`S3a/S3b/D02/D04/M2/D07`）全部通过；Debug `.app` 构建与签名通过 | `./scripts/bench-results.sh` 百万行导出实测与 `--release` 构建待人工验收期补跑 |
+| `M3-11` | `R2` 评审 | `R2 · 编辑` 视觉/安全理解评审与人工验收手册 | `待人工桌面验收` | — | 已产出可执行人工验收手册 [docs/acceptance/M3-manual-acceptance.md](acceptance/M3-manual-acceptance.md) | 自动化门禁全绿；实体桌面 6 状态 × 3 断点截图与安全理解三问待人工执行并签收 | 需人类在 macOS 桌面操作实测 |
 
 ### 7.2 核心指标与验收实测汇总（执行期回填）
 
 | 验收项 | 目标标准 | MySQL 8.4.4 实测 | PostgreSQL 17.2 实测 | macOS 实机实测 | 结论 |
 |---|---|---|---|---|---|
-| 跨字段并发冲突与整批回滚（`ADR-0001`） | 零部分写入；三值 `ConflictRecord` 准确；保留本地草稿 | — | — | — | `未验证` |
-| 已删行冲突（`RowAlreadyDeleted`） | 精准识别并回滚整批，不误报成功 | — | — | — | `未验证` |
-| `COMMIT` 转发前 / 应答前真实 `TCP RST` | 落盘 `Object` 级待核实项、硬阻断同表写入、只读核验准确、重启不重放 | — | — | — | `未验证` |
-| 手写 SQL 断线库级门控（`ADR-0002`） | 顶部常驻横幅 + 新写前二次知情确认 + 手动消警解锁 | — | — | — | `未验证` |
-| 已提交回读失败保护 | 仅开放重试刷新，严禁重提原 `plan_id`（DB 唯一索引兜底） | — | — | — | `未验证` |
-| 100 万行 × 256 B 流式导出内存与一致性 | 增量物理内存峰值 $\le 128\text{ MiB}$；行数/边界值/字段序 100% 一致 | — | — | — | `未验证` |
-| 导出取消与磁盘满（`ENOSPC`）原子保护 | 自动删除 `.tmp`，既有目标文件 SHA-256 零损毁 | — | — | — | `未验证` |
-| 200 列含草稿标记网格 60 Hz 滚动 | `P95 ≤ 20 ms`，无 `> 100 ms` 主线程停顿 | — | — | — | `未验证` |
-| 四项零缺陷红线（误写/精度/泄露/重放） | 四项均为 `0` | — | — | — | `未验证` |
+| 跨字段并发冲突与整批回滚（`ADR-0001`） | 零部分写入；三值 `ConflictRecord` 准确；保留本地草稿 | `D07-02 PASS` | `D07-02 PASS` | Swift 单元通过；GUI 待人工核验 | `引擎双库通过 / GUI 待人工验收` |
+| 已删行冲突（`RowAlreadyDeleted`） | 精准识别并回滚整批，不误报成功 | `D07-03 PASS` | `D07-03 PASS` | Swift 单元通过；GUI 待人工核验 | `引擎双库通过 / GUI 待人工验收` |
+| `COMMIT` 转发前 / 应答前真实 `TCP RST` | 落盘 `Object` 级待核实项、硬阻断同表写入、只读核验准确、重启不重放 | `D07-05 & D07-06 PASS` | `D07-05 & D07-06 PASS` | GUI 待人工核验 | `引擎双库通过 / GUI 待人工验收` |
+| 手写 SQL 断线库级门控（`ADR-0002`） | 顶部常驻横幅 + 新写前二次知情确认 + 手动消警解锁 | `D07-07 PASS` | `D07-07 PASS` | GUI 待人工核验 | `引擎双库通过 / GUI 待人工验收` |
+| 已提交回读失败保护 | 仅开放重试刷新，严禁重提原 `plan_id`（DB 唯一索引兜底） | `D07-01` + `V003` 唯一索引 PASS | `D07-01` + `V003` 唯一索引 PASS | `TableCommittedReadbackFailedBanner` 已接入 | `自动化通过 / GUI 待人工验收` |
+| 100 万行 × 256 B 流式导出内存与一致性 | 增量物理内存峰值 $\le 128\text{ MiB}$；行数/边界值/字段序 100% 一致 | 流式单测与 M1 基准通过；M3 正式 `bench-results.sh` 未补跑 | 流式单测与 M1 基准通过；M3 正式 `bench-results.sh` 未补跑 | 本地 CSV/JSON 原子导出单测通过 | `未验证（待补跑 bench-results.sh）` |
+| 导出取消与磁盘满（`ENOSPC`）原子保护 | 自动删除 `.tmp`，既有目标文件 SHA-256 零损毁 | Rust `ENOSPC` 模拟单测 PASS | Rust `ENOSPC` 模拟单测 PASS | GUI 取消导出待人工核验 | `自动化通过 / GUI 待人工验收` |
+| 200 列含草稿标记网格 60 Hz 滚动 | `P95 ≤ 20 ms`，无 `> 100 ms` 主线程停顿 | — | — | `S4` 实测 `P50=2.19ms, P95=2.35ms, Max=2.63ms` | `PASS` |
+| 四项零缺陷红线（误写/精度/泄露/重放） | 四项均为 `0` | `0`（自动化实测） | `0`（自动化实测） | `0`（自动化 + SwiftLint 0 违例） | `自动化 0 缺陷 / 待人工终审` |
 
 ### 7.3 `R2 · 编辑` 视觉与安全理解评审记录（`M3-11` 填写）
 
 | 评审项 | 检查范围（`1440×900` / `1280×800` / `1024×700`，浅/深/高对比度） | 实测结果 | 截图索引 / 备注 |
 |---|---|---|---|
-| 6 大编辑界面状态 | 正常态 / 暂存修改 / 审查面板 / 三值并发冲突 / 已删行冲突 / 提交待核实（对象级+库级） | `未验证` | — |
-| 键盘与 IME 路径 | `Tab` / `Esc` 逐层退出 / `⌘Z` / `⌘⇧P` / `⌘S` 不提交 / 中文 IME 选词 / VoiceOver | `未验证` | — |
-| 安全理解三问 | 明确区分「仅在本地暂存」「已写入目标库」「下一步能否安全重试」（零误判） | `未验证` | — |
+| 6 大编辑界面状态 | 正常态 / 暂存修改 / 审查面板 / 三值并发冲突 / 已删行冲突 / 提交待核实（对象级+库级） | `待人工桌面验收` | 按 [docs/acceptance/M3-manual-acceptance.md](acceptance/M3-manual-acceptance.md) §5 逐项核验 |
+| 键盘与 IME 路径 | `Tab` / `Esc` 逐层退出 / `⌘Z` / `⌘⇧P` / `⌘S` 不提交 / 中文 IME 选词 / VoiceOver | `自动化部分通过 / 桌面待人工验收` | `S6` IME 单测与 `swiftlint` `no_cmd_s_for_db_commit` 已过；VoiceOver 待人工实测 |
+| 安全理解三问 | 明确区分「仅在本地暂存」「已写入目标库」「下一步能否安全重试」（零误判） | `待人工桌面验收` | 见 [docs/acceptance/M3-manual-acceptance.md](acceptance/M3-manual-acceptance.md) §5.D3 |
 
 ### 7.4 M4 交接预留项（`M3-11` 复盘时锁定）
 
