@@ -3,11 +3,14 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use tableray_domain::{
-    BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome, ColumnMeta,
-    DatabaseDriver, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
-    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, RowIdentity, SafetyProfile,
-    SessionConnectRequest, SessionGeneration, SessionPurpose, StreamFinishSummary, TlsPolicy,
-    TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
+    BatchFlow, BatchLimits, BatchSink, BoxFuture, BrowsePageResult, BrowseSpec,
+    CancelDispatchOutcome, CapabilityMatrix, ColumnMeta, ConnectionId, DatabaseDriver,
+    DatabaseEntry, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
+    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
+    ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile, SchemaNamespaceEntry,
+    SessionConnectRequest, SessionGeneration, SessionPurpose, SqlStatementSpan,
+    StreamFinishSummary, TableKeyInfo, TlsPolicy, TransactionState, TypedBatch, TypedRow,
+    TypedValue, validate_sql_identifier,
 };
 use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
 use tokio::task::JoinHandle;
@@ -75,6 +78,9 @@ pub struct PostgresSession {
     client: Client,
     conn_task: JoinHandle<()>,
     backend_pid: i32,
+    account_context: String,
+    current_database: String,
+    current_search_path: Option<String>,
     session_gen: SessionGeneration,
     purpose: SessionPurpose,
     session_tz: String,
@@ -153,12 +159,19 @@ impl PostgresSession {
             }
         };
 
+        let account_context = format!("{}@{}:{}", params.user, params.host, params.port);
+        let current_database = params.database.clone();
+
         let meta_row = client
-            .query_one("SELECT pg_backend_pid(), current_setting('TimeZone')", &[])
+            .query_one(
+                "SELECT pg_backend_pid(), current_setting('TimeZone'), current_setting('search_path')",
+                &[],
+            )
             .await
             .map_err(|err| map_pg_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
         let backend_pid: i32 = meta_row.get(0);
         let session_tz: String = meta_row.get(1);
+        let current_search_path: String = meta_row.get(2);
 
         if params.safety_profile == SafetyProfile::ReadOnlyGuard
             && purpose != SessionPurpose::Control
@@ -197,6 +210,9 @@ impl PostgresSession {
             client,
             conn_task,
             backend_pid,
+            account_context,
+            current_database,
+            current_search_path: Some(current_search_path),
             session_gen,
             purpose,
             session_tz,
@@ -361,8 +377,126 @@ impl DriverSession for PostgresSession {
         self.tx_state
     }
 
+    fn current_database(&self) -> Option<String> {
+        Some(self.current_database.clone())
+    }
+
+    fn current_search_path(&self) -> Option<String> {
+        self.current_search_path.clone()
+    }
+
     fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle> {
         Arc::new(self.cancel_handle()) as Arc<dyn DriverCancelHandle>
+    }
+
+    fn inspect_capabilities<'a>(
+        &'a mut self,
+    ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>> {
+        Box::pin(async move {
+            crate::metadata::inspect_capabilities(&self.client, self.safety_profile).await
+        })
+    }
+
+    fn list_databases<'a>(&'a mut self) -> BoxFuture<'a, Result<Vec<DatabaseEntry>, EngineError>> {
+        Box::pin(async move { crate::metadata::list_databases(&self.client).await })
+    }
+
+    fn list_schemas<'a>(
+        &'a mut self,
+        _database: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<SchemaNamespaceEntry>, EngineError>> {
+        Box::pin(async move { crate::metadata::list_schemas(&self.client).await })
+    }
+
+    fn list_objects<'a>(
+        &'a mut self,
+        connection_id: &'a ConnectionId,
+        config_revision: u64,
+        database: &'a str,
+        schema: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, EngineError>> {
+        Box::pin(async move {
+            let schema_name = schema.unwrap_or("public");
+            crate::metadata::list_objects(
+                &self.client,
+                connection_id,
+                config_revision,
+                &self.account_context,
+                database,
+                schema_name,
+            )
+            .await
+        })
+    }
+
+    fn describe_table_keys<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<TableKeyInfo, EngineError>> {
+        Box::pin(async move { crate::metadata::describe_table_keys(&self.client, target).await })
+    }
+
+    fn browse_table<'a>(
+        &'a mut self,
+        spec: &'a BrowseSpec,
+        key_info: &'a TableKeyInfo,
+        preview_threshold: usize,
+    ) -> BoxFuture<'a, Result<BrowsePageResult, EngineError>> {
+        Box::pin(async move {
+            crate::metadata::browse_table(
+                &self.client,
+                &self.session_tz,
+                spec,
+                key_info,
+                preview_threshold,
+            )
+            .await
+        })
+    }
+
+    fn execute_statements_multi<'a>(
+        &'a mut self,
+        statements: &'a [SqlStatementSpan],
+        row_cap: Option<u64>,
+        preview_threshold: usize,
+    ) -> BoxFuture<'a, Result<MultiResultExecutionReport, EngineError>> {
+        Box::pin(async move {
+            crate::metadata::execute_statements_multi(
+                &self.client,
+                &self.session_tz,
+                statements,
+                row_cap,
+                preview_threshold,
+                &mut self.tx_state,
+                &mut self.protocol_dirty,
+                &self.current_database,
+                &mut self.current_search_path,
+            )
+            .await
+        })
+    }
+
+    fn commit_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>> {
+        Box::pin(async move {
+            self.client.batch_execute("COMMIT").await.map_err(|err| {
+                let mapped = map_pg_error(&err, ExecutionPhase::Commit, KnownEffect::Unknown);
+                crate::metadata::update_pg_tx_state_on_error(&mut self.tx_state, &mapped);
+                mapped
+            })?;
+            self.tx_state = TransactionState::AutoCommit;
+            Ok(self.tx_state)
+        })
+    }
+
+    fn rollback_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>> {
+        Box::pin(async move {
+            self.client
+                .batch_execute("ROLLBACK")
+                .await
+                .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
+            self.tx_state = TransactionState::AutoCommit;
+            Ok(self.tx_state)
+        })
     }
 
     fn execute_streaming<'a>(
@@ -678,14 +812,14 @@ impl DriverCancelHandle for PostgresCancelHandle {
     }
 }
 
-enum PgParamValue {
+pub(crate) enum PgParamValue {
     Int64(i64),
     Text(String),
     Bytes(Vec<u8>),
 }
 
 impl PgParamValue {
-    fn as_to_sql(&self) -> &(dyn ToSql + Sync) {
+    pub(crate) fn as_to_sql(&self) -> &(dyn ToSql + Sync) {
         match self {
             Self::Int64(v) => v,
             Self::Text(v) => v,
@@ -694,11 +828,13 @@ impl PgParamValue {
     }
 }
 
-fn quote_pg_ident(ident: &str) -> String {
+pub(crate) fn quote_pg_ident(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 
-fn typed_value_to_pg_param(val: &TypedValue) -> Result<(&'static str, PgParamValue), EngineError> {
+pub(crate) fn typed_value_to_pg_param(
+    val: &TypedValue,
+) -> Result<(&'static str, PgParamValue), EngineError> {
     match val {
         TypedValue::Int64(v) => Ok(("", PgParamValue::Int64(*v))),
         TypedValue::UInt64(v) => {
@@ -738,7 +874,7 @@ fn connect_timeout_err() -> EngineError {
     )
 }
 
-fn map_pg_error(
+pub(crate) fn map_pg_error(
     err: &tokio_postgres::Error,
     phase: ExecutionPhase,
     known_effect: KnownEffect,

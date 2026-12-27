@@ -524,9 +524,9 @@ pub enum PaginationStability {
 |---|---|---|---|---|---|---|---|
 | `M2-00` | `S6` | TextKit 2 + 中文 IME + 后台 Tree-sitter 高亮尖刺 | `已完成` | `2026-12-27` | `SqlSyntaxHighlighter`、`SqlEditorTextView`、`S6SqlEditorTests`、[ADR-0010](adr/0010-textkit2-sql-editor-and-treesitter-highlighting.md) | Release 10,001 行编辑 `P95 = 1.05 ms`、高亮 `P95 = 3.99 ms`，IME/Undo 4/4 全绿，`swiftlint --strict` 0 违例 | 无 |
 | `M2-01` | 存储地基 | 本地 SQLite 单写存储与 `V001__init.sql` 9 表迁移 | `已完成` | `2026-12-27` | `runtime::storage`、`V001__init.sql`、`rusqlite 0.44`、`ctutils 0.4.9` | `cargo-deny` 零豁免全绿（`advisories/bans/licenses/sources ok`）、`check-boundaries.sh` 全绿、单测覆盖 9 表/`0600`/降级拒写/修订号/历史门控/待核实 | 无 |
-| `M2-02` | `T01a` | `ConnectionProfile` 修订、五态能力矩阵与无密码清单 | `待开始` | — | `domain::connection`、`runtime::connection`、UniFFI 刷新 | — | 依赖 `M2-01` |
+| `M2-02` | `T01a` | `ConnectionProfile` 修订、五态能力矩阵与无密码清单 | `已完成` | `2026-12-27` | `domain::connection`/`capability`、`runtime::connection`、`mysql`/`postgres` 能力探测 | `cargo clippy -D warnings`、`check-boundaries.sh`、无密码脱敏导入导出单测通过（双库实测于 `M2-09` 合并验证） | 无 |
 | `M2-03` | `T01b` | `KeychainStore`、欢迎首屏与连接中心 UI | `待开始` | — | `KeychainStore`、`ConnectionCenter/` | — | 依赖 `M2-02` |
-| `M2-04` | `T01c` | 双引擎元数据延迟采集与稳定键 `BrowseSpec` 分页 | `待开始` | — | `mysql`/`postgres` 元数据、`runtime::grid::browse`、`fixtures/m2/` | — | 依赖 `M2-02` |
+| `M2-04` | `T01c` | 双引擎元数据延迟采集与稳定键 `BrowseSpec` 分页 | `已完成` | `2026-12-27` | `domain::metadata`、`mysql`/`postgres` 元数据与稳定键分页、`fixtures/m2/`、`dev-dbs.sh` | Rust 31 项单测与 7-crate DAG 守卫全绿（双库实测于 `M2-09` 合并验证） | 无 |
 | `M2-05` | `T01d` | `NSOutlineView` 对象树、多标签工作区与分页网格 UI | `待开始` | — | `ObjectBrowser/`、`WorkspaceStore`、`DataGrid` 分页复制 | — | 依赖 `M2-03`, `M2-04` |
 | `M2-06` | `T03a` | 纯 Rust 双引擎确定性 SQL 词法切分器 | `已完成` | `2026-12-27` | `tableray-domain::sql_lexer` | `cargo test -p tableray-domain` 15/15 通过（含 MySQL 转义/反引号/`#`、PG `$$`/嵌套注释、`DO $$ BEGIN`、`DELIMITER`/`\dt` 拒认、未闭合停拆、UTF-8 多字节选区） | 无 |
 | `M2-07` | `T03b` | 多结果集、四态事务追踪（PG 中止态）与断线库级待核实 | `待开始` | — | `runtime::session`、双驱动多结果集/事务、UniFFI 刷新 | — | 依赖 `M2-04`, `M2-06` |

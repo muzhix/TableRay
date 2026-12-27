@@ -3,6 +3,7 @@
 //! Boundary: `CLOSED` crate. May only depend on `tableray-domain` and `tableray-transport`.
 
 pub(crate) mod decode;
+pub(crate) mod metadata;
 pub(crate) mod session;
 
 use std::sync::Arc;

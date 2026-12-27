@@ -66,6 +66,7 @@ cmd_up() {
       -v "$CERT_DIR:/certs:ro" \
       -v "$REPO_ROOT/fixtures/m0/mysql-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro" \
       -v "$REPO_ROOT/fixtures/m1/mysql-init.sql:/docker-entrypoint-initdb.d/02-m1-init.sql:ro" \
+      -v "$REPO_ROOT/fixtures/m2/mysql-init.sql:/docker-entrypoint-initdb.d/03-m2-init.sql:ro" \
       "$MYSQL_IMAGE" \
       --ssl-ca=/certs/ca.crt \
       --ssl-cert=/certs/server.crt \
@@ -88,6 +89,7 @@ cmd_up() {
       -v "$CERT_DIR:/certs-ro:ro" \
       -v "$REPO_ROOT/fixtures/m0/postgres-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro" \
       -v "$REPO_ROOT/fixtures/m1/postgres-init.sql:/docker-entrypoint-initdb.d/02-m1-init.sql:ro" \
+      -v "$REPO_ROOT/fixtures/m2/postgres-init.sql:/docker-entrypoint-initdb.d/03-m2-init.sql:ro" \
       "$PG_IMAGE" \
       bash -c '
         mkdir -p /var/lib/postgresql/certs &&

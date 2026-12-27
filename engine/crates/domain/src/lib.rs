@@ -7,6 +7,7 @@ pub(crate) mod capability;
 pub(crate) mod connection;
 pub(crate) mod error;
 pub(crate) mod identity;
+pub(crate) mod metadata;
 pub(crate) mod session;
 pub(crate) mod spi;
 pub(crate) mod sql_lexer;
@@ -22,6 +23,11 @@ pub use error::{EngineError, ErrorCategory, ExecutionPhase, KnownEffect};
 pub use identity::{
     CapabilityLevel, ConnectionId, Dialect, EphemeralCredential, ObjectIdentity, ObjectType,
     SafetyProfile, SessionGeneration, TlsPolicy,
+};
+pub use metadata::{
+    BrowsePageResult, BrowseSpec, DatabaseEntry, FilterCondition, FilterOperator,
+    MultiResultExecutionReport, ObjectSummary, PaginationStability, ResultSetSummary,
+    SchemaNamespaceEntry, ServerWarning, SortSpec, TableKeyInfo,
 };
 pub use session::{DriverDescriptor, RunEvent, RunState, SessionPurpose, TransactionState};
 pub use spi::{

@@ -3,13 +3,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tableray_domain::{
-    BatchLimits, CancelDispatchOutcome, DatabaseDriver, Dialect, DriverSession, EngineError,
-    ErrorCategory, ExecutionPhase, KnownEffect, RowIdentity, RunState, SessionConnectRequest,
-    SessionGeneration, SessionPurpose, TypedBatch, TypedValue,
+    BatchLimits, BrowsePageResult, BrowseSpec, CancelDispatchOutcome, CapabilityMatrix,
+    ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES, DatabaseDriver, DatabaseEntry, Dialect,
+    DriverSession, EngineError, ErrorCategory, ExecutionPhase, KnownEffect,
+    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowIdentity, RunState,
+    SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
+    SqlStatementSpan, TableKeyInfo, TransactionState, TypedBatch, TypedValue, VerificationScope,
+    VerificationSourceKind,
 };
 use tokio::sync::{mpsc, oneshot};
 
 use crate::query::{BoundedChannelSink, LiveRunState, RunHandle, RunRegistry};
+use crate::storage::LocalStore;
 
 /// Handle returned when a physical database session is opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +43,20 @@ pub struct CloseOutcome {
     pub closed: bool,
 }
 
+/// Live status snapshot of a physical session (`Query` / `Browse` / `Metadata`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionStatusSnapshot {
+    pub session_id: u64,
+    pub session_gen: SessionGeneration,
+    pub dialect: Dialect,
+    pub purpose: SessionPurpose,
+    pub transaction_state: TransactionState,
+    pub current_database: Option<String>,
+    pub current_search_path: Option<String>,
+    pub session_tz: String,
+    pub disconnected_transaction_lost: bool,
+}
+
 enum SessionCommand {
     ExecuteQuery {
         sql: String,
@@ -50,6 +69,45 @@ enum SessionCommand {
         column_name: String,
         max_bytes: usize,
         reply: oneshot::Sender<Result<TypedValue, EngineError>>,
+    },
+    InspectCapabilities {
+        reply: oneshot::Sender<Result<CapabilityMatrix, EngineError>>,
+    },
+    ListDatabases {
+        reply: oneshot::Sender<Result<Vec<DatabaseEntry>, EngineError>>,
+    },
+    ListSchemas {
+        database: String,
+        reply: oneshot::Sender<Result<Vec<SchemaNamespaceEntry>, EngineError>>,
+    },
+    ListObjects {
+        connection_id: ConnectionId,
+        config_revision: u64,
+        database: String,
+        schema: Option<String>,
+        reply: oneshot::Sender<Result<Vec<ObjectSummary>, EngineError>>,
+    },
+    DescribeTableKeys {
+        target: ObjectIdentity,
+        reply: oneshot::Sender<Result<TableKeyInfo, EngineError>>,
+    },
+    BrowseTable {
+        spec: BrowseSpec,
+        reply: oneshot::Sender<Result<BrowsePageResult, EngineError>>,
+    },
+    ExecuteSqlMulti {
+        statements: Vec<SqlStatementSpan>,
+        row_cap: Option<u64>,
+        reply: oneshot::Sender<Result<MultiResultExecutionReport, EngineError>>,
+    },
+    CommitTx {
+        reply: oneshot::Sender<Result<TransactionState, EngineError>>,
+    },
+    RollbackTx {
+        reply: oneshot::Sender<Result<TransactionState, EngineError>>,
+    },
+    GetStatus {
+        reply: oneshot::Sender<SessionStatusSnapshot>,
     },
     Close {
         reply: oneshot::Sender<Result<(), EngineError>>,
@@ -70,6 +128,7 @@ struct SessionSlot {
 /// each driven by a strictly serial Tokio `SessionActor`.
 pub struct SessionRegistry {
     drivers: HashMap<Dialect, Arc<dyn DatabaseDriver>>,
+    store: Arc<LocalStore>,
     next_session_id: AtomicU64,
     sessions: Mutex<HashMap<u64, Arc<SessionSlot>>>,
     runs: Arc<RunRegistry>,
@@ -80,6 +139,7 @@ impl SessionRegistry {
     #[must_use]
     pub fn new(
         drivers: Vec<Arc<dyn DatabaseDriver>>,
+        store: Arc<LocalStore>,
         runs: Arc<RunRegistry>,
         max_inflight_batches: usize,
     ) -> Self {
@@ -89,11 +149,17 @@ impl SessionRegistry {
         }
         Self {
             drivers: map,
+            store,
             next_session_id: AtomicU64::new(1),
             sessions: Mutex::new(HashMap::new()),
             runs,
             max_inflight_batches: max_inflight_batches.max(1),
         }
+    }
+
+    #[must_use]
+    pub fn drivers_map(&self) -> &HashMap<Dialect, Arc<dyn DatabaseDriver>> {
+        &self.drivers
     }
 
     pub async fn open_session(
@@ -144,6 +210,7 @@ impl SessionRegistry {
         tokio::spawn(run_session_actor(
             session_id,
             driver,
+            Arc::clone(&self.store),
             connect_template,
             Some(physical),
             current_gen,
@@ -365,6 +432,165 @@ impl SessionRegistry {
         })?
     }
 
+    pub async fn inspect_capabilities(
+        &self,
+        session_id: u64,
+    ) -> Result<CapabilityMatrix, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::InspectCapabilities { reply: reply_tx })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn list_databases(&self, session_id: u64) -> Result<Vec<DatabaseEntry>, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::ListDatabases { reply: reply_tx })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn list_schemas(
+        &self,
+        session_id: u64,
+        database: String,
+    ) -> Result<Vec<SchemaNamespaceEntry>, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::ListSchemas {
+                database,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn list_objects(
+        &self,
+        session_id: u64,
+        connection_id: ConnectionId,
+        config_revision: u64,
+        database: String,
+        schema: Option<String>,
+    ) -> Result<Vec<ObjectSummary>, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::ListObjects {
+                connection_id,
+                config_revision,
+                database,
+                schema,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn describe_table_keys(
+        &self,
+        session_id: u64,
+        target: ObjectIdentity,
+    ) -> Result<TableKeyInfo, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::DescribeTableKeys {
+                target,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn browse_table(
+        &self,
+        session_id: u64,
+        spec: BrowseSpec,
+    ) -> Result<BrowsePageResult, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::BrowseTable {
+                spec,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn execute_sql_multi(
+        &self,
+        session_id: u64,
+        statements: Vec<SqlStatementSpan>,
+        row_cap: Option<u64>,
+    ) -> Result<MultiResultExecutionReport, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        if slot.dispatch_frozen.load(Ordering::SeqCst) {
+            return Err(EngineError::new(
+                ErrorCategory::Cancelled,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                true,
+                "会话正在完成取消清理，请稍后再运行下一条 SQL。",
+                "等待原查询达到终态后重试。",
+            ));
+        }
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::ExecuteSqlMulti {
+                statements,
+                row_cap,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn commit_tx(&self, session_id: u64) -> Result<TransactionState, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::CommitTx { reply: reply_tx })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn rollback_tx(&self, session_id: u64) -> Result<TransactionState, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::RollbackTx { reply: reply_tx })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
+    pub async fn session_status(
+        &self,
+        session_id: u64,
+    ) -> Result<SessionStatusSnapshot, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::GetStatus { reply: reply_tx })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())
+    }
+
     pub async fn close_session(&self, session_id: u64) -> Result<CloseOutcome, EngineError> {
         let slot = {
             let mut guard = self.sessions.lock().expect("sessions lock");
@@ -440,6 +666,7 @@ impl SessionRegistry {
 async fn run_session_actor(
     session_id: u64,
     driver: Arc<dyn DatabaseDriver>,
+    store: Arc<LocalStore>,
     connect_template: SessionConnectRequest,
     mut physical: Option<Box<dyn DriverSession>>,
     current_gen: Arc<AtomicU64>,
@@ -448,6 +675,7 @@ async fn run_session_actor(
     active_run: Arc<Mutex<Option<Arc<LiveRunState>>>>,
     mut cmd_rx: mpsc::Receiver<SessionCommand>,
 ) {
+    let mut disconnected_tx_lost = false;
     while let Some(cmd) = cmd_rx.recv().await {
         match cmd {
             SessionCommand::ExecuteQuery {
@@ -583,6 +811,252 @@ async fn run_session_actor(
                     .await;
                 let _ = reply.send(res);
             }
+            SessionCommand::InspectCapabilities { reply } => {
+                let res = match ensure_connected(
+                    &driver,
+                    &connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                )
+                .await
+                {
+                    Ok(sess) => sess.inspect_capabilities().await,
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::ListDatabases { reply } => {
+                let res = match ensure_connected(
+                    &driver,
+                    &connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                )
+                .await
+                {
+                    Ok(sess) => sess.list_databases().await,
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::ListSchemas { database, reply } => {
+                let res = match ensure_connected(
+                    &driver,
+                    &connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                )
+                .await
+                {
+                    Ok(sess) => sess.list_schemas(&database).await,
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::ListObjects {
+                connection_id,
+                config_revision,
+                database,
+                schema,
+                reply,
+            } => {
+                let res = match ensure_connected(
+                    &driver,
+                    &connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                )
+                .await
+                {
+                    Ok(sess) => {
+                        sess.list_objects(
+                            &connection_id,
+                            config_revision,
+                            &database,
+                            schema.as_deref(),
+                        )
+                        .await
+                    }
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::DescribeTableKeys { target, reply } => {
+                let res = match ensure_connected(
+                    &driver,
+                    &connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                )
+                .await
+                {
+                    Ok(sess) => sess.describe_table_keys(&target).await,
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::BrowseTable { spec, reply } => {
+                let res = match ensure_connected(
+                    &driver,
+                    &connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                )
+                .await
+                {
+                    Ok(sess) => match sess.describe_table_keys(&spec.target).await {
+                        Ok(key_info) => {
+                            sess.browse_table(&spec, &key_info, DEFAULT_PREVIEW_THRESHOLD_BYTES)
+                                .await
+                        }
+                        Err(err) => Err(err),
+                    },
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::ExecuteSqlMulti {
+                statements,
+                row_cap,
+                reply,
+            } => {
+                let res = match ensure_connected(
+                    &driver,
+                    &connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                )
+                .await
+                {
+                    Ok(sess) => {
+                        let was_in_tx = matches!(
+                            sess.transaction_state(),
+                            TransactionState::InTransaction
+                                | TransactionState::InTransactionAborted
+                        );
+                        let combined_sql = statements
+                            .iter()
+                            .map(|s| s.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(";\n");
+                        let mut report_res = sess
+                            .execute_statements_multi(
+                                &statements,
+                                row_cap,
+                                DEFAULT_PREVIEW_THRESHOLD_BYTES,
+                            )
+                            .await;
+                        if let Ok(ref mut report) = report_res {
+                            let active_db = report
+                                .current_database
+                                .clone()
+                                .or_else(|| connect_template.database.clone())
+                                .unwrap_or_default();
+                            if report.disconnected_unknown
+                                || (was_in_tx
+                                    && report
+                                        .error
+                                        .as_ref()
+                                        .is_some_and(|e| e.category == ErrorCategory::Network))
+                            {
+                                disconnected_tx_lost = was_in_tx;
+                                if let Some(old) = physical.take() {
+                                    let _ = old.close().await;
+                                }
+                                let summary_json = serde_json::json!({
+                                    "schema_v": 1,
+                                    "session_id": session_id,
+                                    "sql_preview": combined_sql.chars().take(160).collect::<String>(),
+                                    "note": "手写 SQL 执行或活动事务期间连接断开，结果待核实"
+                                })
+                                .to_string();
+                                if let Ok(item) = store.create_verification_item(
+                                    VerificationSourceKind::QueryRun,
+                                    format!(
+                                        "sess_{session_id}_gen_{}",
+                                        current_gen.load(Ordering::SeqCst)
+                                    ),
+                                    VerificationScope::Database {
+                                        connection_id: connect_template.connection_id.clone(),
+                                        database: active_db.clone(),
+                                    },
+                                    summary_json,
+                                ) {
+                                    report.created_verification_id = Some(item.verification_id);
+                                }
+                            }
+
+                            let status_str = if report.created_verification_id.is_some() {
+                                "unknown_after_disconnect"
+                            } else if report.error.is_some() {
+                                "failed"
+                            } else {
+                                "completed"
+                            };
+                            let _ = store.record_query_history(
+                                connect_template.safety_profile,
+                                connect_template.connection_id.clone(),
+                                active_db,
+                                combined_sql,
+                                status_str.to_owned(),
+                                report.duration_ms,
+                            );
+                        }
+                        report_res
+                    }
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::CommitTx { reply } => {
+                let res = match physical.as_mut() {
+                    Some(sess) => sess.commit_tx().await,
+                    None => Err(disconnected_tx_lost_err()),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::RollbackTx { reply } => {
+                let res = match physical.as_mut() {
+                    Some(sess) => sess.rollback_tx().await,
+                    None => Err(disconnected_tx_lost_err()),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::GetStatus { reply } => {
+                let snapshot = if let Some(sess) = physical.as_ref() {
+                    SessionStatusSnapshot {
+                        session_id,
+                        session_gen: sess.session_gen(),
+                        dialect: sess.dialect(),
+                        purpose: sess.purpose(),
+                        transaction_state: sess.transaction_state(),
+                        current_database: sess.current_database(),
+                        current_search_path: sess.current_search_path(),
+                        session_tz: sess.session_tz().to_owned(),
+                        disconnected_transaction_lost: disconnected_tx_lost,
+                    }
+                } else {
+                    SessionStatusSnapshot {
+                        session_id,
+                        session_gen: SessionGeneration(current_gen.load(Ordering::SeqCst)),
+                        dialect: connect_template.dialect,
+                        purpose: connect_template.purpose,
+                        transaction_state: TransactionState::Unknown,
+                        current_database: connect_template.database.clone(),
+                        current_search_path: None,
+                        session_tz: String::new(),
+                        disconnected_transaction_lost: disconnected_tx_lost,
+                    }
+                };
+                let _ = reply.send(snapshot);
+            }
             SessionCommand::Close { reply } => {
                 let res = if let Some(s) = physical.take() {
                     s.close().await
@@ -612,4 +1086,55 @@ fn clear_run_guards(
     }
     busy.store(false, Ordering::SeqCst);
     dispatch_frozen.store(false, Ordering::SeqCst);
+}
+
+async fn ensure_connected<'a>(
+    driver: &Arc<dyn DatabaseDriver>,
+    connect_template: &SessionConnectRequest,
+    physical: &'a mut Option<Box<dyn DriverSession>>,
+    current_gen: &Arc<AtomicU64>,
+    disconnected_tx_lost: bool,
+) -> Result<&'a mut Box<dyn DriverSession>, EngineError> {
+    if disconnected_tx_lost {
+        return Err(disconnected_tx_lost_err());
+    }
+    if physical.is_none() {
+        let next_gen = SessionGeneration(current_gen.load(Ordering::SeqCst));
+        let sess = driver.connect(connect_template.clone(), next_gen).await?;
+        *physical = Some(sess);
+    }
+    Ok(physical.as_mut().expect("physical session initialized"))
+}
+
+fn closed_session_err() -> EngineError {
+    EngineError::new(
+        ErrorCategory::Network,
+        ExecutionPhase::Prepare,
+        KnownEffect::None,
+        false,
+        "会话已关闭或不可达。",
+        "请手动重新打开会话后重试。",
+    )
+}
+
+fn dropped_reply_err() -> EngineError {
+    EngineError::new(
+        ErrorCategory::Internal,
+        ExecutionPhase::Execute,
+        KnownEffect::Unknown,
+        false,
+        "会话执行通道意外中断。",
+        "请核对当前会话状态并手动重连。",
+    )
+}
+
+fn disconnected_tx_lost_err() -> EngineError {
+    EngineError::new(
+        ErrorCategory::Network,
+        ExecutionPhase::Execute,
+        KnownEffect::Unknown,
+        false,
+        "原连接在活动事务期间已断开（TransactionLost），服务端通常已回滚未提交事务，TableRay 绝不会自动重连掩盖。",
+        "请核实数据库状态后点击手动重连。",
+    )
 }

@@ -5,11 +5,14 @@ use futures_util::StreamExt;
 use mysql_async::prelude::*;
 use mysql_async::{Conn, OptsBuilder, Params, Row, SslOpts, Value};
 use tableray_domain::{
-    BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome, ColumnMeta,
-    DatabaseDriver, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
-    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, RowIdentity, SafetyProfile,
-    SessionConnectRequest, SessionGeneration, SessionPurpose, StreamFinishSummary, TlsPolicy,
-    TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
+    BatchFlow, BatchLimits, BatchSink, BoxFuture, BrowsePageResult, BrowseSpec,
+    CancelDispatchOutcome, CapabilityMatrix, ColumnMeta, ConnectionId, DatabaseDriver,
+    DatabaseEntry, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
+    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
+    ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile, SchemaNamespaceEntry,
+    SessionConnectRequest, SessionGeneration, SessionPurpose, SqlStatementSpan,
+    StreamFinishSummary, TableKeyInfo, TlsPolicy, TransactionState, TypedBatch, TypedRow,
+    TypedValue, validate_sql_identifier,
 };
 use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
 
@@ -138,13 +141,16 @@ impl DriverCancelHandle for MySqlCancelHandle {
 
 /// Isolated physical MySQL 8.4 session bound to a `SessionGeneration` and server `CONNECTION_ID()`.
 pub struct MySqlSession {
-    conn: Conn,
+    pub(crate) conn: Conn,
     connection_id: u64,
     server_uuid: String,
+    account_context: String,
+    current_database: Option<String>,
     session_gen: SessionGeneration,
     purpose: SessionPurpose,
     session_tz: String,
     safety_profile: SafetyProfile,
+    tx_state: TransactionState,
     protocol_dirty: bool,
     cancel_handle: Arc<MySqlCancelHandle>,
 }
@@ -235,6 +241,9 @@ impl MySqlSession {
             })?
             .map_err(|err| map_mysql_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
 
+        let account_context = format!("{}@{}:{}", params.user, params.host, params.port);
+        let initial_db = params.database.clone();
+
         let (connection_id, session_tz, server_uuid): (u64, String, String) = conn
             .query_first(
                 "SELECT CONNECTION_ID(), @@SESSION.time_zone, COALESCE(@@GLOBAL.server_uuid, '')",
@@ -296,10 +305,13 @@ impl MySqlSession {
             conn,
             connection_id,
             server_uuid,
+            account_context,
+            current_database: initial_db,
             session_gen,
             purpose,
             session_tz,
             safety_profile: params.safety_profile,
+            tx_state: TransactionState::AutoCommit,
             protocol_dirty: false,
             cancel_handle,
         })
@@ -435,11 +447,135 @@ impl DriverSession for MySqlSession {
     }
 
     fn transaction_state(&self) -> TransactionState {
-        TransactionState::AutoCommit
+        self.tx_state
+    }
+
+    fn current_database(&self) -> Option<String> {
+        self.current_database.clone()
+    }
+
+    fn current_search_path(&self) -> Option<String> {
+        None
     }
 
     fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle> {
         Arc::clone(&self.cancel_handle) as Arc<dyn DriverCancelHandle>
+    }
+
+    fn inspect_capabilities<'a>(
+        &'a mut self,
+    ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>> {
+        Box::pin(async move {
+            crate::metadata::inspect_capabilities(&mut self.conn, self.safety_profile).await
+        })
+    }
+
+    fn list_databases<'a>(&'a mut self) -> BoxFuture<'a, Result<Vec<DatabaseEntry>, EngineError>> {
+        Box::pin(async move { crate::metadata::list_databases(&mut self.conn).await })
+    }
+
+    fn list_schemas<'a>(
+        &'a mut self,
+        _database: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<SchemaNamespaceEntry>, EngineError>> {
+        Box::pin(async move { Ok(Vec::new()) })
+    }
+
+    fn list_objects<'a>(
+        &'a mut self,
+        connection_id: &'a ConnectionId,
+        config_revision: u64,
+        database: &'a str,
+        _schema: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, EngineError>> {
+        Box::pin(async move {
+            crate::metadata::list_objects(
+                &mut self.conn,
+                connection_id,
+                config_revision,
+                &self.account_context,
+                database,
+            )
+            .await
+        })
+    }
+
+    fn describe_table_keys<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<TableKeyInfo, EngineError>> {
+        Box::pin(async move { crate::metadata::describe_table_keys(&mut self.conn, target).await })
+    }
+
+    fn browse_table<'a>(
+        &'a mut self,
+        spec: &'a BrowseSpec,
+        key_info: &'a TableKeyInfo,
+        preview_threshold: usize,
+    ) -> BoxFuture<'a, Result<BrowsePageResult, EngineError>> {
+        Box::pin(async move {
+            crate::metadata::browse_table(
+                &mut self.conn,
+                &self.session_tz,
+                spec,
+                key_info,
+                preview_threshold,
+            )
+            .await
+        })
+    }
+
+    fn execute_statements_multi<'a>(
+        &'a mut self,
+        statements: &'a [SqlStatementSpan],
+        row_cap: Option<u64>,
+        preview_threshold: usize,
+    ) -> BoxFuture<'a, Result<MultiResultExecutionReport, EngineError>> {
+        Box::pin(async move {
+            let report = crate::metadata::execute_statements_multi(
+                &mut self.conn,
+                &self.session_tz,
+                statements,
+                row_cap,
+                preview_threshold,
+                &mut self.protocol_dirty,
+            )
+            .await?;
+            self.tx_state = report.transaction_state;
+            if let Some(ref db) = report.current_database {
+                self.current_database = Some(db.clone());
+            }
+            Ok(report)
+        })
+    }
+
+    fn commit_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>> {
+        Box::pin(async move {
+            self.conn.query_drop("COMMIT").await.map_err(|err| {
+                map_mysql_error(&err, ExecutionPhase::Commit, KnownEffect::Unknown)
+            })?;
+            let (db, state) = crate::metadata::query_mysql_db_and_tx_state(&mut self.conn).await;
+            if let Some(db) = db {
+                self.current_database = Some(db);
+            }
+            self.tx_state = state;
+            Ok(self.tx_state)
+        })
+    }
+
+    fn rollback_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>> {
+        Box::pin(async move {
+            self.conn
+                .query_drop("ROLLBACK")
+                .await
+                .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
+            let (db, state) = crate::metadata::query_mysql_db_and_tx_state(&mut self.conn).await;
+            if let Some(db) = db {
+                self.current_database = Some(db);
+            }
+            self.tx_state = state;
+            Ok(self.tx_state)
+        })
     }
 
     fn execute_streaming<'a>(
@@ -699,11 +835,11 @@ impl DriverSession for MySqlSession {
     }
 }
 
-fn quote_mysql_ident(ident: &str) -> String {
+pub(crate) fn quote_mysql_ident(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
 }
 
-fn typed_value_to_mysql_param(val: &TypedValue) -> Result<Value, EngineError> {
+pub(crate) fn typed_value_to_mysql_param(val: &TypedValue) -> Result<Value, EngineError> {
     match val {
         TypedValue::Int64(v) => Ok(Value::Int(*v)),
         TypedValue::UInt64(v) => Ok(Value::UInt(*v)),
@@ -726,7 +862,7 @@ fn typed_value_to_mysql_param(val: &TypedValue) -> Result<Value, EngineError> {
     }
 }
 
-fn map_mysql_error(
+pub(crate) fn map_mysql_error(
     err: &mysql_async::Error,
     phase: ExecutionPhase,
     known_effect: KnownEffect,

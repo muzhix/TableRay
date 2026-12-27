@@ -3,6 +3,7 @@
 //! Boundary: `CLOSED` crate. Must never depend on `tableray-mysql`,
 //! `tableray-postgres`, `tableray-transport`, or Apple platform frameworks.
 
+pub(crate) mod connection;
 pub(crate) mod query;
 pub(crate) mod session;
 pub(crate) mod storage;
@@ -16,9 +17,12 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use tableray_domain::{
-    BatchLimits, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DriverDescriptor, EngineError,
-    ErrorCategory, ExecutionPhase, KnownEffect, RowIdentity, RunEvent, SessionConnectRequest,
-    TypedBatch, TypedValue,
+    BatchLimits, BrowsePageResult, BrowseSpec, CapabilityMatrix, ConnectionId, ConnectionProfile,
+    ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DatabaseEntry, Dialect,
+    DriverDescriptor, EngineError, ErrorCategory, ExecScope, ExecutionPhase, KnownEffect,
+    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowIdentity, RunEvent,
+    SchemaNamespaceEntry, SessionConnectRequest, TableKeyInfo, TransactionState, TypedBatch,
+    TypedValue, split_sql_statements,
 };
 
 use crate::query::RunRegistry;
@@ -26,8 +30,9 @@ use crate::session::SessionRegistry;
 use crate::storage::LocalStore;
 use crate::synthetic_stream::SyntheticStreamRegistry;
 
+pub use connection::connect_request_from_profile;
 pub use query::RunHandle;
-pub use session::{CancelReceipt, CloseOutcome, SessionHandle};
+pub use session::{CancelReceipt, CloseOutcome, SessionHandle, SessionStatusSnapshot};
 pub use transfer::{ExportBenchSummary, write_csv_field_rfc4180};
 
 /// Explicit initialization configuration supplied by the host shell or headless runner.
@@ -153,8 +158,12 @@ impl CoreEngineFacade {
 
         let store = Arc::new(LocalStore::open(&config.data_dir)?);
         let runs = Arc::new(RunRegistry::new());
-        let sessions =
-            SessionRegistry::new(driver_impls, Arc::clone(&runs), config.max_inflight_batches);
+        let sessions = SessionRegistry::new(
+            driver_impls,
+            Arc::clone(&store),
+            Arc::clone(&runs),
+            config.max_inflight_batches,
+        );
 
         Ok(Self {
             config,
@@ -258,6 +267,107 @@ impl CoreEngineFacade {
     ) -> Result<tableray_domain::VerificationItem, EngineError> {
         self.store
             .clear_verification_manually(verification_id, reason)
+    }
+
+    // --- Connection Testing & Sanitized Portability (M2-02) ---
+
+    pub async fn test_connection(&self, req: SessionConnectRequest) -> ConnectionTestResult {
+        connection::test_connection(self.sessions.drivers_map(), req).await
+    }
+
+    pub fn export_profiles_sanitized(
+        &self,
+        selected_ids: &[ConnectionId],
+    ) -> Result<String, EngineError> {
+        connection::export_profiles_sanitized(&self.store, selected_ids)
+    }
+
+    pub fn import_profiles_sanitized(
+        &self,
+        json_payload: &str,
+    ) -> Result<Vec<ConnectionProfile>, EngineError> {
+        connection::import_profiles_sanitized(&self.store, json_payload)
+    }
+
+    // --- Lazy Dual-Engine Metadata & Stable-Key Pagination (M2-04) ---
+
+    pub async fn inspect_capabilities(
+        &self,
+        session_id: u64,
+    ) -> Result<CapabilityMatrix, EngineError> {
+        self.sessions.inspect_capabilities(session_id).await
+    }
+
+    pub async fn list_databases(&self, session_id: u64) -> Result<Vec<DatabaseEntry>, EngineError> {
+        self.sessions.list_databases(session_id).await
+    }
+
+    pub async fn list_schemas(
+        &self,
+        session_id: u64,
+        database: String,
+    ) -> Result<Vec<SchemaNamespaceEntry>, EngineError> {
+        self.sessions.list_schemas(session_id, database).await
+    }
+
+    pub async fn list_objects(
+        &self,
+        session_id: u64,
+        connection_id: ConnectionId,
+        config_revision: u64,
+        database: String,
+        schema: Option<String>,
+    ) -> Result<Vec<ObjectSummary>, EngineError> {
+        self.sessions
+            .list_objects(session_id, connection_id, config_revision, database, schema)
+            .await
+    }
+
+    pub async fn describe_table_keys(
+        &self,
+        session_id: u64,
+        target: ObjectIdentity,
+    ) -> Result<TableKeyInfo, EngineError> {
+        self.sessions.describe_table_keys(session_id, target).await
+    }
+
+    pub async fn browse_table(
+        &self,
+        session_id: u64,
+        spec: BrowseSpec,
+    ) -> Result<BrowsePageResult, EngineError> {
+        self.sessions.browse_table(session_id, spec).await
+    }
+
+    // --- Multi-Resultset SQL Execution & Explicit Transaction Control (M2-07) ---
+
+    pub async fn execute_sql_multi(
+        &self,
+        session_id: u64,
+        dialect: Dialect,
+        full_sql: &str,
+        scope: ExecScope,
+        row_cap: Option<u64>,
+    ) -> Result<MultiResultExecutionReport, EngineError> {
+        let statements = split_sql_statements(dialect, full_sql, scope)?;
+        self.sessions
+            .execute_sql_multi(session_id, statements, row_cap)
+            .await
+    }
+
+    pub async fn commit_tx(&self, session_id: u64) -> Result<TransactionState, EngineError> {
+        self.sessions.commit_tx(session_id).await
+    }
+
+    pub async fn rollback_tx(&self, session_id: u64) -> Result<TransactionState, EngineError> {
+        self.sessions.rollback_tx(session_id).await
+    }
+
+    pub async fn session_status(
+        &self,
+        session_id: u64,
+    ) -> Result<SessionStatusSnapshot, EngineError> {
+        self.sessions.session_status(session_id).await
     }
 
     // --- Live Dual-Engine Session & Streaming API (M1 D03 / D04) ---

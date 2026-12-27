@@ -5,9 +5,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES, Dialect, DriverDescriptor, EngineError,
-    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, ObjectIdentity, SafetyProfile,
-    SessionGeneration, SessionPurpose, TlsPolicy, TransactionState, TypedBatch, TypedValue,
+    BrowsePageResult, BrowseSpec, CapabilityMatrix, ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES,
+    DatabaseEntry, Dialect, DriverDescriptor, EngineError, EphemeralCredential, ErrorCategory,
+    ExecutionPhase, KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary,
+    SafetyProfile, SchemaNamespaceEntry, SessionGeneration, SessionPurpose, SqlStatementSpan,
+    TableKeyInfo, TlsPolicy, TransactionState, TypedBatch, TypedValue,
 };
 
 /// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
@@ -116,7 +118,61 @@ pub trait DriverSession: Send {
     fn session_tz(&self) -> &str;
     fn backend_id(&self) -> String;
     fn transaction_state(&self) -> TransactionState;
+    fn current_database(&self) -> Option<String>;
+    fn current_search_path(&self) -> Option<String>;
     fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle>;
+
+    /// Probes server version, account context, and five-state `CapabilityMatrix`.
+    fn inspect_capabilities<'a>(
+        &'a mut self,
+    ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>>;
+
+    /// Lazily lists visible databases / catalogs without traversing tables.
+    fn list_databases<'a>(&'a mut self) -> BoxFuture<'a, Result<Vec<DatabaseEntry>, EngineError>>;
+
+    /// Lazily lists schema namespaces inside a database (PostgreSQL only; MySQL returns empty).
+    fn list_schemas<'a>(
+        &'a mut self,
+        database: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<SchemaNamespaceEntry>, EngineError>>;
+
+    /// Lazily lists tables and views within a single database (+ optional schema namespace).
+    fn list_objects<'a>(
+        &'a mut self,
+        connection_id: &'a ConnectionId,
+        config_revision: u64,
+        database: &'a str,
+        schema: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, EngineError>>;
+
+    /// Inspects primary key columns, column metadata, and read-only structural flags for a table.
+    fn describe_table_keys<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<TableKeyInfo, EngineError>>;
+
+    /// Executes a parameterized, stable-key paginated table browse query (`BrowseSpec`).
+    fn browse_table<'a>(
+        &'a mut self,
+        spec: &'a BrowseSpec,
+        key_info: &'a TableKeyInfo,
+        preview_threshold: usize,
+    ) -> BoxFuture<'a, Result<BrowsePageResult, EngineError>>;
+
+    /// Executes one or more deterministically split SQL statements returning all result sets,
+    /// preserving earlier completed result sets on partial failure and tracking `TransactionState`.
+    fn execute_statements_multi<'a>(
+        &'a mut self,
+        statements: &'a [SqlStatementSpan],
+        row_cap: Option<u64>,
+        preview_threshold: usize,
+    ) -> BoxFuture<'a, Result<MultiResultExecutionReport, EngineError>>;
+
+    /// Explicitly commits the active transaction on this `Query` session.
+    fn commit_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>>;
+
+    /// Explicitly rolls back the active (or PG-aborted) transaction on this `Query` session.
+    fn rollback_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>>;
 
     /// Executes a read-only SQL query streaming bounded `TypedBatch` chunks into `sink`.
     fn execute_streaming<'a>(
