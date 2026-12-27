@@ -30,8 +30,8 @@
 
 ## 2. 桌面壳层依赖（macOS / SwiftPM）
 
-- M0 阶段尚未引入第三方 SwiftPM 依赖（仅本地 `TableRayBridge` 与 `TableRayApp` 包及系统 SwiftUI / AppKit / Security 框架）；
-- 待 M2 引入 Tree-sitter SQL 语法包（`S6`）时须在此处补充许可核对（仅接受 `MIT` / `Apache-2.0` / `BSD`）。
+- M0–M2 阶段桌面壳层保持零第三方 SwiftPM 外部依赖（仅本地 `TableRayBridge` 与 `TableRayApp` 包及系统 SwiftUI / AppKit / Security 框架）；
+- M2 尖刺 `S6`（[ADR-0010](../adr/0010-textkit2-sql-editor-and-treesitter-highlighting.md)）实测采用自研零依赖双引擎 UTF-16 后台词法高亮器（`DualDialectSqlTokenizer`），避免引入上游许可不明的第三方 SQL Tree-sitter 语法包，保持离线确定性构建与零 GPL/AGPL 风险。
 
 ## 3. 安全通告追踪项（`engine/deny.toml`）
 

@@ -38,4 +38,17 @@ public enum SemanticTokens {
         let base = NSFont.systemFont(ofSize: 12, weight: .medium)
         return NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
     }()
+
+    @MainActor public static func sqlEditorNSFont(size: CGFloat = 13) -> NSFont {
+        NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    @MainActor public static let sqlPlainNSColor: NSColor = .labelColor
+    @MainActor public static let sqlKeywordNSColor: NSColor = .systemBlue
+    @MainActor public static let sqlStringNSColor: NSColor = .systemRed
+    @MainActor public static let sqlDollarStringNSColor: NSColor = .systemPink
+    @MainActor public static let sqlIdentifierNSColor: NSColor = .systemTeal
+    @MainActor public static let sqlCommentNSColor: NSColor = .secondaryLabelColor
+    @MainActor public static let sqlNumberNSColor: NSColor = .systemPurple
+    @MainActor public static let sqlErrorNSColor: NSColor = .systemOrange
 }

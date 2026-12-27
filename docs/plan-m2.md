@@ -11,7 +11,7 @@
 | **依据文档** | [blueprint.md](../blueprint.md)（V1.2） · [DESIGN.md](../DESIGN.md)（V1.1） · [dev-landing.md](../dev-landing.md)（V1.2） · [GLOSSARY.md](../GLOSSARY.md) · [AGENTS.md](../AGENTS.md) · [plan-m1.md](plan-m1.md) · [D06.md](acceptance/D06.md) |
 | **关联 ADR** | [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) · [ADR-0006](adr/0006-uniffi-batch-encoding-and-polling.md) · [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md) · [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md) · [ADR-0009](adr/0009-nstableview-wide-grid-performance.md)（及本阶段首卡产出的 `ADR-0010`） |
 | **参考工时** | `90～150 h`（双引擎基线，按单人 + AI 协作口径估算） |
-| **阶段状态** | `规划就绪（待启动 M2-00 尖刺 S6）` |
+| **阶段状态** | `进行中（M2-00 尖刺 S6 已通过并落盘 ADR-0010）` |
 
 > 本文档受 [AGENTS.md](../AGENTS.md) 约束，既是 M2 的详细工程技术方案，也是本阶段的动态执行台账；每完成一张开发卡或尖刺，须在第 7 节原位更新完成状态、实测证据、验收文档链接与阻断项。
 
@@ -522,7 +522,7 @@ pub enum PaginationStability {
 
 | 卡号 | 映射需求 | 任务名称 | 状态 | 完成日期 | 关键产出 / 验收文档 | 实测命令与结果摘要 | 阻断项 / 备注 |
 |---|---|---|---|---|---|---|---|
-| `M2-00` | `S6` | TextKit 2 + 中文 IME + 后台 Tree-sitter 高亮尖刺 | `待开始` | — | `docs/adr/0010-textkit2-sql-editor-and-treesitter-highlighting.md` | — | M2 首个前置必过项 |
+| `M2-00` | `S6` | TextKit 2 + 中文 IME + 后台 Tree-sitter 高亮尖刺 | `已完成` | `2026-12-27` | `SqlSyntaxHighlighter`、`SqlEditorTextView`、`S6SqlEditorTests`、[ADR-0010](adr/0010-textkit2-sql-editor-and-treesitter-highlighting.md) | Release 10,001 行编辑 `P95 = 1.05 ms`、高亮 `P95 = 3.99 ms`，IME/Undo 4/4 全绿，`swiftlint --strict` 0 违例 | 无 |
 | `M2-01` | 存储地基 | 本地 SQLite 单写存储与 `V001__init.sql` 9 表迁移 | `待开始` | — | `runtime::storage`、`V001__init.sql` | — | 可与 `M2-00` 并行 |
 | `M2-02` | `T01a` | `ConnectionProfile` 修订、五态能力矩阵与无密码清单 | `待开始` | — | `domain::connection`、`runtime::connection`、UniFFI 刷新 | — | 依赖 `M2-01` |
 | `M2-03` | `T01b` | `KeychainStore`、欢迎首屏与连接中心 UI | `待开始` | — | `KeychainStore`、`ConnectionCenter/` | — | 依赖 `M2-02` |
@@ -538,7 +538,7 @@ pub enum PaginationStability {
 
 | 验收项 | 目标标准 | MySQL 8.4.4 实测 | PostgreSQL 17.2 实测 | macOS 实机实测 | 结论 |
 |---|---|---|---|---|---|
-| `S6` 10,000 行 SQL 键入 / 增量高亮延迟 | 键入 `P95 ≤ 16 ms`；高亮 `≤ 40 ms`；IME 零错乱 | — | — | `待测` | `未验证` |
+| `S6` 10,000 行 SQL 键入 / 增量高亮延迟 | 键入 `P95 ≤ 16 ms`；高亮 `≤ 40 ms`；IME 零错乱 | — | — | Release 编辑 `1.05 ms` / 高亮 `3.99 ms`，IME/Undo 全绿 | `通过` |
 | SQLite `V001` 单写、升级备份与高版本拒写 | 9 表全通；降级 100% 拒写；文件权限 `0600` | — | — | `待测` | `未验证` |
 | 两环境同名表（含 PG 多 Schema）10 次交替定位 | 10/10 零误选；同窗唯一标签不重复开表 | `待测` | `待测` | `待测` | `未验证` |
 | 大整数 / `NUMERIC` / 超长中文 JSON 精确复制 | 逐字 100% 一致，不复制截断省略预览 | `待测` | `待测` | `待测` | `未验证` |
