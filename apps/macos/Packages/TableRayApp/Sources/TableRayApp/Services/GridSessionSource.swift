@@ -35,6 +35,20 @@ public struct EnvironmentTag: Sendable, Hashable, Identifiable {
         symbolName: "diamond.fill",
         tone: .test
     )
+
+    public static let staging = EnvironmentTag(
+        id: "env_staging",
+        name: "预发",
+        symbolName: "shield.lefthalf.filled",
+        tone: .staging
+    )
+
+    public static let prod = EnvironmentTag(
+        id: "env_prod",
+        name: "生产",
+        symbolName: "exclamationmark.shield.fill",
+        tone: .prod
+    )
 }
 
 /// Catalog entry shown in `⌘K` Quick Open and bound to a complete `AppObjectIdentity`.

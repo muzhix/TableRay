@@ -3,7 +3,7 @@ import Foundation
 
 /// Exclusive UniFFI adapter isolating the rest of `TableRayApp` from `TableRayBridge` (ADR-0003).
 public final class EngineClient: @unchecked Sendable {
-    private let handle: CoreEngineHandle
+    let handle: CoreEngineHandle
 
     public init(dataDir: URL) throws {
         do {

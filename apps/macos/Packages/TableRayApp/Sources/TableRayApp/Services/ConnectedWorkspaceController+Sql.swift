@@ -1,0 +1,220 @@
+import AppKit
+import Foundation
+
+/// SQL tab execution, explicit transaction commit/rollback, local `.sql` save, close protection,
+/// and verification-item / menu-bar state synchronization for `ConnectedWorkspaceController`.
+public extension ConnectedWorkspaceController {
+    func openNewSqlTab(database: String? = nil, schema: String? = nil, initialSql: String = "") async {
+        sqlCounter += 1
+        let targetDb = database ?? profile.defaultDatabase ?? ""
+        var sqlTab = SqlTabDocumentState(
+            title: "查询 \(sqlCounter)",
+            databaseName: targetDb,
+            searchPath: schema,
+            initialSql: initialSql
+        )
+        do {
+            let handle = try await engine.openSession(
+                makeConnectRequest(purpose: .query, databaseOverride: targetDb.isEmpty ? nil : targetDb)
+            )
+            sqlTab.sessionId = handle.sessionId
+        } catch {
+            sqlTab.statusMessage = error.localizedDescription
+        }
+        _ = tabRegistry.appendSqlTab(sqlTab)
+    }
+
+    func runSqlTab(tabId: String, explicitScope: AppExecScope? = nil) async {
+        guard let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
+              case let .sql(state) = item,
+              let sessionId = state.sessionId
+        else { return }
+
+        let scope = explicitScope ?? resolveExecScope(text: state.sqlText, selectionUTF16: state.selectionUTF16Range)
+        tabRegistry.updateSqlTab(id: tabId) { $0.isRunning = true }
+        StatusBarController.shared.updateActivity(
+            hasRunningWork: true,
+            hasPendingVerification: !openVerifications.isEmpty
+        )
+
+        do {
+            let report = try await engine.executeSqlMulti(
+                sessionId: sessionId,
+                dialect: profile.dialect,
+                fullSql: state.sqlText,
+                scope: scope,
+                rowCap: 10000
+            )
+            tabRegistry.updateSqlTab(id: tabId) { tab in
+                tab.isRunning = false
+                tab.lastReport = report
+                tab.activeResultSetIndex = 0
+                tab.transactionState = report.transactionState
+                if let dbName = report.currentDatabase, !dbName.isEmpty {
+                    tab.databaseName = dbName
+                }
+                if let searchPath = report.currentSearchPath {
+                    tab.searchPath = searchPath
+                }
+                tab.disconnectedTransactionLost = report.disconnectedUnknown
+                tab.statusMessage = report.errorMessage
+            }
+            refreshVerificationsAndMenuBar()
+            refreshQueryHistory()
+        } catch {
+            tabRegistry.updateSqlTab(id: tabId) { tab in
+                tab.isRunning = false
+                tab.statusMessage = error.localizedDescription
+            }
+            refreshVerificationsAndMenuBar()
+        }
+    }
+
+    func commitSqlTabTransaction(tabId: String) async {
+        guard let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
+              case let .sql(state) = item,
+              let sessionId = state.sessionId
+        else { return }
+        do {
+            let txState = try await engine.commitTx(sessionId: sessionId)
+            tabRegistry.updateSqlTab(id: tabId) { $0.transactionState = txState }
+        } catch {
+            tabRegistry.updateSqlTab(id: tabId) { $0.statusMessage = error.localizedDescription }
+        }
+    }
+
+    func rollbackSqlTabTransaction(tabId: String) async {
+        guard let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
+              case let .sql(state) = item,
+              let sessionId = state.sessionId
+        else { return }
+        do {
+            let txState = try await engine.rollbackTx(sessionId: sessionId)
+            tabRegistry.updateSqlTab(id: tabId) {
+                $0.transactionState = txState
+                $0.statusMessage = "已回滚当前查询会话事务。"
+            }
+        } catch {
+            tabRegistry.updateSqlTab(id: tabId) { $0.statusMessage = error.localizedDescription }
+        }
+    }
+
+    /// Saves local `.sql` file via `NSSavePanel` (`⌘S` strictly saves local file, NEVER submits DB writes).
+    func saveSqlTabToLocalFile(tabId: String) {
+        guard let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
+              case let .sql(state) = item
+        else { return }
+
+        let targetURL: URL?
+        if let existing = state.fileURL {
+            targetURL = existing
+        } else {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "\(state.title).sql"
+            targetURL = panel.runModal() == .OK ? panel.url : nil
+        }
+
+        guard let url = targetURL else { return }
+        do {
+            try state.sqlText.write(to: url, atomically: true, encoding: .utf8)
+            tabRegistry.updateSqlTab(id: tabId) { tab in
+                tab.fileURL = url
+                tab.title = url.lastPathComponent
+                tab.savedDiskText = tab.sqlText
+                tab.statusMessage = "已保存本地文件：\(url.lastPathComponent)"
+            }
+        } catch {
+            statusMessage = "保存本地 SQL 文件失败：\(error.localizedDescription)"
+        }
+    }
+
+    func requestCloseTab(id: String) async {
+        guard let item = tabRegistry.tabs.first(where: { $0.id == id }) else { return }
+        switch item {
+        case .table:
+            tabRegistry.removeTab(id: id)
+        case let .sql(state):
+            let decision = CloseProtectionGuard.evaluateSqlTabClose(
+                tabTitle: state.title,
+                transactionState: state.transactionState,
+                isDirtyLocalFile: state.isDirty
+            )
+            if decision == .allowImmediateClose {
+                await closeSqlTabImmediately(id: id, rollbackFirst: false)
+            } else {
+                pendingCloseDecision = (tabId: id, decision: decision)
+            }
+        }
+    }
+
+    func closeSqlTabImmediately(id: String, rollbackFirst: Bool) async {
+        defer {
+            tabRegistry.removeTab(id: id)
+            pendingCloseDecision = nil
+        }
+        guard let item = tabRegistry.tabs.first(where: { $0.id == id }),
+              case let .sql(state) = item,
+              let sessionId = state.sessionId
+        else { return }
+        if rollbackFirst {
+            _ = try? await engine.rollbackTx(sessionId: sessionId)
+        }
+        _ = try? await engine.closeSession(sessionId: sessionId)
+    }
+
+    func clearVerificationManually(verificationId: String, reason: String) {
+        do {
+            _ = try engine.clearVerificationManually(verificationId: verificationId, reason: reason)
+            refreshVerificationsAndMenuBar()
+        } catch {
+            statusMessage = error.localizedDescription
+        }
+    }
+
+    func refreshVerificationsAndMenuBar() {
+        openVerifications = (try? engine.listOpenVerifications()) ?? []
+        let anyRunning = sqlTabs.contains { $0.isRunning }
+        StatusBarController.shared.updateActivity(
+            hasRunningWork: anyRunning,
+            hasPendingVerification: !openVerifications.isEmpty
+        )
+    }
+
+    func refreshQueryHistory() {
+        queryHistory = (try? engine.listQueryHistory(connectionId: profile.connectionId, limit: 100)) ?? []
+    }
+
+    func closeAllSessions() async {
+        if let metaId = metadataSessionId {
+            _ = try? await engine.closeSession(sessionId: metaId)
+            metadataSessionId = nil
+        }
+        if let browseId = browseSessionId {
+            _ = try? await engine.closeSession(sessionId: browseId)
+            browseSessionId = nil
+        }
+        for sql in sqlTabs {
+            if let sid = sql.sessionId {
+                _ = try? await engine.closeSession(sessionId: sid)
+            }
+        }
+    }
+
+    private func resolveExecScope(text: String, selectionUTF16: NSRange) -> AppExecScope {
+        let utf16View = text.utf16
+        let startIdx = utf16View.index(
+            utf16View.startIndex,
+            offsetBy: min(selectionUTF16.location, utf16View.count)
+        )
+        let startByte = UInt64(text.utf8.distance(from: text.startIndex, to: startIdx))
+        if selectionUTF16.length > 0 {
+            let endIdx = utf16View.index(
+                utf16View.startIndex,
+                offsetBy: min(selectionUTF16.location + selectionUTF16.length, utf16View.count)
+            )
+            let endByte = UInt64(text.utf8.distance(from: text.startIndex, to: endIdx))
+            return .selection(startByte: startByte, endByte: endByte)
+        }
+        return .currentStatement(cursorByte: startByte)
+    }
+}
