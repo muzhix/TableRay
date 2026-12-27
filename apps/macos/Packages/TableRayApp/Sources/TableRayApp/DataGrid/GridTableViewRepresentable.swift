@@ -167,7 +167,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.gridColor = SemanticTokens.gridLineNSColor
-        tableView.gridStyleMask = [.solidVerticalGridLineMask, .solidHorizontalGridLineMask]
+        tableView.gridStyleMask = [.solidVerticalGridLineMask]
         tableView.dataSource = context.coordinator
         tableView.delegate = context.coordinator
         tableView.menu = context.coordinator.buildContextMenu()

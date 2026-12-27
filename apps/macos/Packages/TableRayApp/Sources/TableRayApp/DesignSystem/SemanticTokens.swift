@@ -80,7 +80,25 @@ public enum SemanticTokens {
         NSFont.monospacedSystemFont(ofSize: size, weight: isCurrentLine ? .medium : .regular)
     }
 
-    @MainActor public static let gridLineNSColor: NSColor = .separatorColor.withAlphaComponent(0.35)
+    @MainActor public static let gridLineNSColor = NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [
+            .accessibilityHighContrastDarkAqua,
+            .accessibilityHighContrastAqua,
+            .darkAqua,
+            .aqua,
+        ])
+        switch match {
+        case .accessibilityHighContrastDarkAqua:
+            return NSColor(white: 1.0, alpha: 0.16)
+        case .accessibilityHighContrastAqua:
+            return NSColor(white: 0.0, alpha: 0.16)
+        case .darkAqua:
+            return NSColor(white: 1.0, alpha: 0.06)
+        default:
+            return NSColor(white: 0.0, alpha: 0.06)
+        }
+    }
+
     @MainActor public static let sqlGutterBackgroundNSColor: NSColor = .quaternarySystemFill
     @MainActor public static let gridSelectedCellBorderNSColor: NSColor = .controlAccentColor
         .withAlphaComponent(0.75)
