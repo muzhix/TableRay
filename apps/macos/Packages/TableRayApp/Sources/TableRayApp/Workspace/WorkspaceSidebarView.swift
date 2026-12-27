@@ -165,10 +165,10 @@ public struct WorkspaceSidebarView: View {
                         Text("暂无已打开的 SQL 标签")
                             .font(.caption)
                             .foregroundStyle(SemanticTokens.secondaryText)
-                        Button("新建 SQL 标签 (⌘T)") {
-                            Task { await controller.openNewSqlTab() }
-                        }
-                        .controlSize(.small)
+                        Button("新建 SQL 标签 (⌘T)") { Task { await controller.openNewSqlTab() } }
+                            .controlSize(.small)
+                        Button("打开本地 SQL 文件 (⌘O)") { Task { await controller.openLocalSqlFile() } }
+                            .controlSize(.small)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 28)
@@ -341,6 +341,9 @@ private extension WorkspaceSidebarView {
             Menu {
                 Button("新建独立 SQL 标签 (⌘T)") {
                     Task { await controller.openNewSqlTab() }
+                }
+                Button("打开本地 SQL 文件… (⌘O)") {
+                    Task { await controller.openLocalSqlFile() }
                 }
                 if !controller.discoveredDatabases.isEmpty {
                     Divider()

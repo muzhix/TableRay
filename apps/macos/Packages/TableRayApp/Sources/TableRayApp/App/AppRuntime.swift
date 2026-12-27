@@ -7,7 +7,6 @@ import SwiftUI
 public enum TableRaySceneID {
     public static let connectionCenter = "connection-center"
     public static let workspace = "workspace"
-    public static let demoWorkspace = "demo-workspace"
     public static let about = "about"
 }
 
@@ -68,8 +67,6 @@ public final class AppRuntime {
     public var openConnectionCenterHandler: (() -> Void)?
     @ObservationIgnored
     public var openWorkspaceWindowHandler: ((WorkspaceWindowLaunchPayload) -> Void)?
-    @ObservationIgnored
-    public var openDemoWorkspaceHandler: (() -> Void)?
 
     private let recentStorageKey: String
 
@@ -195,11 +192,6 @@ public final class AppRuntime {
             return
         }
         openConnectionCenterHandler?()
-    }
-
-    public func showDemoWorkspace() {
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        openDemoWorkspaceHandler?()
     }
 
     /// Builds the native macOS Dock right-click menu exposing active workspace windows and "显示连接中心".

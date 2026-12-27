@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 
 /// SQL tab execution, explicit transaction commit/rollback, local `.sql` save, close protection,
 /// and verification-item / menu-bar state synchronization for `ConnectedWorkspaceController`.
@@ -22,6 +23,60 @@ public extension ConnectedWorkspaceController {
             sqlTab.statusMessage = error.localizedDescription
         }
         _ = tabRegistry.appendSqlTab(sqlTab)
+    }
+
+    /// Presents `NSOpenPanel` to load a local `.sql` file into an isolated SQL tab (`⌘O`).
+    func openLocalSqlFile() async {
+        let panel = NSOpenPanel()
+        panel.title = "打开本地 SQL 文件"
+        panel.prompt = "打开"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        var contentTypes: [UTType] = [.plainText]
+        if let sqlType = UTType(filenameExtension: "sql") {
+            contentTypes.insert(sqlType, at: 0)
+        }
+        panel.allowedContentTypes = contentTypes
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        _ = await openSqlTabFromLocalFile(url: url)
+    }
+
+    /// Loads a local `.sql` file into a SQL tab (or focuses the existing tab if already open).
+    @discardableResult
+    func openSqlTabFromLocalFile(url: URL) async -> String? {
+        let standardized = url.standardizedFileURL
+        if let existing = sqlTabs.first(where: { $0.fileURL?.standardizedFileURL == standardized }) {
+            let tabId = "sql:\(existing.id.uuidString)"
+            tabRegistry.selectTab(id: tabId)
+            return tabId
+        }
+
+        let content: String
+        do {
+            content = try String(contentsOf: url, encoding: .utf8)
+        } catch {
+            statusMessage = "打开本地 SQL 文件失败：\(error.localizedDescription)"
+            return nil
+        }
+
+        let targetDb = activeDatabaseName ?? profile.defaultDatabase ?? ""
+        var sqlTab = SqlTabDocumentState(
+            title: url.lastPathComponent,
+            databaseName: targetDb,
+            initialSql: content,
+            fileURL: url
+        )
+        do {
+            let handle = try await engine.openSession(
+                makeConnectRequest(purpose: .query, databaseOverride: targetDb.isEmpty ? nil : targetDb)
+            )
+            sqlTab.sessionId = handle.sessionId
+        } catch {
+            sqlTab.statusMessage = error.localizedDescription
+        }
+        return tabRegistry.appendSqlTab(sqlTab)
     }
 
     func runSqlTab(tabId: String, explicitScope: AppExecScope? = nil) async {

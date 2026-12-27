@@ -293,37 +293,3 @@ struct ConnectedRowInspectorView: View {
         }
     }
 }
-
-/// Convenience wrapper binding `GenericRowInspectorView` to M1 `WorkspaceStore` (demo/prototype path).
-public struct RowInspectorView: View {
-    @Bindable public var store: WorkspaceStore
-
-    public init(store: WorkspaceStore) {
-        self.store = store
-    }
-
-    public var body: some View {
-        let rowIdx = store.selectedRowIndex
-        let selectedRow: AppTypedRow? = if let idx = rowIdx, idx < store.rows.count {
-            store.rows[idx]
-        } else {
-            nil
-        }
-        GenericRowInspectorView(
-            rowNumber: rowIdx.map { UInt64($0 + 1) },
-            columns: store.columns,
-            row: selectedRow,
-            loadedFullValues: store.loadedFullValues,
-            rowCachePrefix: rowIdx.map(String.init) ?? "0",
-            loadingFullCellKey: store.loadingFullCellKey,
-            onLoadFullValue: { column in
-                guard let idx = rowIdx else { return nil }
-                return await store.loadFullValueIfNeeded(rowIndex: idx, column: column)
-            },
-            onDismiss: {
-                store.dismissTopLayer()
-            }
-        )
-        .frame(width: SemanticTokens.defaultInspectorWidth)
-    }
-}

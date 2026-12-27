@@ -44,12 +44,6 @@ public enum TableRayAppScenes {
         .defaultSize(width: 1280, height: 800)
         .windowToolbarStyle(.unified(showsTitle: false))
 
-        Window("TableRay · 合成演示", id: TableRaySceneID.demoWorkspace) {
-            DemoWorkspaceSceneHost()
-        }
-        .defaultSize(width: 1280, height: 800)
-        .windowToolbarStyle(.unified(showsTitle: false))
-
         Window("About TableRay", id: TableRaySceneID.about) {
             AboutWindowView()
         }
@@ -91,10 +85,6 @@ private struct ConnectionCenterSceneHost: View {
                             password: password,
                             forceNewWindow: forceNewWindow
                         )
-                    },
-                    onEnterDemo: {
-                        registerSceneHandlers()
-                        runtime.showDemoWorkspace()
                     }
                 )
             } else {
@@ -121,9 +111,6 @@ private struct ConnectionCenterSceneHost: View {
         }
         runtime.openWorkspaceWindowHandler = { payload in
             openWindow(id: TableRaySceneID.workspace, value: payload)
-        }
-        runtime.openDemoWorkspaceHandler = {
-            openWindow(id: TableRaySceneID.demoWorkspace)
         }
     }
 }
@@ -187,36 +174,6 @@ private struct WorkspaceSceneHost: View {
             }
             runtime.openWorkspaceWindowHandler = { nextPayload in
                 openWindow(id: TableRaySceneID.workspace, value: nextPayload)
-            }
-        }
-    }
-}
-
-private struct DemoWorkspaceSceneHost: View {
-    @State private var runtime = AppRuntime.shared
-    @State private var demoStore = WorkspaceStore(source: SyntheticDemoSource())
-    @State private var liveSource: LiveEngineGridSource?
-
-    var body: some View {
-        WorkspaceView(store: demoStore, onToggleLiveSource: toggleDemoSource)
-            .onDisappear {
-                Task { await liveSource?.closeAllSessions() }
-            }
-    }
-
-    private func toggleDemoSource() {
-        Task {
-            if demoStore.isDemoSource {
-                runtime.bootstrapEngineIfNeeded()
-                guard let client = runtime.engineClient else {
-                    demoStore.statusMessage = runtime.initError ?? "核心引擎不可用"
-                    return
-                }
-                let live = LiveEngineGridSource(engine: client)
-                liveSource = live
-                await demoStore.switchSource(live)
-            } else {
-                await demoStore.switchSource(SyntheticDemoSource())
             }
         }
     }

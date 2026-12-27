@@ -1,22 +1,16 @@
 import SwiftUI
 
-/// Offline-capable first-launch screen presenting official brand artwork and four primary actions (DESIGN.md §5.1).
+/// Offline-capable first-launch screen presenting official brand artwork and primary actions (DESIGN.md §5.1).
 public struct WelcomeView: View {
     public let onCreateConnection: () -> Void
-    public let onOpenSqlFile: () -> Void
     public let onImportSanitizedProfiles: () -> Void
-    public let onEnterDemoWorkspace: () -> Void
 
     public init(
         onCreateConnection: @escaping () -> Void,
-        onOpenSqlFile: @escaping () -> Void,
-        onImportSanitizedProfiles: @escaping () -> Void,
-        onEnterDemoWorkspace: @escaping () -> Void
+        onImportSanitizedProfiles: @escaping () -> Void
     ) {
         self.onCreateConnection = onCreateConnection
-        self.onOpenSqlFile = onOpenSqlFile
         self.onImportSanitizedProfiles = onImportSanitizedProfiles
-        self.onEnterDemoWorkspace = onEnterDemoWorkspace
     }
 
     public var body: some View {
@@ -47,16 +41,8 @@ public struct WelcomeView: View {
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
 
-                HStack(spacing: SemanticTokens.spacingSM) {
-                    Button(action: onOpenSqlFile) {
-                        Label("打开本地 SQL 文件", systemImage: "doc.text")
-                    }
-                    Button(action: onImportSanitizedProfiles) {
-                        Label("导入无密码清单", systemImage: "square.and.arrow.down")
-                    }
-                    Button(action: onEnterDemoWorkspace) {
-                        Label("进入合成演示", systemImage: "sparkles")
-                    }
+                Button(action: onImportSanitizedProfiles) {
+                    Label("导入无密码清单", systemImage: "square.and.arrow.down")
                 }
                 .controlSize(.regular)
             }

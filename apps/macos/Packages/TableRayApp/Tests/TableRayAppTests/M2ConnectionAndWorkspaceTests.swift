@@ -311,4 +311,62 @@ struct WorkspaceRedesignTests {
             ) == 370
         )
     }
+
+    @MainActor
+    @Test("ConnectedWorkspaceController opens local .sql files cleanly, deduplicates by URL, and saves back to disk")
+    func openAndSaveLocalSqlFileInWorkspace() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tableray-local-sql-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sqlFileURL = tempDir.appendingPathComponent("report_query.sql")
+        let initialSql = "SELECT id, total_cents FROM orders WHERE status = 'PAID';\n"
+        try initialSql.write(to: sqlFileURL, atomically: true, encoding: .utf8)
+
+        let engine = try EngineClient(dataDir: tempDir)
+        let saved = try engine.saveProfile(
+            AppProfileDraft(
+                name: "Local Test DB",
+                groupName: "默认分组",
+                environmentTag: .dev,
+                safetyProfile: .standard,
+                dialect: .mysql84,
+                host: "127.0.0.1",
+                port: 1,
+                username: "root",
+                defaultDatabase: "sales",
+                tlsPolicy: .disabled
+            )
+        )
+        let controller = ConnectedWorkspaceController(
+            profile: saved.profile,
+            password: "",
+            engine: engine
+        )
+
+        let tabId = await controller.openSqlTabFromLocalFile(url: sqlFileURL)
+        #expect(tabId != nil)
+        #expect(controller.sqlTabs.count == 1)
+        #expect(controller.sqlTabs.first?.title == "report_query.sql")
+        #expect(controller.sqlTabs.first?.sqlText == initialSql)
+        #expect(controller.sqlTabs.first?.fileURL == sqlFileURL)
+        #expect(controller.sqlTabs.first?.isDirty == false)
+
+        // Re-opening the exact same local file focuses the existing tab instead of duplicating it.
+        let reopenedId = await controller.openSqlTabFromLocalFile(url: sqlFileURL)
+        #expect(reopenedId == tabId)
+        #expect(controller.sqlTabs.count == 1)
+
+        // Editing marks dirty; saveSqlTabToLocalFile writes back to the bound fileURL without prompting.
+        if let tabId {
+            let updatedSql = initialSql + "LIMIT 50;\n"
+            controller.tabRegistry.updateSqlTab(id: tabId) { $0.sqlText = updatedSql }
+            #expect(controller.sqlTabs.first?.isDirty == true)
+
+            controller.saveSqlTabToLocalFile(tabId: tabId)
+            #expect(controller.sqlTabs.first?.isDirty == false)
+            #expect(try String(contentsOf: sqlFileURL, encoding: .utf8) == updatedSql)
+        }
+    }
 }

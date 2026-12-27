@@ -329,10 +329,6 @@ extension ConnectionCenterView {
         }
     }
 
-    func openLocalSqlPlaceholder() {
-        onEnterDemo()
-    }
-
     func exportSanitizedProfiles() {
         exportSanitizedProfiles(selectedIds: [])
     }

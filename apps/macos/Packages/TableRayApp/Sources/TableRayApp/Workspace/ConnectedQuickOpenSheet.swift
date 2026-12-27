@@ -76,6 +76,7 @@ public struct ConnectedQuickOpenSheet: View {
         )
         items.append(contentsOf: [
             .command(id: "new-sql", title: "新建独立 SQL 标签", subtitle: "快捷键 ⌘T", symbol: "terminal"),
+            .command(id: "open-sql-file", title: "打开本地 SQL 文件…", subtitle: "快捷键 ⌘O", symbol: "doc.text"),
             .command(id: "refresh", title: "刷新当前视图与对象树", subtitle: "快捷键 ⌘R", symbol: "arrow.clockwise"),
             .command(id: "inspector", title: "显示/隐藏右侧整行检查器", subtitle: "快捷键 Space", symbol: "sidebar.right"),
             .command(
@@ -178,6 +179,7 @@ public struct ConnectedQuickOpenSheet: View {
         case let .command(id, _, _, _):
             switch id {
             case "new-sql": Task { await controller.openNewSqlTab() }
+            case "open-sql-file": Task { await controller.openLocalSqlFile() }
             case "refresh": Task { await controller.refreshActiveTab() }
             case "inspector": controller.isInspectorOpen.toggle()
             case "conn-center": onShowConnectionCenter()

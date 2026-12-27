@@ -131,6 +131,14 @@ public struct ConnectedWorkspaceView: View {
             }
             .help("新建独立 SQL 标签 (⌘T)")
             .keyboardShortcut("t", modifiers: .command)
+
+            Button {
+                Task { await controller.openLocalSqlFile() }
+            } label: {
+                Image(systemName: "doc.text")
+            }
+            .help("打开本地 SQL 文件 (⌘O)")
+            .keyboardShortcut("o", modifiers: .command)
         }
 
         ToolbarItem(placement: .principal) {
@@ -234,8 +242,10 @@ public struct ConnectedWorkspaceView: View {
             Divider()
         }
     }
+}
 
-    private var tabWorkspacePane: some View {
+private extension ConnectedWorkspaceView {
+    var tabWorkspacePane: some View {
         VStack(spacing: 0) {
             if !controller.tabRegistry.tabs.isEmpty {
                 WorkspaceTabBar(
@@ -267,9 +277,7 @@ public struct ConnectedWorkspaceView: View {
             }
         }
     }
-}
 
-private extension ConnectedWorkspaceView {
     var emptyWorkspacePlaceholder: some View {
         VStack(spacing: SemanticTokens.spacingMD) {
             Image(systemName: "tablecells")
@@ -278,13 +286,22 @@ private extension ConnectedWorkspaceView {
             Text("双击左侧对象打开数据表，或新建独立 SQL 标签")
                 .font(.callout)
                 .foregroundStyle(SemanticTokens.secondaryText)
-            Button {
-                Task { await controller.openNewSqlTab() }
-            } label: {
-                Label("新建 SQL 标签 (⌘T)", systemImage: "terminal")
+            HStack(spacing: SemanticTokens.spacingSM) {
+                Button {
+                    Task { await controller.openNewSqlTab() }
+                } label: {
+                    Label("新建 SQL 标签 (⌘T)", systemImage: "terminal")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+
+                Button {
+                    Task { await controller.openLocalSqlFile() }
+                } label: {
+                    Label("打开本地 SQL 文件 (⌘O)", systemImage: "doc.text")
+                }
+                .controlSize(.regular)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
             if let status = controller.statusMessage, !status.isEmpty {
                 Text(status)
                     .font(.caption)

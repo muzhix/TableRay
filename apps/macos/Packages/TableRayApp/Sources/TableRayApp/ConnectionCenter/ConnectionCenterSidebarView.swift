@@ -7,10 +7,10 @@ struct ConnectionCenterSidebarView: View {
     let recentProfileCount: Int
     let groupNames: [String]
     @Binding var selectedScope: ConnectionHubFilter
-    let onOpenLocalSql: () -> Void
     let onImportProfiles: () -> Void
     let onExportProfiles: () -> Void
-    let onEnterDemo: () -> Void
+
+    @State private var hoveredToolHelp: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -127,24 +127,56 @@ struct ConnectionCenterSidebarView: View {
 
     private var bottomIconBar: some View {
         HStack(spacing: 4) {
-            iconOnlyToolButton(symbol: "doc.text", help: "打开本地 SQL 文件", action: onOpenLocalSql)
             iconOnlyToolButton(symbol: "square.and.arrow.down", help: "导入无密码连接清单", action: onImportProfiles)
             iconOnlyToolButton(symbol: "square.and.arrow.up", help: "导出无密码连接清单", action: onExportProfiles)
-            iconOnlyToolButton(symbol: "sparkles", help: "进入合成演示", action: onEnterDemo)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
         .frame(height: 44)
+        .overlay(alignment: .topLeading) {
+            if let hoveredToolHelp {
+                Text(hoveredToolHelp)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(SemanticTokens.primaryText)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(SemanticTokens.separator.opacity(0.8), lineWidth: 0.75)
+                    )
+                    .shadow(color: Color.black.opacity(0.12), radius: 4, y: 2)
+                    .padding(.leading, 10)
+                    .offset(y: -30)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: hoveredToolHelp)
     }
 
     private func iconOnlyToolButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        SidebarIconHoverButton(symbol: symbol, helpText: help, action: action)
+        SidebarIconHoverButton(
+            symbol: symbol,
+            helpText: help,
+            onHoverChanged: { isHovering in
+                if isHovering {
+                    hoveredToolHelp = help
+                } else if hoveredToolHelp == help {
+                    hoveredToolHelp = nil
+                }
+            },
+            action: action
+        )
     }
 }
 
 private struct SidebarIconHoverButton: View {
     let symbol: String
     let helpText: String
+    let onHoverChanged: (Bool) -> Void
     let action: () -> Void
 
     @State private var isHovering = false
@@ -156,16 +188,16 @@ private struct SidebarIconHoverButton: View {
                 .foregroundStyle(isHovering ? SemanticTokens.primaryText : SemanticTokens.secondaryText)
                 .frame(width: 30, height: 28)
                 .background(
-                    isHovering ? SemanticTokens.sidebarBackground : Color.clear,
+                    isHovering ? SemanticTokens.primaryText.opacity(0.08) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 6)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .help(helpText)
         .accessibilityLabel(helpText)
         .onHover { hovering in
             isHovering = hovering
+            onHoverChanged(hovering)
         }
     }
 }

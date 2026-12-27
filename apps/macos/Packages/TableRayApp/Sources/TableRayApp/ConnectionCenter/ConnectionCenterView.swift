@@ -10,7 +10,6 @@ public struct ConnectionCenterView: View {
     public let keychain: any KeychainStoring
     @Bindable public var runtime: AppRuntime
     public let onOpenWorkspace: (AppConnectionProfile, String, Bool) -> Void
-    public let onEnterDemo: () -> Void
 
     @State var profiles: [AppConnectionProfile] = []
     @State var selectedScope: ConnectionHubFilter = .all
@@ -33,14 +32,12 @@ public struct ConnectionCenterView: View {
         engine: EngineClient,
         keychain: any KeychainStoring,
         runtime: AppRuntime,
-        onOpenWorkspace: @escaping (AppConnectionProfile, String, Bool) -> Void,
-        onEnterDemo: @escaping () -> Void
+        onOpenWorkspace: @escaping (AppConnectionProfile, String, Bool) -> Void
     ) {
         self.engine = engine
         self.keychain = keychain
         self.runtime = runtime
         self.onOpenWorkspace = onOpenWorkspace
-        self.onEnterDemo = onEnterDemo
     }
 
     public var body: some View {
@@ -48,9 +45,7 @@ public struct ConnectionCenterView: View {
             if profiles.isEmpty {
                 WelcomeView(
                     onCreateConnection: beginNewDraft,
-                    onOpenSqlFile: openLocalSqlPlaceholder,
-                    onImportSanitizedProfiles: importSanitizedProfiles,
-                    onEnterDemoWorkspace: onEnterDemo
+                    onImportSanitizedProfiles: importSanitizedProfiles
                 )
             } else {
                 launcherSplitView
@@ -151,10 +146,8 @@ private extension ConnectionCenterView {
                 recentProfileCount: recentProfileCount,
                 groupNames: allGroupNames,
                 selectedScope: $selectedScope,
-                onOpenLocalSql: openLocalSqlPlaceholder,
                 onImportProfiles: importSanitizedProfiles,
-                onExportProfiles: exportSanitizedProfiles,
-                onEnterDemo: onEnterDemo
+                onExportProfiles: exportSanitizedProfiles
             )
             .frame(width: 204)
 
