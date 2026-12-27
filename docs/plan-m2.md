@@ -163,7 +163,7 @@ flowchart LR
 
 #### 3.2.1 依赖与边界守卫
 
-- 在 `engine/Cargo.toml` 锁定引入 `rusqlite = { version = "0.33", features = ["bundled"] }`（静态内嵌 SQLite `3.47+`，零宿主机系统库漂移），仅由 `engine/crates/runtime/Cargo.toml` 依赖。
+- 在 `engine/Cargo.toml` 锁定引入 `rusqlite = { version = "0.44", features = ["bundled"] }`（静态内嵌 SQLite `3.54+`，零宿主机系统库漂移且规避 `RUSTSEC-2026-0459`），仅由 `engine/crates/runtime/Cargo.toml` 依赖。
 - **边界自检**：`scripts/check-boundaries.sh` 已将 `rusqlite` 列入 `tableray-domain` 禁止传递依赖名单；同时验证 `cargo-deny` 许可（`rusqlite` 为 MIT，内嵌 SQLite 为 Public Domain / MIT；如触发 `Unlicense` 需在 `engine/deny.toml` 核准并登记 `third-party-licenses.md`）。
 
 #### 3.2.2 单写执行器与文件系统权限
@@ -523,12 +523,12 @@ pub enum PaginationStability {
 | 卡号 | 映射需求 | 任务名称 | 状态 | 完成日期 | 关键产出 / 验收文档 | 实测命令与结果摘要 | 阻断项 / 备注 |
 |---|---|---|---|---|---|---|---|
 | `M2-00` | `S6` | TextKit 2 + 中文 IME + 后台 Tree-sitter 高亮尖刺 | `已完成` | `2026-12-27` | `SqlSyntaxHighlighter`、`SqlEditorTextView`、`S6SqlEditorTests`、[ADR-0010](adr/0010-textkit2-sql-editor-and-treesitter-highlighting.md) | Release 10,001 行编辑 `P95 = 1.05 ms`、高亮 `P95 = 3.99 ms`，IME/Undo 4/4 全绿，`swiftlint --strict` 0 违例 | 无 |
-| `M2-01` | 存储地基 | 本地 SQLite 单写存储与 `V001__init.sql` 9 表迁移 | `待开始` | — | `runtime::storage`、`V001__init.sql` | — | 可与 `M2-00` 并行 |
+| `M2-01` | 存储地基 | 本地 SQLite 单写存储与 `V001__init.sql` 9 表迁移 | `已完成` | `2026-12-27` | `runtime::storage`、`V001__init.sql`、`rusqlite 0.44`、`ctutils 0.4.9` | `cargo-deny` 零豁免全绿（`advisories/bans/licenses/sources ok`）、`check-boundaries.sh` 全绿、单测覆盖 9 表/`0600`/降级拒写/修订号/历史门控/待核实 | 无 |
 | `M2-02` | `T01a` | `ConnectionProfile` 修订、五态能力矩阵与无密码清单 | `待开始` | — | `domain::connection`、`runtime::connection`、UniFFI 刷新 | — | 依赖 `M2-01` |
 | `M2-03` | `T01b` | `KeychainStore`、欢迎首屏与连接中心 UI | `待开始` | — | `KeychainStore`、`ConnectionCenter/` | — | 依赖 `M2-02` |
 | `M2-04` | `T01c` | 双引擎元数据延迟采集与稳定键 `BrowseSpec` 分页 | `待开始` | — | `mysql`/`postgres` 元数据、`runtime::grid::browse`、`fixtures/m2/` | — | 依赖 `M2-02` |
 | `M2-05` | `T01d` | `NSOutlineView` 对象树、多标签工作区与分页网格 UI | `待开始` | — | `ObjectBrowser/`、`WorkspaceStore`、`DataGrid` 分页复制 | — | 依赖 `M2-03`, `M2-04` |
-| `M2-06` | `T03a` | 纯 Rust 双引擎确定性 SQL 词法切分器 | `待开始` | — | `domain::sql_lexer` | — | 可与 `M2-00` 并行 |
+| `M2-06` | `T03a` | 纯 Rust 双引擎确定性 SQL 词法切分器 | `已完成` | `2026-12-27` | `tableray-domain::sql_lexer` | `cargo test -p tableray-domain` 15/15 通过（含 MySQL 转义/反引号/`#`、PG `$$`/嵌套注释、`DO $$ BEGIN`、`DELIMITER`/`\dt` 拒认、未闭合停拆、UTF-8 多字节选区） | 无 |
 | `M2-07` | `T03b` | 多结果集、四态事务追踪（PG 中止态）与断线库级待核实 | `待开始` | — | `runtime::session`、双驱动多结果集/事务、UniFFI 刷新 | — | 依赖 `M2-04`, `M2-06` |
 | `M2-08` | `T03c` | SQL 编辑器 UI、多结果集、事务横幅与关闭保护 | `待开始` | — | `SqlEditor/`、关闭保护弹窗、库级待核实横幅 | — | 依赖 `M2-00`, `M2-05`, `M2-07` |
 | `M2-09` | `T01/T03` | 双库端到端验收与三维证据归档 | `待开始` | — | `docs/acceptance/T01.md`、`docs/acceptance/T03.md` | — | 依赖 `M2-08` |
@@ -539,7 +539,7 @@ pub enum PaginationStability {
 | 验收项 | 目标标准 | MySQL 8.4.4 实测 | PostgreSQL 17.2 实测 | macOS 实机实测 | 结论 |
 |---|---|---|---|---|---|
 | `S6` 10,000 行 SQL 键入 / 增量高亮延迟 | 键入 `P95 ≤ 16 ms`；高亮 `≤ 40 ms`；IME 零错乱 | — | — | Release 编辑 `1.05 ms` / 高亮 `3.99 ms`，IME/Undo 全绿 | `通过` |
-| SQLite `V001` 单写、升级备份与高版本拒写 | 9 表全通；降级 100% 拒写；文件权限 `0600` | — | — | `待测` | `未验证` |
+| SQLite `V001` 单写、升级备份与高版本拒写 | 9 表全通；降级 100% 拒写；文件权限 `0600` | — | — | 9 表 WAL + `0600` + 高版本 `v99` 拒写单测全绿 | `通过` |
 | 两环境同名表（含 PG 多 Schema）10 次交替定位 | 10/10 零误选；同窗唯一标签不重复开表 | `待测` | `待测` | `待测` | `未验证` |
 | 大整数 / `NUMERIC` / 超长中文 JSON 精确复制 | 逐字 100% 一致，不复制截断省略预览 | `待测` | `待测` | `待测` | `未验证` |
 | 多结果集第二结果报错保留第一结果 + 位置 | 保留第 1 结果集 + 精确 `(line, col)` | `待测` | `待测` | `待测` | `未验证` |

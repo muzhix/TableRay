@@ -5,6 +5,7 @@
 
 pub(crate) mod query;
 pub(crate) mod session;
+pub(crate) mod storage;
 pub(crate) mod synthetic_stream;
 pub(crate) mod transfer;
 
@@ -22,6 +23,7 @@ use tableray_domain::{
 
 use crate::query::RunRegistry;
 use crate::session::SessionRegistry;
+use crate::storage::LocalStore;
 use crate::synthetic_stream::SyntheticStreamRegistry;
 
 pub use query::RunHandle;
@@ -66,6 +68,7 @@ pub struct EngineInfo {
 pub struct CoreEngineFacade {
     config: CoreEngineConfig,
     drivers: Vec<DriverDescriptor>,
+    store: Arc<LocalStore>,
     synthetic_streams: SyntheticStreamRegistry,
     runs: Arc<RunRegistry>,
     sessions: SessionRegistry,
@@ -148,6 +151,7 @@ impl CoreEngineFacade {
             "tableray-runtime initialized"
         );
 
+        let store = Arc::new(LocalStore::open(&config.data_dir)?);
         let runs = Arc::new(RunRegistry::new());
         let sessions =
             SessionRegistry::new(driver_impls, Arc::clone(&runs), config.max_inflight_batches);
@@ -155,6 +159,7 @@ impl CoreEngineFacade {
         Ok(Self {
             config,
             drivers,
+            store,
             synthetic_streams: SyntheticStreamRegistry::new(),
             runs,
             sessions,
@@ -179,6 +184,80 @@ impl CoreEngineFacade {
     #[must_use]
     pub fn active_session_count(&self) -> usize {
         self.sessions.active_session_count()
+    }
+
+    #[must_use]
+    pub fn store(&self) -> &Arc<LocalStore> {
+        &self.store
+    }
+
+    // --- Local Storage & Profile / Layout / History / Verification API (M2-01) ---
+
+    pub fn list_profiles(&self) -> Result<Vec<tableray_domain::ConnectionProfile>, EngineError> {
+        self.store.list_profiles()
+    }
+
+    pub fn get_profile(
+        &self,
+        connection_id: &str,
+    ) -> Result<Option<tableray_domain::ConnectionProfile>, EngineError> {
+        self.store.get_profile(connection_id)
+    }
+
+    pub fn save_profile(
+        &self,
+        draft: tableray_domain::ProfileDraft,
+    ) -> Result<tableray_domain::SaveProfileResult, EngineError> {
+        self.store.save_profile(draft)
+    }
+
+    pub fn delete_profile(&self, connection_id: &str) -> Result<bool, EngineError> {
+        self.store.delete_profile(connection_id)
+    }
+
+    pub fn load_workspace_layout(
+        &self,
+        connection_id: &str,
+    ) -> Result<Option<tableray_domain::WorkspaceLayoutRecord>, EngineError> {
+        self.store.load_workspace_layout(connection_id)
+    }
+
+    pub fn save_workspace_layout(
+        &self,
+        connection_id: tableray_domain::ConnectionId,
+        open_documents_json: String,
+        table_view_prefs_json: String,
+        panel_geometry_json: String,
+    ) -> Result<tableray_domain::WorkspaceLayoutRecord, EngineError> {
+        self.store.save_workspace_layout(
+            connection_id,
+            open_documents_json,
+            table_view_prefs_json,
+            panel_geometry_json,
+        )
+    }
+
+    pub fn list_query_history(
+        &self,
+        connection_id: Option<String>,
+        limit: u32,
+    ) -> Result<Vec<tableray_domain::QueryHistoryEntry>, EngineError> {
+        self.store.list_query_history(connection_id, limit)
+    }
+
+    pub fn list_open_verifications(
+        &self,
+    ) -> Result<Vec<tableray_domain::VerificationItem>, EngineError> {
+        self.store.list_open_verifications()
+    }
+
+    pub fn clear_verification_manually(
+        &self,
+        verification_id: &str,
+        reason: &str,
+    ) -> Result<tableray_domain::VerificationItem, EngineError> {
+        self.store
+            .clear_verification_manually(verification_id, reason)
     }
 
     // --- Live Dual-Engine Session & Streaming API (M1 D03 / D04) ---

@@ -25,6 +25,8 @@
 | `tokio-postgres` | `0.7.19` | `MIT OR Apache-2.0` | PostgreSQL 17 异步驱动（Extended Query） |
 | `tokio-postgres-rustls` | `0.13.0` | `MIT` | `tokio-postgres` 的 `rustls 0.23` 适配层 |
 | `futures-util` | `0.3.x` | `MIT OR Apache-2.0` | 异步流消费工具 |
+| `rusqlite`（`bundled`） | `0.44.x`（SQLite `3.54+`） | `MIT`（内嵌 SQLite 为公有领域） | 本地状态库单写通道、WAL 与不可变迁移（避开 `RUSTSEC-2026-0459`） |
+| `sha2` | `0.10.x` | `MIT OR Apache-2.0` | 本地 SQLite 迁移脚本 SHA-256 校验和 |
 | `uniffi` | `0.28.3` | **`MPL-2.0`** | Swift 绑定自动生成与 FFI 脚手架。**专项评估**：`MPL-2.0` 为文件级弱著佐权许可，静态链接进独立商业应用合规，只要不修改 `uniffi` 自身源码文件即可免除宿主闭源业务源码公开义务；TableRay 严禁修改 `uniffi` 源码，仅以未修改 crates.io 发行版接入。 |
 | `tempfile`（仅测试/验收） | `3.27.x` | `MIT OR Apache-2.0` | 临时隔离 `data_dir` 目录 |
 
@@ -35,6 +37,4 @@
 
 ## 3. 安全通告追踪项（`engine/deny.toml`）
 
-| Advisory ID | 受影响传递依赖 | 状态与退出条件 |
-|---|---|---|
-| `RUSTSEC-2026-0385` | `ctutils 0.4.2`（经 `tokio-postgres 0.7.19 → postgres-protocol 0.6.13 → digest 0.11`） | 已在 `engine/deny.toml` 显式登记带原因豁免；初建时受 `rustc 1.85.0` MSRV 约束（`ctutils >= 0.4.4` 要求 `rustc 1.87+`），现工具链已升至 `rustc 1.101.0`，待后续更新 `Cargo.lock` 升级 `ctutils` 时同步移除豁免（详见 [ADR-0008](../adr/0008-postgres-17-driver-and-extended-query.md)）。 |
+- 当前 `engine/deny.toml` **零豁免（`ignore = []`）**：`RUSTSEC-2026-0385` 已通过升级 `ctutils 0.4.9` 彻底清零；`RUSTSEC-2026-0459` 已通过直接锁定 `rusqlite 0.44.x`（内嵌 SQLite `3.54+`）规避。
