@@ -65,6 +65,17 @@ final class SqlLineNumberGutterView: NSView {
 
     override var isFlipped: Bool { true }
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        nil
+    }
+
     private struct GutterDrawContext {
         let nsText: NSString
         let currentLine: Int
@@ -75,12 +86,15 @@ final class SqlLineNumberGutterView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        let fillRect = dirtyRect.intersection(bounds)
+        guard !fillRect.isEmpty else { return }
+
         NSColor.textBackgroundColor.setFill()
-        dirtyRect.fill()
+        fillRect.fill()
         SemanticTokens.sqlGutterBackgroundNSColor.setFill()
-        dirtyRect.fill()
+        fillRect.fill()
         NSColor.separatorColor.withAlphaComponent(0.35).setFill()
-        NSRect(x: bounds.maxX - 0.5, y: dirtyRect.minY, width: 0.5, height: dirtyRect.height).fill()
+        NSRect(x: bounds.maxX - 0.5, y: fillRect.minY, width: 0.5, height: fillRect.height).fill()
 
         guard let textView, let scrollView,
               let layoutManager = textView.textLayoutManager,
@@ -200,6 +214,10 @@ final class SqlEditorContainerNSView: NSView {
             frame: NSRect(x: 0, y: 0, width: max(300, frameRect.width - 42), height: max(200, frameRect.height))
         )
         super.init(frame: frameRect)
+        wantsLayer = true
+        clipsToBounds = true
+        scrollView.wantsLayer = true
+        scrollView.clipsToBounds = true
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
