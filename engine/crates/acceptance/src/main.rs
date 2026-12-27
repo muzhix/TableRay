@@ -3,10 +3,12 @@
 mod d02_boundary;
 mod d04_cancel;
 mod d05_bench;
+mod d07_t02_t06;
 mod m2_t01_t03;
 mod mysql_s3a;
 mod postgres_s3b;
 mod s2_bench;
+mod tcp_fault_proxy;
 
 use std::env;
 use std::path::PathBuf;
@@ -96,6 +98,13 @@ async fn main() {
         && let Err(err) = m2_t01_t03::run_m2_t01_t03_suite(mysql_port, pg_port, &cert_dir).await
     {
         eprintln!("[M2-T01/T03] FAIL: {err}");
+        failed = true;
+    }
+
+    if (suite == "d07" || suite == "all")
+        && let Err(err) = d07_t02_t06::run_d07_suite(mysql_port, pg_port, &cert_dir).await
+    {
+        eprintln!("[D07] FAIL: {err}");
         failed = true;
     }
 
