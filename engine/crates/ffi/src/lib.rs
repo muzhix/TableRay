@@ -3,10 +3,13 @@
 //! All Swift callers consume this boundary exclusively via `Services/EngineClient` (ADR-0003).
 
 mod m2_types;
+mod m3_types;
 
+use std::path::Path;
 use std::sync::Arc;
 
 pub use m2_types::*;
+pub use m3_types::*;
 
 use tableray_domain::{
     CancelDispatchOutcome, ColumnMeta, ConnectionId, Dialect, DriverDescriptor, EngineError,
@@ -781,6 +784,132 @@ impl CoreEngineHandle {
             .await
             .map_err(FfiError::from)?;
         Ok(snap.into())
+    }
+
+    // --- M3 Controlled Row Editing, Verification & Export / Task Center API ---
+
+    pub async fn describe_table_edit_capability(
+        &self,
+        session_id: u64,
+        target: FfiObjectIdentity,
+    ) -> Result<FfiTableEditCapability, FfiError> {
+        let cap = self
+            .facade
+            .describe_table_edit_capability(session_id, target.into())
+            .await
+            .map_err(FfiError::from)?;
+        Ok(cap.into())
+    }
+
+    pub async fn prepare_row_changes(
+        &self,
+        session_id: u64,
+        submission: FfiEditDraftSubmission,
+    ) -> Result<FfiRowChangePlan, FfiError> {
+        let plan = self
+            .facade
+            .prepare_row_changes(session_id, submission.into())
+            .await
+            .map_err(FfiError::from)?;
+        Ok(plan.into())
+    }
+
+    pub async fn apply_row_changes(
+        &self,
+        plan_id: String,
+        approval: FfiWriteApproval,
+        password: String,
+    ) -> Result<FfiRowApplyOutcome, FfiError> {
+        let out = self
+            .facade
+            .apply_row_changes(
+                &plan_id,
+                approval.into(),
+                EphemeralCredential::new(password),
+            )
+            .await
+            .map_err(FfiError::from)?;
+        Ok(out.into())
+    }
+
+    pub fn list_verifications(
+        &self,
+        include_resolved: bool,
+    ) -> Result<Vec<FfiVerificationItem>, FfiError> {
+        let items = self
+            .facade
+            .list_verifications(include_resolved)
+            .map_err(FfiError::from)?;
+        Ok(items.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn probe_verification(
+        &self,
+        verification_id: String,
+        password: String,
+    ) -> Result<FfiVerificationProbeResult, FfiError> {
+        let res = self
+            .facade
+            .probe_verification(&verification_id, EphemeralCredential::new(password))
+            .await
+            .map_err(FfiError::from)?;
+        Ok(res.into())
+    }
+
+    pub fn resolve_verification_by_readback(
+        &self,
+        verification_id: String,
+        note: String,
+    ) -> Result<FfiVerificationItem, FfiError> {
+        let item = self
+            .facade
+            .resolve_verification_by_readback(&verification_id, &note)
+            .map_err(FfiError::from)?;
+        Ok(item.into())
+    }
+
+    pub fn list_task_jobs(&self, limit: u32) -> Result<Vec<FfiTaskJobRecord>, FfiError> {
+        let jobs = self.facade.list_task_jobs(limit).map_err(FfiError::from)?;
+        Ok(jobs.into_iter().map(Into::into).collect())
+    }
+
+    pub fn list_task_receipts(
+        &self,
+        task_id: String,
+    ) -> Result<Vec<FfiExecutionReceiptRecord>, FfiError> {
+        let receipts = self
+            .facade
+            .list_task_receipts(&task_id)
+            .map_err(FfiError::from)?;
+        Ok(receipts.into_iter().map(Into::into).collect())
+    }
+
+    pub fn cancel_task(&self, task_id: String) -> bool {
+        self.facade.cancel_task(&task_id)
+    }
+
+    pub fn attention_summary(&self) -> Result<FfiAttentionSummary, FfiError> {
+        let summary = self.facade.attention_summary().map_err(FfiError::from)?;
+        Ok(summary.into())
+    }
+
+    pub fn preview_export_sample(&self, format: FfiExportFormat) -> FfiExportPreviewSample {
+        self.facade.preview_export_sample(&format.into()).into()
+    }
+
+    pub async fn start_export(
+        &self,
+        spec: FfiExportSpec,
+        target_path: String,
+        password: Option<String>,
+    ) -> Result<FfiExportOutcome, FfiError> {
+        let cred = password.map(EphemeralCredential::new);
+        let out = self
+            .facade
+            .start_export(spec.into(), Path::new(&target_path), cred)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(out.into())
     }
 }
 
