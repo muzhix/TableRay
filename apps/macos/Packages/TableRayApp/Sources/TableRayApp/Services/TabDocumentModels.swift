@@ -5,10 +5,24 @@ public enum CloseProtectionDecision: Sendable, Equatable {
     case allowImmediateClose
     case requireTransactionRollback(tabTitle: String, txState: AppTransactionState)
     case requireUnsavedSqlDecision(tabTitle: String)
+    case requireEditDraftDecision(tabTitle: String, modifiedRowCount: Int)
 }
 
 /// Pure, unit-testable close protection guard enforcing zero silent commits and zero silent drops.
 public enum CloseProtectionGuard {
+    public static func evaluateTableTabClose(
+        tabTitle: String,
+        editDraft: TableEditDraft
+    ) -> CloseProtectionDecision {
+        if editDraft.hasChanges {
+            return .requireEditDraftDecision(
+                tabTitle: tabTitle,
+                modifiedRowCount: editDraft.affectedRowCount
+            )
+        }
+        return .allowImmediateClose
+    }
+
     public static func evaluateSqlTabClose(
         tabTitle: String,
         transactionState: AppTransactionState,
@@ -24,12 +38,19 @@ public enum CloseProtectionGuard {
     }
 
     public static func evaluateWindowOrAppClose(
-        sqlTabs: [SqlTabDocumentState]
+        sqlTabs: [SqlTabDocumentState],
+        tableTabs: [TableTabDocumentState] = []
     ) -> CloseProtectionDecision {
         if let activeTx = sqlTabs.first(where: { $0.transactionState.isActiveOrAborted }) {
             return .requireTransactionRollback(
                 tabTitle: activeTx.title,
                 txState: activeTx.transactionState
+            )
+        }
+        if let dirtyTable = tableTabs.first(where: { $0.editDraft.hasChanges }) {
+            return .requireEditDraftDecision(
+                tabTitle: dirtyTable.tabTitle,
+                modifiedRowCount: dirtyTable.editDraft.affectedRowCount
             )
         }
         if let dirty = sqlTabs.first(where: { $0.isDirty }) {
@@ -99,6 +120,9 @@ public struct TableTabDocumentState: Sendable, Identifiable {
     public var selectedRowIndex: Int?
     public var selectedColumnIndex: Int = 0
     public var loadedFullValues: [String: AppTypedValue] = [:]
+    public var editCapability: AppTableEditCapability?
+    public var editDraft = TableEditDraft()
+    public var committedReadbackFailureDetail: String?
 
     public var tabTitle: String {
         if let schema = target.schema, !schema.isEmpty {
@@ -174,7 +198,7 @@ public enum WorkspaceTabItem: Sendable, Identifiable {
 
     public var title: String {
         switch self {
-        case let .table(tab): tab.tabTitle
+        case let .table(tab): tab.editDraft.hasChanges ? "\(tab.tabTitle) •" : tab.tabTitle
         case let .sql(tab): tab.isDirty ? "\(tab.title) •" : tab.title
         }
     }

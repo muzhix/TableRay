@@ -10,6 +10,7 @@ public struct TableBottomFooterView: View {
     public let onPrevPage: () -> Void
     public let onNextPage: () -> Void
     public let onRefresh: () -> Void
+    public let onAppendInsertRow: (() -> Void)?
 
     @State private var isColumnPopoverPresented = false
     @State private var columnSearchText = ""
@@ -22,7 +23,8 @@ public struct TableBottomFooterView: View {
         onShowAllColumns: @escaping () -> Void,
         onPrevPage: @escaping () -> Void,
         onNextPage: @escaping () -> Void,
-        onRefresh: @escaping () -> Void
+        onRefresh: @escaping () -> Void,
+        onAppendInsertRow: (() -> Void)? = nil
     ) {
         self.state = state
         self.onSelectSubView = onSelectSubView
@@ -32,6 +34,7 @@ public struct TableBottomFooterView: View {
         self.onPrevPage = onPrevPage
         self.onNextPage = onNextPage
         self.onRefresh = onRefresh
+        self.onAppendInsertRow = onAppendInsertRow
     }
 
     public var body: some View {
@@ -100,6 +103,26 @@ public struct TableBottomFooterView: View {
 
     private var filterAndColumnButtons: some View {
         HStack(spacing: 6) {
+            if state.subViewMode == .data, state.editCapability?.editable == true, let onAppendInsertRow {
+                Button(action: onAppendInsertRow) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("新增行")
+                            .font(SemanticTokens.footerLabelFont)
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 20)
+                    .foregroundStyle(SemanticTokens.successAccent)
+                    .background(
+                        SemanticTokens.successAccent.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 4)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("在本地草稿中新增一行（支持 DEFAULT / NULL，审阅后再提交）")
+            }
+
             let filterCount = state.filters.count
             Button(action: onToggleFilter) {
                 HStack(spacing: 4) {

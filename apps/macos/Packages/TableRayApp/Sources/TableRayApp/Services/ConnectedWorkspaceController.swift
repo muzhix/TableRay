@@ -43,6 +43,23 @@ public final class ConnectedWorkspaceController {
     public var pendingRevisionUpdateBanner: String?
     public var pendingCloseDecision: (tabId: String?, decision: CloseProtectionDecision)?
 
+    // M3 Controlled Editing, Verification Probe, Export & Task Center state
+    public var activeCellEdit: ActiveCellEditTarget?
+    public var pendingPastePreview: (tabId: String, analysis: PastePreviewAnalysis)?
+    public var activeReviewPlan: (tabId: String, plan: AppRowChangePlan)?
+    public var activeReviewError: String?
+    public var isApplyingRowPlan: Bool = false
+    public var activeConflictPresentation: ActiveConflictPresentation?
+    public var activeExportPresentation: ActiveExportPresentation?
+    public var isTaskCenterPresented: Bool = false
+    public var taskJobs: [AppTaskJobRecord] = []
+    public var taskReceipts: [String: [AppExecutionReceiptRecord]] = [:]
+    public var attentionSummary: AppAttentionSummary = .idle
+    public var activeProbeVerification: AppVerificationItem?
+    public var activeProbeResult: AppVerificationProbeResult?
+    public var isProbingVerification: Bool = false
+    public var activeProbeError: String?
+
     var sqlCounter = 0
 
     public init(profile: AppConnectionProfile, password: String, engine: EngineClient) {
@@ -81,6 +98,7 @@ public final class ConnectedWorkspaceController {
             capabilityMatrix = try await engine.inspectCapabilities(sessionId: metaHandle.sessionId)
             await loadLazyRootTree()
             refreshVerificationsAndMenuBar()
+            refreshTasksAndAttention()
             refreshSavedQueries()
             refreshRecentSqlFiles()
             refreshQueryHistory()
@@ -195,7 +213,9 @@ public extension ConnectedWorkspaceController {
                 state.displayState = page.rows.isEmpty ? .empty : .normal
                 state.selectedRowIndex = page.rows.isEmpty ? nil : 0
                 state.loadedFullValues.removeAll()
+                state.committedReadbackFailureDetail = nil
             }
+            await probeTableEditCapability(tabId: id)
             statusMessage = nil
         } catch let err as AppEngineError {
             tabRegistry.updateTableTab(id: id) { state in

@@ -78,6 +78,7 @@ public struct ConnectedWorkspaceView: View {
                 onShowConnectionCenter: onShowConnectionCenter
             )
         }
+        .withM3WorkspaceSheets(controller: controller)
         .sheet(item: clearVerificationBinding) { item in
             WorkspaceVerificationClearSheet(
                 item: item,
@@ -154,14 +155,37 @@ public struct ConnectedWorkspaceView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if let firstVerification = controller.activeConnectionVerifications.first {
                 Button {
-                    clearingVerificationId = firstVerification.verificationId
-                    clearReasonInput = ""
+                    controller.activeProbeVerification = firstVerification
+                    controller.activeProbeResult = nil
+                    controller.activeProbeError = nil
                 } label: {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(SemanticTokens.dangerAccent)
                 }
-                .help("存在 \(controller.activeConnectionVerifications.count) 项待核实记录")
+                .help("存在 \(controller.activeConnectionVerifications.count) 项待核实记录，点击一键核验")
             }
+
+            if controller.activeTab != nil {
+                Button {
+                    controller.openExportSheetForActiveTab()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .help("流式导出 CSV / JSON")
+            }
+
+            Button {
+                controller.refreshTasksAndAttention()
+                controller.isTaskCenterPresented = true
+            } label: {
+                Image(systemName: "list.bullet.rectangle.portrait")
+                    .foregroundStyle(
+                        controller.attentionSummary.menuBarState == .attention
+                            ? SemanticTokens.dangerAccent
+                            : SemanticTokens.primaryText
+                    )
+            }
+            .help("打开统一任务中心与待核实项")
 
             Button {
                 Task { await controller.refreshActiveTab() }
@@ -230,9 +254,10 @@ public struct ConnectedWorkspaceView: View {
                 Text("当前库存在 \(controller.activeConnectionVerifications.count) 项未决手写 SQL 待核实项（重启不自动重放）")
                     .font(.caption.weight(.semibold))
                 Spacer()
-                Button("核验并手动消警") {
-                    clearingVerificationId = first.verificationId
-                    clearReasonInput = ""
+                Button("一键核验 / 消警") {
+                    controller.activeProbeVerification = first
+                    controller.activeProbeResult = nil
+                    controller.activeProbeError = nil
                 }
                 .controlSize(.small)
             }
@@ -332,65 +357,5 @@ private extension ConnectedWorkspaceView {
             },
             set: { clearingVerificationId = $0?.verificationId }
         )
-    }
-}
-
-private extension ConnectedWorkspaceView {
-    var closeAlertBinding: Binding<Bool> {
-        Binding(
-            get: { controller.pendingCloseDecision != nil },
-            set: { isPresented in
-                if !isPresented {
-                    controller.pendingCloseDecision = nil
-                }
-            }
-        )
-    }
-
-    var closeAlertTitle: String {
-        switch controller.pendingCloseDecision?.decision {
-        case .requireTransactionRollback: "当前查询会话存在未提交事务"
-        case .requireUnsavedSqlDecision: "本地 SQL 文件有未保存修改"
-        default: "确认关闭"
-        }
-    }
-
-    var closeAlertMessage: String {
-        switch controller.pendingCloseDecision?.decision {
-        case let .requireTransactionRollback(title, txState):
-            "标签「\(title)」处于「\(txState.rawValue)」状态。为确保安全，TableRay 绝不在关闭时静默提交。"
-        case let .requireUnsavedSqlDecision(title):
-            "标签「\(title)」包含未保存到磁盘的本地 SQL 文本。"
-        default:
-            ""
-        }
-    }
-
-    @ViewBuilder
-    var closeAlertActions: some View {
-        if let pending = controller.pendingCloseDecision, let tabId = pending.tabId {
-            switch pending.decision {
-            case .requireTransactionRollback:
-                Button("回滚并关闭", role: .destructive) {
-                    Task { await controller.closeSqlTabImmediately(id: tabId, rollbackFirst: true) }
-                }
-                Button("取消关闭", role: .cancel) {
-                    controller.pendingCloseDecision = nil
-                }
-            case .requireUnsavedSqlDecision:
-                Button("保存为文件") {
-                    controller.saveSqlTabToLocalFile(tabId: tabId)
-                    Task { await controller.closeSqlTabImmediately(id: tabId, rollbackFirst: false) }
-                }
-                Button("不保存关闭", role: .destructive) {
-                    Task { await controller.closeSqlTabImmediately(id: tabId, rollbackFirst: false) }
-                }
-                Button("取消", role: .cancel) {
-                    controller.pendingCloseDecision = nil
-                }
-            case .allowImmediateClose:
-                EmptyView()
-            }
-        }
     }
 }

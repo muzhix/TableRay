@@ -219,8 +219,16 @@ public extension ConnectedWorkspaceController {
     func requestCloseTab(id: String) async {
         guard let item = tabRegistry.tabs.first(where: { $0.id == id }) else { return }
         switch item {
-        case .table:
-            tabRegistry.removeTab(id: id)
+        case let .table(state):
+            let decision = CloseProtectionGuard.evaluateTableTabClose(
+                tabTitle: state.tabTitle,
+                editDraft: state.editDraft
+            )
+            if decision == .allowImmediateClose {
+                tabRegistry.removeTab(id: id)
+            } else {
+                pendingCloseDecision = (tabId: id, decision: decision)
+            }
         case let .sql(state):
             let decision = CloseProtectionGuard.evaluateSqlTabClose(
                 tabTitle: state.title,
@@ -261,10 +269,13 @@ public extension ConnectedWorkspaceController {
 
     func refreshVerificationsAndMenuBar() {
         openVerifications = (try? engine.listOpenVerifications()) ?? []
-        let anyRunning = sqlTabs.contains { $0.isRunning }
+        if let summary = try? engine.attentionSummary() {
+            attentionSummary = summary
+        }
+        let anyRunning = sqlTabs.contains { $0.isRunning } || attentionSummary.runningTaskCount > 0
         StatusBarController.shared.updateActivity(
             hasRunningWork: anyRunning,
-            hasPendingVerification: !openVerifications.isEmpty
+            hasPendingVerification: !openVerifications.isEmpty || attentionSummary.failedAttentionCount > 0
         )
     }
 

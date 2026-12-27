@@ -42,9 +42,47 @@ public struct PaginatedTableTabView: View {
                     Divider()
                 }
 
+                if state.subViewMode == .data, let readbackFail = state.committedReadbackFailureDetail {
+                    TableCommittedReadbackFailedBanner(detail: readbackFail) {
+                        Task { await controller.reloadTableTab(id: tabId) }
+                    }
+                    Divider()
+                }
+
+                if state.subViewMode == .data, state.editDraft.hasChanges {
+                    TableStagedEditDraftBanner(
+                        state: state,
+                        onAppendInsertRow: { appendInsertRow(state: state) },
+                        onUndo: { controller.tabRegistry.updateTableTab(id: tabId) { $0.editDraft.undoLast() } },
+                        onDiscardAll: { controller.tabRegistry.updateTableTab(id: tabId) { $0.editDraft.clearAll() } },
+                        onOpenReview: { Task { await controller.prepareEditReview(tabId: tabId) } }
+                    )
+                    Divider()
+                }
+
                 switch state.subViewMode {
                 case .data:
                     gridBody(state: state)
+                    if !state.editDraft.insertedRows.isEmpty {
+                        Divider()
+                        TableStagedInsertedRowsTray(
+                            state: state,
+                            onEditInsertedCell: { insKey, colInfo, val in
+                                controller.activeCellEdit = ActiveCellEditTarget(
+                                    tabId: tabId,
+                                    rowIndex: nil,
+                                    insertedRowKey: insKey,
+                                    columnInfo: colInfo,
+                                    initialValue: val
+                                )
+                            },
+                            onRemoveInsertedRow: { insKey in
+                                controller.tabRegistry.updateTableTab(id: tabId) {
+                                    $0.editDraft.removeInsertedRow(clientRowKey: insKey)
+                                }
+                            }
+                        )
+                    }
                 case .structure:
                     TableStructureReadonlyView(state: state)
                 }
@@ -64,7 +102,10 @@ public struct PaginatedTableTabView: View {
                     },
                     onPrevPage: { stepPage(forward: false) },
                     onNextPage: { stepPage(forward: true) },
-                    onRefresh: { Task { await controller.reloadTableTab(id: tabId) } }
+                    onRefresh: { Task { await controller.reloadTableTab(id: tabId) } },
+                    onAppendInsertRow: state.editCapability?.editable == true
+                        ? { appendInsertRow(state: state) }
+                        : nil
                 )
             }
             .background(hiddenShortcutButtons)
@@ -75,13 +116,22 @@ public struct PaginatedTableTabView: View {
     }
 
     private var hiddenShortcutButtons: some View {
-        Button("") {
-            toggleFilterBar(forceOpen: nil)
+        ZStack {
+            Button("") { toggleFilterBar(forceOpen: nil) }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("") { Task { await controller.prepareEditReview(tabId: tabId) } }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
         }
-        .keyboardShortcut("f", modifiers: .command)
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
+    }
+
+    private func appendInsertRow(state: TableTabDocumentState) {
+        guard let cols = state.editCapability?.columns else { return }
+        controller.tabRegistry.updateTableTab(id: tabId) {
+            _ = $0.editDraft.appendInsertedRow(columns: cols)
+        }
     }
 
     private func unstablePrimaryKeyBanner(notice: String) -> some View {
@@ -116,7 +166,8 @@ public struct PaginatedTableTabView: View {
     }
 
     private func makeGridView(state: TableTabDocumentState) -> some View {
-        GridTableViewRepresentable(
+        let canEdit = state.editCapability?.editable == true
+        return GridTableViewRepresentable(
             columns: state.columns,
             rows: state.rows,
             selectedRowIndex: state.selectedRowIndex,
@@ -127,17 +178,11 @@ public struct PaginatedTableTabView: View {
             hiddenColumns: state.hiddenColumns,
             savedColumnWidths: state.columnWidths,
             activeSort: state.sorts.first,
-            onSelectCell: { row, col in
-                controller.tabRegistry.updateTableTab(id: tabId) {
-                    $0.selectedRowIndex = row
-                    $0.selectedColumnIndex = col
-                }
-            },
+            editDraft: state.editDraft,
+            onSelectCell: { selectCell(row: $0, col: $1) },
             onSpacePressed: { controller.isInspectorOpen.toggle() },
             onEscapePressed: { handleEscape(state: state) },
-            onColumnHeaderClick: { colName in
-                handleHeaderSortClick(columnName: colName, currentSorts: state.sorts)
-            },
+            onColumnHeaderClick: { handleHeaderSortClick(columnName: $0, currentSorts: state.sorts) },
             onColumnWidthChanged: { colName, width in
                 controller.tabRegistry.updateTableTab(id: tabId) { $0.columnWidths[colName] = width }
             },
@@ -150,13 +195,51 @@ public struct PaginatedTableTabView: View {
                     )
                 }
             },
-            onCopyRowAsJson: { row in copyRowAsJson(state: state, rowIndex: row) },
-            onFilterByCellValue: { colName, value in applyQuickFilter(columnName: colName, value: value) }
+            onCopyRowAsJson: { copyRowAsJson(state: state, rowIndex: $0) },
+            onFilterByCellValue: { applyQuickFilter(columnName: $0, value: $1) },
+            onEditCell: canEdit ? { row, col in openEditor(row: row, col: col) } : nil,
+            onSetNullCell: canEdit ? { setQuickSentinel(row: $0, col: $1, value: .null) } : nil,
+            onSetEmptyCell: canEdit ? { setQuickSentinel(row: $0, col: $1, value: .emptyString) } : nil,
+            onRevertCell: canEdit ? { revertCell(row: $0, col: $1) } : nil,
+            onToggleDeleteRow: canEdit ? { toggleDeleteRow($0) } : nil,
+            onPasteTsv: canEdit ? { controller.handlePasteIntoTable(tabId: tabId, tsvText: $0) } : nil,
+            onUndoDraft: canEdit ? { undoDraft() } : nil
         )
     }
 }
 
 private extension PaginatedTableTabView {
+    func selectCell(row: Int, col: Int) {
+        controller.tabRegistry.updateTableTab(id: tabId) {
+            $0.selectedRowIndex = row
+            $0.selectedColumnIndex = col
+        }
+    }
+
+    func openEditor(row: Int, col: Int) {
+        Task { await controller.openCellEditor(tabId: tabId, rowIndex: row, columnOrdinal: col) }
+    }
+
+    func setQuickSentinel(row: Int, col: Int, value: AppTypedValue) {
+        controller.setCellQuickSentinel(tabId: tabId, rowIndex: row, columnOrdinal: col, value: value)
+    }
+
+    func revertCell(row: Int, col: Int) {
+        controller.tabRegistry.updateTableTab(id: tabId) {
+            $0.editDraft.revertCell(rowIndex: row, columnOrdinal: col)
+        }
+    }
+
+    func toggleDeleteRow(_ row: Int) {
+        controller.tabRegistry.updateTableTab(id: tabId) {
+            $0.editDraft.toggleDeleteRow(row)
+        }
+    }
+
+    func undoDraft() {
+        controller.tabRegistry.updateTableTab(id: tabId) { $0.editDraft.undoLast() }
+    }
+
     func toggleColumnVisibility(columnName: String, show: Bool) {
         controller.tabRegistry.updateTableTab(id: tabId) { state in
             if show {
