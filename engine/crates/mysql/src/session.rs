@@ -538,10 +538,10 @@ impl DriverSession for MySqlSession {
                 statements,
                 row_cap,
                 preview_threshold,
+                &mut self.tx_state,
                 &mut self.protocol_dirty,
             )
             .await?;
-            self.tx_state = report.transaction_state;
             if let Some(ref db) = report.current_database {
                 self.current_database = Some(db.clone());
             }
@@ -554,11 +554,10 @@ impl DriverSession for MySqlSession {
             self.conn.query_drop("COMMIT").await.map_err(|err| {
                 map_mysql_error(&err, ExecutionPhase::Commit, KnownEffect::Unknown)
             })?;
-            let (db, state) = crate::metadata::query_mysql_db_and_tx_state(&mut self.conn).await;
-            if let Some(db) = db {
+            if let Some(db) = crate::metadata::query_mysql_current_database(&mut self.conn).await {
                 self.current_database = Some(db);
             }
-            self.tx_state = state;
+            self.tx_state = TransactionState::AutoCommit;
             Ok(self.tx_state)
         })
     }
@@ -569,11 +568,10 @@ impl DriverSession for MySqlSession {
                 .query_drop("ROLLBACK")
                 .await
                 .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
-            let (db, state) = crate::metadata::query_mysql_db_and_tx_state(&mut self.conn).await;
-            if let Some(db) = db {
+            if let Some(db) = crate::metadata::query_mysql_current_database(&mut self.conn).await {
                 self.current_database = Some(db);
             }
-            self.tx_state = state;
+            self.tx_state = TransactionState::AutoCommit;
             Ok(self.tx_state)
         })
     }

@@ -1,11 +1,12 @@
 -- Synthetic M2 PostgreSQL 17.2 fixtures for T01 (multi-schema disambiguation, lazy metadata,
 -- stable-key pagination, no-PK, empty, restricted) and T03 (multi-statement, PG InTransactionAborted).
 
-CREATE SCHEMA IF NOT EXISTS audit;
+CREATE SCHEMA IF NOT EXISTS audit_m2;
 CREATE SCHEMA IF NOT EXISTS tableray_m2;
 
--- Identically-named `orders` table in `public` and `audit` schemas (3-level namespace disambiguation)
-CREATE TABLE IF NOT EXISTS public.orders (
+-- Identically-named `orders` table in `tableray_m2` and `audit_m2` schemas (3-level namespace disambiguation,
+-- intentionally leaving M0's `public.orders` and `audit.orders` untouched)
+CREATE TABLE IF NOT EXISTS tableray_m2.orders (
     id BIGINT PRIMARY KEY,
     order_no VARCHAR(64) NOT NULL,
     amount NUMERIC(20, 6) NOT NULL,
@@ -15,12 +16,12 @@ CREATE TABLE IF NOT EXISTS public.orders (
     created_at TIMESTAMPTZ(6) NOT NULL
 );
 
-TRUNCATE TABLE public.orders;
-INSERT INTO public.orders (id, order_no, amount, status, customer_note, payload_json, created_at) VALUES
-(9007199254740993, 'PG-PUBLIC-0001', 1288.500000, 'paid', 'public 模式订单', jsonb_build_object('schema', 'public', 'note', '中文多行JSON', 'pad', repeat('A', 6000)), '2026-12-27 08:00:00.123456+00'),
+TRUNCATE TABLE tableray_m2.orders;
+INSERT INTO tableray_m2.orders (id, order_no, amount, status, customer_note, payload_json, created_at) VALUES
+(9007199254740993, 'PG-PUBLIC-0001', 1288.500000, 'paid', 'tableray_m2 模式订单', jsonb_build_object('schema', 'tableray_m2', 'note', '中文多行JSON', 'pad', repeat('A', 6000)), '2026-12-27 08:00:00.123456+00'),
 (9223372036854775807, 'PG-PUBLIC-0002', 0.000000, 'pending', '', NULL, '2026-12-27 08:05:00.000000+00');
 
-CREATE TABLE IF NOT EXISTS audit.orders (
+CREATE TABLE IF NOT EXISTS audit_m2.orders (
     id BIGINT PRIMARY KEY,
     order_no VARCHAR(64) NOT NULL,
     amount NUMERIC(20, 6) NOT NULL,
@@ -30,9 +31,9 @@ CREATE TABLE IF NOT EXISTS audit.orders (
     created_at TIMESTAMPTZ(6) NOT NULL
 );
 
-TRUNCATE TABLE audit.orders;
-INSERT INTO audit.orders (id, order_no, amount, status, customer_note, payload_json, created_at) VALUES
-(9007199254740993, 'PG-AUDIT-0001', 9999.000100, 'archived', 'audit 模式同名订单 · 禁止误选', jsonb_build_object('schema', 'audit', 'note', '审计多行中文JSON', 'pad', repeat('B', 6000)), '2026-12-27 09:00:00.654321+00');
+TRUNCATE TABLE audit_m2.orders;
+INSERT INTO audit_m2.orders (id, order_no, amount, status, customer_note, payload_json, created_at) VALUES
+(9007199254740993, 'PG-AUDIT-0001', 9999.000100, 'archived', 'audit_m2 模式同名订单 · 禁止误选', jsonb_build_object('schema', 'audit_m2', 'note', '审计多行中文JSON', 'pad', repeat('B', 6000)), '2026-12-27 09:00:00.654321+00');
 
 -- Paginated orders table with 35 deterministic rows
 CREATE TABLE IF NOT EXISTS tableray_m2.paged_orders (
@@ -95,9 +96,9 @@ CREATE TABLE IF NOT EXISTS tableray_m2.tx_scratch (
 TRUNCATE TABLE tableray_m2.tx_scratch;
 
 -- Grants
-GRANT USAGE, CREATE ON SCHEMA audit, tableray_m2 TO tableray_rw;
-GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public, audit, tableray_m2 TO tableray_rw;
+GRANT USAGE, CREATE ON SCHEMA audit_m2, tableray_m2 TO tableray_rw;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA audit_m2, tableray_m2 TO tableray_rw;
 
-GRANT USAGE ON SCHEMA public, audit, tableray_m2 TO tableray_ro;
-GRANT SELECT ON public.orders, audit.orders, tableray_m2.paged_orders, tableray_m2.audit_logs_no_pk, tableray_m2.empty_invoices TO tableray_ro;
+GRANT USAGE ON SCHEMA audit_m2, tableray_m2 TO tableray_ro;
+GRANT SELECT ON tableray_m2.orders, audit_m2.orders, tableray_m2.paged_orders, tableray_m2.audit_logs_no_pk, tableray_m2.empty_invoices TO tableray_ro;
 REVOKE ALL ON tableray_m2.restricted_payroll FROM tableray_ro;

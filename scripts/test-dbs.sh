@@ -12,7 +12,8 @@ while [[ $# -gt 0 ]]; do
     --pg|--postgres) TARGET="postgres"; shift ;;
     --d02) TARGET="d02"; shift ;;
     --d04) TARGET="d04"; shift ;;
-    *) tr_die "Unknown option '$1'. Usage: $0 [--all|--mysql|--pg|--d02|--d04]" ;;
+    --m2) TARGET="m2"; shift ;;
+    *) tr_die "Unknown option '$1'. Usage: $0 [--all|--mysql|--pg|--d02|--d04|--m2]" ;;
   esac
 done
 

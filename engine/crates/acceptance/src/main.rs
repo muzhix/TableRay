@@ -3,6 +3,7 @@
 mod d02_boundary;
 mod d04_cancel;
 mod d05_bench;
+mod m2_t01_t03;
 mod mysql_s3a;
 mod postgres_s3b;
 mod s2_bench;
@@ -88,6 +89,13 @@ async fn main() {
         && let Err(err) = d04_cancel::run_d04_cancel_suite(mysql_port, pg_port, &cert_dir).await
     {
         eprintln!("[D04] FAIL: {err}");
+        failed = true;
+    }
+
+    if (suite == "m2" || suite == "all")
+        && let Err(err) = m2_t01_t03::run_m2_t01_t03_suite(mysql_port, pg_port, &cert_dir).await
+    {
+        eprintln!("[M2-T01/T03] FAIL: {err}");
         failed = true;
     }
 

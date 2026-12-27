@@ -342,6 +342,7 @@ pub(crate) async fn execute_statements_multi(
     statements: &[SqlStatementSpan],
     row_cap: Option<u64>,
     preview_threshold: usize,
+    tx_state: &mut TransactionState,
     protocol_dirty: &mut bool,
 ) -> Result<MultiResultExecutionReport, EngineError> {
     let started = Instant::now();
@@ -497,16 +498,18 @@ pub(crate) async fn execute_statements_multi(
                     })
                     .collect();
             }
+            update_mysql_tx_state_on_success(tx_state, stmt);
         } else {
             let _ = query_result.drop_result().await;
             break;
         }
     }
 
-    let (current_db, tx_state) = if *protocol_dirty {
-        (None, TransactionState::Unknown)
+    let current_db = if *protocol_dirty {
+        *tx_state = TransactionState::Unknown;
+        None
     } else {
-        query_mysql_db_and_tx_state(conn).await
+        query_mysql_current_database(conn).await
     };
 
     Ok(MultiResultExecutionReport {
@@ -515,7 +518,7 @@ pub(crate) async fn execute_statements_multi(
         failed_line,
         failed_column: failed_col,
         error: terminal_err,
-        transaction_state: tx_state,
+        transaction_state: *tx_state,
         current_database: current_db,
         current_search_path: None,
         duration_ms: started.elapsed().as_millis() as u64,
@@ -524,23 +527,38 @@ pub(crate) async fn execute_statements_multi(
     })
 }
 
-pub(crate) async fn query_mysql_db_and_tx_state(
-    conn: &mut Conn,
-) -> (Option<String>, TransactionState) {
-    match conn
-        .query_first::<(Option<String>, u8), _>(
-            "SELECT DATABASE(), COALESCE(@@SESSION.in_transaction, 0)",
-        )
+pub(crate) async fn query_mysql_current_database(conn: &mut Conn) -> Option<String> {
+    conn.query_first::<Option<String>, _>("SELECT DATABASE()")
         .await
-    {
-        Ok(Some((db, in_tx))) => (
-            db,
-            if in_tx != 0 {
-                TransactionState::InTransaction
-            } else {
-                TransactionState::AutoCommit
-            },
-        ),
-        _ => (None, TransactionState::Unknown),
+        .ok()
+        .flatten()
+        .flatten()
+}
+
+pub(crate) fn update_mysql_tx_state_on_success(
+    tx_state: &mut TransactionState,
+    stmt: &SqlStatementSpan,
+) {
+    match stmt.leading_keyword.as_deref() {
+        Some("BEGIN") => *tx_state = TransactionState::InTransaction,
+        Some("START") => {
+            if stmt.text.to_ascii_uppercase().contains("TRANSACTION") {
+                *tx_state = TransactionState::InTransaction;
+            }
+        }
+        Some("COMMIT") => *tx_state = TransactionState::AutoCommit,
+        Some("ROLLBACK") => {
+            let upper = stmt.text.to_ascii_uppercase();
+            if !upper.contains("TO SAVEPOINT") && !upper.contains("TO ") {
+                *tx_state = TransactionState::AutoCommit;
+            }
+        }
+        // MySQL DDL statements cause an implicit commit (blueprint §5.2).
+        Some("CREATE" | "ALTER" | "DROP" | "TRUNCATE" | "RENAME")
+            if *tx_state == TransactionState::InTransaction =>
+        {
+            *tx_state = TransactionState::AutoCommit;
+        }
+        _ => {}
     }
 }

@@ -11,7 +11,7 @@
 | **依据文档** | [blueprint.md](../blueprint.md)（V1.2） · [DESIGN.md](../DESIGN.md)（V1.1） · [dev-landing.md](../dev-landing.md)（V1.2） · [GLOSSARY.md](../GLOSSARY.md) · [AGENTS.md](../AGENTS.md) · [plan-m1.md](plan-m1.md) · [D06.md](acceptance/D06.md) |
 | **关联 ADR** | [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) · [ADR-0006](adr/0006-uniffi-batch-encoding-and-polling.md) · [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md) · [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md) · [ADR-0009](adr/0009-nstableview-wide-grid-performance.md)（及本阶段首卡产出的 `ADR-0010`） |
 | **参考工时** | `90～150 h`（双引擎基线，按单人 + AI 协作口径估算） |
-| **阶段状态** | `进行中（M2-00 尖刺 S6 已通过并落盘 ADR-0010）` |
+| **阶段状态** | `工程交付与双库自动化验收已完成（M2-00～M2-09 全部落地，./scripts/check.sh、./scripts/test-dbs.sh --all 与 Release 构建全绿；进入 M2-10 连续 7 天只读自用）` |
 
 > 本文档受 [AGENTS.md](../AGENTS.md) 约束，既是 M2 的详细工程技术方案，也是本阶段的动态执行台账；每完成一张开发卡或尖刺，须在第 7 节原位更新完成状态、实测证据、验收文档链接与阻断项。
 
@@ -531,8 +531,8 @@ pub enum PaginationStability {
 | `M2-06` | `T03a` | 纯 Rust 双引擎确定性 SQL 词法切分器 | `已完成` | `2026-12-27` | `tableray-domain::sql_lexer` | `cargo test -p tableray-domain` 15/15 通过（含 MySQL 转义/反引号/`#`、PG `$$`/嵌套注释、`DO $$ BEGIN`、`DELIMITER`/`\dt` 拒认、未闭合停拆、UTF-8 多字节选区） | 无 |
 | `M2-07` | `T03b` | 多结果集、四态事务追踪（PG 中止态）与断线库级待核实 | `已完成` | `2026-12-27` | `runtime::session`、双驱动多结果集/事务、`tableray-ffi/m2_types.rs`、`TableRayBridge` 刷新 | `clippy -D warnings`、`./scripts/gen-bindings.sh --check` 零漂移（双库实测于 `M2-09` 验证） | 无 |
 | `M2-08` | `T03c` | SQL 编辑器 UI、多结果集、事务横幅与关闭保护 | `已完成` | `2026-12-27` | `SqlTabWorkspaceView`、`SqlLocalSaveButton`、`ConnectedWorkspaceView`、`TableRayAppScenes` 集成 | `swiftlint --strict` 0 违例（含 `no_cmd_s_for_db_commit`）、`check-boundaries.sh` 通过、19/19 Swift 单测全绿 | 无 |
-| `M2-09` | `T01/T03` | 双库端到端验收与三维证据归档 | `待开始` | — | `docs/acceptance/T01.md`、`docs/acceptance/T03.md` | — | 依赖 `M2-08` |
-| `M2-10` | 7 天自用 | 连续 7 天双库日常只读自用与退回复盘 | `待开始` | — | `docs/acceptance/M2-dogfooding.md` | — | 依赖 `M2-09`；决定 M3 准入 |
+| `M2-09` | `T01/T03` | 双库端到端验收与三维证据归档 | `已完成` | `2026-12-27` | `m2_t01_t03.rs`、`test-dbs.sh --m2`、[T01.md](acceptance/T01.md)、[T03.md](acceptance/T03.md) | `./scripts/test-dbs.sh --all` 5 套全绿（`S3a`/`S3b`/`D02`/`D04`/`M2-T01/T03`）、`./scripts/check.sh` 与 Release 构建全绿 | 实体桌面手工视觉截图随 `M2-10` 补录 |
+| `M2-10` | 7 天自用 | 连续 7 天双库日常只读自用与退回复盘 | `待人类执行` | — | `docs/acceptance/M2-dogfooding.md` | — | 需开发者连续 7 个开发日实机只读使用并填写 7.3 退回表 |
 
 ### 7.2 核心指标与验收实测汇总（执行期回填）
 
@@ -540,13 +540,13 @@ pub enum PaginationStability {
 |---|---|---|---|---|---|
 | `S6` 10,000 行 SQL 键入 / 增量高亮延迟 | 键入 `P95 ≤ 16 ms`；高亮 `≤ 40 ms`；IME 零错乱 | — | — | Release 编辑 `1.05 ms` / 高亮 `3.99 ms`，IME/Undo 全绿 | `通过` |
 | SQLite `V001` 单写、升级备份与高版本拒写 | 9 表全通；降级 100% 拒写；文件权限 `0600` | — | — | 9 表 WAL + `0600` + 高版本 `v99` 拒写单测全绿 | `通过` |
-| 两环境同名表（含 PG 多 Schema）10 次交替定位 | 10/10 零误选；同窗唯一标签不重复开表 | `待测` | `待测` | `待测` | `未验证` |
-| 大整数 / `NUMERIC` / 超长中文 JSON 精确复制 | 逐字 100% 一致，不复制截断省略预览 | `待测` | `待测` | `待测` | `未验证` |
-| 多结果集第二结果报错保留第一结果 + 位置 | 保留第 1 结果集 + 精确 `(line, col)` | `待测` | `待测` | `待测` | `未验证` |
-| PG 显式事务报错进入 `InTransactionAborted` | 精准检测 `25P02` + 一键回滚恢复执行 | — | `待测` | `待测` | `未验证` |
-| 三态分离（无权限 / 空表 / 加载失败） | 3 态清晰独立，不混淆、不静默重连 | `待测` | `待测` | `待测` | `未验证` |
-| 活动事务 / 脏 SQL 关闭保护与 `⌘S` 本地隔离 | 零静默提交；`⌘S` 仅存本地文件 | `待测` | `待测` | `待测` | `未验证` |
-| 连续 7 天双库只读自用与退回原因记录 | 完整记录 7 天日志，无 P0 数据/安全事故 | `待测` | `待测` | `待测` | `未验证` |
+| 两环境同名表（含 PG 多 Schema）10 次交替定位 | 10/10 零误选；同窗唯一标签不重复开表 | `sales_dev`/`sales_test` 10/10 通过 | `tableray_m2`/`audit_m2` 10/10 通过 | `UniqueTabRegistry` 单测通过 | `通过` |
+| 大整数 / `NUMERIC` / 超长中文 JSON 精确复制 | 逐字 100% 一致，不复制截断省略预览 | `UInt64::MAX` + `350.000100` + `>9KiB` JSON 回读通过 | `>9KiB` PG 多行 JSON 回读通过 | `LosslessClipboardFormatter` 单测通过 | `通过` |
+| 多结果集第二结果报错保留第一结果 + 位置 | 保留第 1 结果集 + 精确 `(line, col)` | `sp_multi_partial_fail` 保留第 1 结果（2 行） | `$$` 多语句报错保留第 1 结果 + `line=3` | `SqlTabWorkspaceView` 报错跳转已接通 | `通过` |
+| PG 显式事务报错进入 `InTransactionAborted` | 精准检测 `25P02` + 一键回滚恢复执行 | — | `25P02` → `rollback_tx` → 恢复通过 | 一键回滚横幅已落地 | `通过` |
+| 三态分离（无权限 / 空表 / 加载失败） | 3 态清晰独立，不混淆、不静默重连 | `Permission` / 0 行 3 列头 / 5 类诊断通过 | `is_accessible=false` / `Permission` / 0 行通过 | `StateBannerView` + 5 类诊断卡片 | `通过` |
+| 活动事务 / 脏 SQL 关闭保护与 `⌘S` 本地隔离 | 零静默提交；`⌘S` 仅存本地文件 | `USE`/事务隔离与 `rollback_tx` 通过 | `search_path` 隔离与 `rollback_tx` 通过 | `CloseProtectionGuard` 单测 + `no_cmd_s_for_db_commit` 0 违例 | `通过` |
+| 连续 7 天双库只读自用与退回原因记录 | 完整记录 7 天日志，无 P0 数据/安全事故 | `待人类 7 天实机自用` | `待人类 7 天实机自用` | `待人类 7 天实机自用` | `待人类执行` |
 
 ### 7.3 7 天只读自用退回记录摘要（`M2-10` 填写，详见 `docs/acceptance/M2-dogfooding.md`）
 
