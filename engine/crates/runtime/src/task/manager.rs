@@ -22,7 +22,6 @@ impl TaskManager {
     }
 
     /// Registers a cancellation flag for an active background task (e.g. streaming export).
-    #[allow(dead_code)]
     pub fn register_cancellable(&self, task_id: String) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
         let mut guard = self.cancel_flags.lock().expect("task_manager lock");
@@ -31,7 +30,6 @@ impl TaskManager {
     }
 
     /// Unregisters a task once it reaches a terminal state.
-    #[allow(dead_code)]
     pub fn unregister(&self, task_id: &str) {
         let mut guard = self.cancel_flags.lock().expect("task_manager lock");
         guard.remove(task_id);

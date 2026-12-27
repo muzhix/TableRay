@@ -23,10 +23,11 @@ use tableray_domain::{
     ConnectionProfile, ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver,
     DatabaseEntry, Dialect, DriverDescriptor, EditDraftSubmission, EngineError,
     EphemeralCredential, ErrorCategory, ExecScope, ExecutionPhase, ExecutionReceiptRecord,
-    KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowApplyOutcome,
-    RowChangePlan, RowIdentity, RunEvent, SchemaNamespaceEntry, SessionConnectRequest,
-    TableEditCapability, TableKeyInfo, TaskJobRecord, TransactionState, TypedBatch, TypedValue,
-    VerificationItem, VerificationProbeResult, WriteApproval, split_sql_statements,
+    ExportFormat, ExportOutcome, ExportPreviewSample, ExportSpec, KnownEffect,
+    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowApplyOutcome, RowChangePlan,
+    RowIdentity, RunEvent, SchemaNamespaceEntry, SessionConnectRequest, TableEditCapability,
+    TableKeyInfo, TaskJobRecord, TransactionState, TypedBatch, TypedValue, VerificationItem,
+    VerificationProbeResult, WriteApproval, split_sql_statements,
 };
 
 use crate::query::RunRegistry;
@@ -640,6 +641,22 @@ impl CoreEngineFacade {
 
     pub fn attention_summary(&self) -> Result<AttentionSummary, EngineError> {
         self.tasks.attention_summary(&self.store)
+    }
+
+    // --- M3 Formal Streaming Atomic Export (`T06` Export) ---
+
+    #[must_use]
+    pub fn preview_export_sample(&self, format: &ExportFormat) -> ExportPreviewSample {
+        transfer::export::preview_export_sample(format)
+    }
+
+    pub async fn start_export(
+        &self,
+        spec: ExportSpec,
+        target_path: &Path,
+        credential: Option<EphemeralCredential>,
+    ) -> Result<ExportOutcome, EngineError> {
+        transfer::export::run_export_task(self, spec, target_path, credential).await
     }
 
     pub async fn browse_table(
