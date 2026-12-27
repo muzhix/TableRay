@@ -1645,6 +1645,63 @@ mod tests {
             })
         }
 
+        fn begin_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn lock_and_read_row_for_update<'a>(
+            &'a mut self,
+            _target: &'a ObjectIdentity,
+            _row_identity: &'a RowIdentity,
+            _columns_to_read: &'a [String],
+        ) -> BoxFuture<'a, Result<Option<Vec<tableray_domain::NamedTypedValue>>, EngineError>>
+        {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn read_row_by_pk_readonly<'a>(
+            &'a mut self,
+            _target: &'a ObjectIdentity,
+            _row_identity: &'a RowIdentity,
+            _columns_to_read: &'a [String],
+        ) -> BoxFuture<'a, Result<Option<Vec<tableray_domain::NamedTypedValue>>, EngineError>>
+        {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn execute_row_update<'a>(
+            &'a mut self,
+            _target: &'a ObjectIdentity,
+            _row_identity: &'a RowIdentity,
+            _changed_cells: &'a [tableray_domain::NamedTypedValue],
+        ) -> BoxFuture<'a, Result<u64, EngineError>> {
+            Box::pin(async { Ok(1) })
+        }
+
+        fn execute_row_delete<'a>(
+            &'a mut self,
+            _target: &'a ObjectIdentity,
+            _row_identity: &'a RowIdentity,
+        ) -> BoxFuture<'a, Result<u64, EngineError>> {
+            Box::pin(async { Ok(1) })
+        }
+
+        fn execute_row_insert<'a>(
+            &'a mut self,
+            _target: &'a ObjectIdentity,
+            _cells: &'a [tableray_domain::NamedTypedValue],
+        ) -> BoxFuture<'a, Result<u64, EngineError>> {
+            Box::pin(async { Ok(1) })
+        }
+
+        fn commit_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn rollback_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+            Box::pin(async { Ok(()) })
+        }
+
         fn probe_reusable<'a>(&'a mut self) -> BoxFuture<'a, bool> {
             Box::pin(async { true })
         }

@@ -196,6 +196,54 @@ pub trait DriverSession: Send {
         max_bytes: usize,
     ) -> BoxFuture<'a, Result<TypedValue, EngineError>>;
 
+    /// Starts a short write transaction on a dedicated `SessionPurpose::Apply` session (`ADR-0001`).
+    fn begin_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>>;
+
+    /// Locks the target row via `SELECT <cols> FROM <qualified_table> WHERE <pk> FOR UPDATE`
+    /// and returns all requested columns decoded without truncation (`Ok(None)` = `RowAlreadyDeleted`).
+    fn lock_and_read_row_for_update<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        row_identity: &'a RowIdentity,
+        columns_to_read: &'a [String],
+    ) -> BoxFuture<'a, Result<Option<Vec<NamedTypedValue>>, EngineError>>;
+
+    /// Reads the target row without holding write locks (used by `probe_verification`, `ADR-0002`).
+    fn read_row_by_pk_readonly<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        row_identity: &'a RowIdentity,
+        columns_to_read: &'a [String],
+    ) -> BoxFuture<'a, Result<Option<Vec<NamedTypedValue>>, EngineError>>;
+
+    /// Updates ONLY `changed_cells` for the locked target row.
+    fn execute_row_update<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        row_identity: &'a RowIdentity,
+        changed_cells: &'a [NamedTypedValue],
+    ) -> BoxFuture<'a, Result<u64, EngineError>>;
+
+    /// Deletes the locked target row by primary key.
+    fn execute_row_delete<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        row_identity: &'a RowIdentity,
+    ) -> BoxFuture<'a, Result<u64, EngineError>>;
+
+    /// Inserts a new row (omitting `TypedValue::DbDefault` columns so database defaults apply).
+    fn execute_row_insert<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        cells: &'a [NamedTypedValue],
+    ) -> BoxFuture<'a, Result<u64, EngineError>>;
+
+    /// Sends `COMMIT` and awaits explicit acknowledgement; transport drop MUST return `UnknownCommit`.
+    fn commit_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>>;
+
+    /// Rolls back the active short `Apply` transaction.
+    fn rollback_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>>;
+
     /// Verifies the underlying protocol stream is clean and ready for the next query.
     fn probe_reusable<'a>(&'a mut self) -> BoxFuture<'a, bool>;
 

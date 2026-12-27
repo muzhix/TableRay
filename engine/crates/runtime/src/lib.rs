@@ -4,10 +4,12 @@
 //! `tableray-postgres`, `tableray-transport`, or Apple platform frameworks.
 
 pub(crate) mod connection;
+pub(crate) mod grid;
 pub(crate) mod query;
 pub(crate) mod session;
 pub(crate) mod storage;
 pub(crate) mod synthetic_stream;
+pub(crate) mod task;
 pub(crate) mod transfer;
 
 use std::fs;
@@ -17,18 +19,21 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use tableray_domain::{
-    BatchLimits, BrowsePageResult, BrowseSpec, CapabilityMatrix, ConnectionId, ConnectionProfile,
-    ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DatabaseEntry, Dialect,
-    DriverDescriptor, EngineError, ErrorCategory, ExecScope, ExecutionPhase, KnownEffect,
-    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowIdentity, RunEvent,
-    SchemaNamespaceEntry, SessionConnectRequest, TableEditCapability, TableKeyInfo,
-    TransactionState, TypedBatch, TypedValue, split_sql_statements,
+    AttentionSummary, BatchLimits, BrowsePageResult, BrowseSpec, CapabilityMatrix, ConnectionId,
+    ConnectionProfile, ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver,
+    DatabaseEntry, Dialect, DriverDescriptor, EditDraftSubmission, EngineError,
+    EphemeralCredential, ErrorCategory, ExecScope, ExecutionPhase, ExecutionReceiptRecord,
+    KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowApplyOutcome,
+    RowChangePlan, RowIdentity, RunEvent, SchemaNamespaceEntry, SessionConnectRequest,
+    TableEditCapability, TableKeyInfo, TaskJobRecord, TransactionState, TypedBatch, TypedValue,
+    VerificationItem, VerificationProbeResult, WriteApproval, split_sql_statements,
 };
 
 use crate::query::RunRegistry;
 use crate::session::SessionRegistry;
 use crate::storage::LocalStore;
 use crate::synthetic_stream::SyntheticStreamRegistry;
+use crate::task::manager::TaskManager;
 
 pub use connection::connect_request_from_profile;
 pub use query::RunHandle;
@@ -77,6 +82,7 @@ pub struct CoreEngineFacade {
     synthetic_streams: SyntheticStreamRegistry,
     runs: Arc<RunRegistry>,
     sessions: SessionRegistry,
+    tasks: Arc<TaskManager>,
 }
 
 impl std::fmt::Debug for CoreEngineFacade {
@@ -165,6 +171,8 @@ impl CoreEngineFacade {
             config.max_inflight_batches,
         );
 
+        let tasks = Arc::new(TaskManager::new());
+
         Ok(Self {
             config,
             drivers,
@@ -172,6 +180,7 @@ impl CoreEngineFacade {
             synthetic_streams: SyntheticStreamRegistry::new(),
             runs,
             sessions,
+            tasks,
         })
     }
 
@@ -418,6 +427,219 @@ impl CoreEngineFacade {
         self.sessions
             .describe_table_edit_capability(session_id, target)
             .await
+    }
+
+    // --- M3 Controlled Row Editing (ADR-0001) & Verification / Task Center (ADR-0002) ---
+
+    pub async fn prepare_row_changes(
+        &self,
+        session_id: u64,
+        submission: EditDraftSubmission,
+    ) -> Result<RowChangePlan, EngineError> {
+        let profile = self
+            .store
+            .get_profile(&submission.target.connection_id.0)?
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "未找到连接配置 {}，无法准备行变更计划。",
+                        submission.target.connection_id.0
+                    ),
+                    "请刷新连接列表后重试。",
+                )
+            })?;
+        let capability = self
+            .sessions
+            .describe_table_edit_capability(session_id, submission.target.clone())
+            .await?;
+        grid::plan::prepare_row_changes_inner(&self.store, &profile, &capability, submission)
+    }
+
+    /// Prepares a row change plan directly with caller-supplied profile and capability (used by
+    /// offline tests and custom proxy profiles in `tableray-acceptance`).
+    pub fn prepare_row_changes_with_capability(
+        &self,
+        profile: &ConnectionProfile,
+        capability: &TableEditCapability,
+        submission: EditDraftSubmission,
+    ) -> Result<RowChangePlan, EngineError> {
+        grid::plan::prepare_row_changes_inner(&self.store, profile, capability, submission)
+    }
+
+    pub async fn apply_row_changes(
+        &self,
+        plan_id: &str,
+        approval: WriteApproval,
+        credential: EphemeralCredential,
+    ) -> Result<RowApplyOutcome, EngineError> {
+        let (plan, plan_status) = self.store.get_row_change_plan(plan_id)?.ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("未找到行变更计划 {plan_id}。"),
+                "请重新打开审查面板生成变更计划。",
+            )
+        })?;
+        let profile = self
+            .store
+            .get_profile(&plan.target.connection_id.0)?
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!("未找到目标连接配置 {}。", plan.target.connection_id.0),
+                    "请检查连接配置。",
+                )
+            })?;
+        self.apply_row_changes_for_profile(&profile, &plan, &plan_status, &approval, credential)
+            .await
+    }
+
+    pub async fn apply_row_changes_for_profile(
+        &self,
+        profile: &ConnectionProfile,
+        plan: &RowChangePlan,
+        plan_status: &str,
+        approval: &WriteApproval,
+        credential: EphemeralCredential,
+    ) -> Result<RowApplyOutcome, EngineError> {
+        let driver = self
+            .sessions
+            .drivers_map()
+            .get(&profile.dialect)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Connect,
+                    KnownEffect::None,
+                    false,
+                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
+                    "请检查核心引擎初始化。",
+                )
+            })?;
+        grid::apply::apply_row_changes_inner(
+            &self.store,
+            driver.as_ref(),
+            profile,
+            plan,
+            plan_status,
+            approval,
+            credential,
+        )
+        .await
+    }
+
+    pub fn list_verifications(
+        &self,
+        include_resolved: bool,
+    ) -> Result<Vec<VerificationItem>, EngineError> {
+        self.store.list_verifications(include_resolved)
+    }
+
+    pub async fn probe_verification(
+        &self,
+        verification_id: &str,
+        credential: EphemeralCredential,
+    ) -> Result<VerificationProbeResult, EngineError> {
+        let item = self
+            .store
+            .get_verification(verification_id)?
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Readback,
+                    KnownEffect::None,
+                    false,
+                    format!("未找到待核实项 {verification_id}。"),
+                    "请刷新待核实列表。",
+                )
+            })?;
+        let conn_id = match &item.scope {
+            tableray_domain::VerificationScope::Object { target } => target.connection_id.0.clone(),
+            tableray_domain::VerificationScope::Database { connection_id, .. } => {
+                connection_id.0.clone()
+            }
+        };
+        let profile = self.store.get_profile(&conn_id)?.ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Readback,
+                KnownEffect::None,
+                false,
+                format!("未找到待核实项关联的连接配置 {conn_id}。"),
+                "若原连接已删除，请确认后记录原因手动消警。",
+            )
+        })?;
+        self.probe_verification_for_profile(&profile, verification_id, credential)
+            .await
+    }
+
+    pub async fn probe_verification_for_profile(
+        &self,
+        profile: &ConnectionProfile,
+        verification_id: &str,
+        credential: EphemeralCredential,
+    ) -> Result<VerificationProbeResult, EngineError> {
+        let driver = self
+            .sessions
+            .drivers_map()
+            .get(&profile.dialect)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Connect,
+                    KnownEffect::None,
+                    false,
+                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
+                    "请检查核心引擎初始化。",
+                )
+            })?;
+        task::verification::probe_verification_inner(
+            &self.store,
+            driver.as_ref(),
+            profile,
+            verification_id,
+            credential,
+        )
+        .await
+    }
+
+    pub fn resolve_verification_by_readback(
+        &self,
+        verification_id: &str,
+        note: &str,
+    ) -> Result<VerificationItem, EngineError> {
+        self.store
+            .resolve_verification_by_readback(verification_id, note)
+    }
+
+    pub fn list_task_jobs(&self, limit: u32) -> Result<Vec<TaskJobRecord>, EngineError> {
+        self.tasks.list_tasks(&self.store, limit)
+    }
+
+    pub fn list_task_receipts(
+        &self,
+        task_id: &str,
+    ) -> Result<Vec<ExecutionReceiptRecord>, EngineError> {
+        self.tasks.list_receipts(&self.store, task_id)
+    }
+
+    pub fn cancel_task(&self, task_id: &str) -> bool {
+        self.tasks.request_cancel(task_id)
+    }
+
+    pub fn attention_summary(&self) -> Result<AttentionSummary, EngineError> {
+        self.tasks.attention_summary(&self.store)
     }
 
     pub async fn browse_table(

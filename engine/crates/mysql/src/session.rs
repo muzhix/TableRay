@@ -9,10 +9,10 @@ use tableray_domain::{
     CancelDispatchOutcome, CapabilityMatrix, ColumnMeta, ConnectionId, DatabaseDriver,
     DatabaseEntry, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
     EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
-    ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile, SchemaNamespaceEntry,
-    SessionConnectRequest, SessionGeneration, SessionPurpose, SqlStatementSpan,
-    StreamFinishSummary, TableEditCapability, TableKeyInfo, TlsPolicy, TransactionState,
-    TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
+    NamedTypedValue, ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile,
+    SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
+    SqlStatementSpan, StreamFinishSummary, TableEditCapability, TableKeyInfo, TlsPolicy,
+    TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
 };
 use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
 
@@ -819,6 +819,104 @@ impl DriverSession for MySqlSession {
             }
 
             Ok(value)
+        })
+    }
+
+    fn begin_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+        Box::pin(async move {
+            crate::apply::begin_apply_tx(&mut self.conn).await?;
+            self.tx_state = TransactionState::InTransaction;
+            Ok(())
+        })
+    }
+
+    fn lock_and_read_row_for_update<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        row_identity: &'a RowIdentity,
+        columns_to_read: &'a [String],
+    ) -> BoxFuture<'a, Result<Option<Vec<NamedTypedValue>>, EngineError>> {
+        Box::pin(async move {
+            crate::apply::read_row_by_pk(
+                &mut self.conn,
+                &self.session_tz,
+                target,
+                row_identity,
+                columns_to_read,
+                true,
+            )
+            .await
+        })
+    }
+
+    fn read_row_by_pk_readonly<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        row_identity: &'a RowIdentity,
+        columns_to_read: &'a [String],
+    ) -> BoxFuture<'a, Result<Option<Vec<NamedTypedValue>>, EngineError>> {
+        Box::pin(async move {
+            crate::apply::read_row_by_pk(
+                &mut self.conn,
+                &self.session_tz,
+                target,
+                row_identity,
+                columns_to_read,
+                false,
+            )
+            .await
+        })
+    }
+
+    fn execute_row_update<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        row_identity: &'a RowIdentity,
+        changed_cells: &'a [NamedTypedValue],
+    ) -> BoxFuture<'a, Result<u64, EngineError>> {
+        Box::pin(async move {
+            crate::apply::execute_row_update(&mut self.conn, target, row_identity, changed_cells)
+                .await
+        })
+    }
+
+    fn execute_row_delete<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        row_identity: &'a RowIdentity,
+    ) -> BoxFuture<'a, Result<u64, EngineError>> {
+        Box::pin(async move {
+            crate::apply::execute_row_delete(&mut self.conn, target, row_identity).await
+        })
+    }
+
+    fn execute_row_insert<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        cells: &'a [NamedTypedValue],
+    ) -> BoxFuture<'a, Result<u64, EngineError>> {
+        Box::pin(
+            async move { crate::apply::execute_row_insert(&mut self.conn, target, cells).await },
+        )
+    }
+
+    fn commit_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+        Box::pin(async move {
+            let res = crate::apply::commit_apply_tx(&mut self.conn).await;
+            if res.is_ok() {
+                self.tx_state = TransactionState::AutoCommit;
+            } else {
+                self.protocol_dirty = true;
+            }
+            res
+        })
+    }
+
+    fn rollback_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+        Box::pin(async move {
+            let res = crate::apply::rollback_apply_tx(&mut self.conn).await;
+            self.tx_state = TransactionState::AutoCommit;
+            res
         })
     }
 
