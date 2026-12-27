@@ -149,8 +149,8 @@ struct M2ConnectionAndWorkspaceTests {
         #expect(LosslessClipboardFormatter.rawCopyString(for: .null) == "NULL")
     }
 
-    @Test("ConnectionFormHelper strips commas from ports, formats endpoints cleanly, and preserves new-draft mode")
-    func connectionFormPortAndNavigationRegressions() {
+    @Test("ConnectionFormHelper strips commas from ports and formats endpoints cleanly")
+    func connectionFormPortSanitization() {
         let withComma = ConnectionFormHelper.sanitizePortInput("3,306")
         #expect(withComma.text == "3306")
         #expect(withComma.port == 3306)
@@ -159,42 +159,13 @@ struct M2ConnectionAndWorkspaceTests {
         #expect(pgPort.text == "15432")
         #expect(pgPort.port == 15432)
 
-        let invalidZero = ConnectionFormHelper.sanitizePortInput("0")
-        #expect(invalidZero.port == nil)
-
-        let overflow = ConnectionFormHelper.sanitizePortInput("70000")
-        #expect(overflow.port == nil)
-
-        let empty = ConnectionFormHelper.sanitizePortInput("")
-        #expect(empty.text.isEmpty)
-        #expect(empty.port == nil)
+        #expect(ConnectionFormHelper.sanitizePortInput("0").port == nil)
+        #expect(ConnectionFormHelper.sanitizePortInput("70000").port == nil)
+        #expect(ConnectionFormHelper.sanitizePortInput("").port == nil)
 
         let endpoint = ConnectionFormHelper.formatEndpoint(dialect: .mysql84, host: "127.0.0.1", port: 3306)
         #expect(endpoint == "MySQL 8.4 · 127.0.0.1:3306")
         #expect(!endpoint.contains(","))
-
-        // Empty profile list + active new draft must remain in .editingNew even when name is cleared
-        #expect(
-            ConnectionFormHelper.reconcileModeOnReload(
-                currentMode: .editingNew,
-                hasInitialized: true,
-                availableProfileIds: []
-            ) == .editingNew
-        )
-        // Canceling a new draft with no saved profiles returns to Welcome
-        #expect(
-            ConnectionFormHelper.modeAfterCancelingNewDraft(
-                previousProfileId: nil,
-                availableProfileIds: []
-            ) == .welcome
-        )
-        // Canceling a new draft with a previous saved profile restores that profile
-        #expect(
-            ConnectionFormHelper.modeAfterCancelingNewDraft(
-                previousProfileId: "conn_a",
-                availableProfileIds: ["conn_a", "conn_b"]
-            ) == .editingExisting("conn_a")
-        )
     }
 
     @Test("EnvironmentTag canonical id roundtrips cleanly across SQLite persistence")

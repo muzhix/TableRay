@@ -53,17 +53,17 @@ enum ConnectedQuickOpenItem: Identifiable, Equatable {
 /// IME-safe `⌘K` Quick Open panel for `ConnectedWorkspaceView` covering loaded objects, open SQL tabs, and commands.
 public struct ConnectedQuickOpenSheet: View {
     @Bindable public var controller: ConnectedWorkspaceController
-    public let onBackToConnectionCenter: () -> Void
+    public let onShowConnectionCenter: () -> Void
 
     @State private var query = ""
     @State private var selectedId: String?
 
     public init(
         controller: ConnectedWorkspaceController,
-        onBackToConnectionCenter: @escaping () -> Void
+        onShowConnectionCenter: @escaping () -> Void
     ) {
         self.controller = controller
-        self.onBackToConnectionCenter = onBackToConnectionCenter
+        self.onShowConnectionCenter = onShowConnectionCenter
     }
 
     private var filteredItems: [ConnectedQuickOpenItem] {
@@ -78,7 +78,12 @@ public struct ConnectedQuickOpenSheet: View {
             .command(id: "new-sql", title: "新建独立 SQL 标签", subtitle: "快捷键 ⌘T", symbol: "terminal"),
             .command(id: "refresh", title: "刷新当前视图与对象树", subtitle: "快捷键 ⌘R", symbol: "arrow.clockwise"),
             .command(id: "inspector", title: "显示/隐藏右侧整行检查器", subtitle: "快捷键 Space", symbol: "sidebar.right"),
-            .command(id: "conn-center", title: "返回连接中心", subtitle: "管理或切换连接配置", symbol: "rectangle.stack"),
+            .command(
+                id: "conn-center",
+                title: "显示连接中心",
+                subtitle: "快捷键 ⌘⇧0 · 打开或切换其他连接工作窗口",
+                symbol: "rectangle.stack"
+            ),
         ])
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -175,7 +180,7 @@ public struct ConnectedQuickOpenSheet: View {
             case "new-sql": Task { await controller.openNewSqlTab() }
             case "refresh": Task { await controller.refreshActiveTab() }
             case "inspector": controller.isInspectorOpen.toggle()
-            case "conn-center": onBackToConnectionCenter()
+            case "conn-center": onShowConnectionCenter()
             default: break
             }
         }

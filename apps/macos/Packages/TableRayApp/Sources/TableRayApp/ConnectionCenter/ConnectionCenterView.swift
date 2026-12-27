@@ -1,387 +1,342 @@
 import AppKit
 import SwiftUI
 
-/// Central management view for persisted `ConnectionProfile`s, password-free import/export, and launching workspaces.
+/// Singleton connection launcher hub:
+/// - 0 saved profiles -> centered `WelcomeView` (`DESIGN.md §5.1`).
+/// - >=1 saved profiles -> high-frequency connection launcher with unified sidebar, reliable single-click selection,
+///   double-click/Return launch, connectivity probe dots, modal sheet editing (`⌘E`), and guarded deletion (`⌘⌫`).
 public struct ConnectionCenterView: View {
     public let engine: EngineClient
     public let keychain: any KeychainStoring
-    public let onOpenWorkspace: (AppConnectionProfile, String) -> Void
+    @Bindable public var runtime: AppRuntime
+    public let onOpenWorkspace: (AppConnectionProfile, String, Bool) -> Void
     public let onEnterDemo: () -> Void
 
-    @State private var profiles: [AppConnectionProfile] = []
-    @State private var selectedProfileId: String?
-    @State private var previousSelectedProfileId: String?
-    @State private var detailMode: ConnectionDetailMode = .welcome
-    @State private var hasLoadedInitialProfiles = false
-    @State private var draft = AppProfileDraft()
-    @State private var formResetToken = UUID()
-    @State private var passwordInput = ""
-    @State private var testResult: AppConnectionTestResult?
-    @State private var isTesting = false
-    @State private var feedbackMessage: String?
+    @State var profiles: [AppConnectionProfile] = []
+    @State var selectedScope: ConnectionHubFilter = .all
+    @State var selectedProfileId: String?
+    @State var searchText = ""
+    @State var editorSheet: ConnectionEditorSheet?
+    @State var draft = AppProfileDraft()
+    @State var formResetToken = UUID()
+    @State var passwordInput = ""
+    @State var testResult: AppConnectionTestResult?
+    @State var isTesting = false
+    @State var probeStatuses: [String: ConnectionProbeStatus] = [:]
+    @State var feedback: ConnectionFeedbackBanner?
+    @State var pendingDeleteProfile: AppConnectionProfile?
+    @State var blockedDeleteProfile: (profile: AppConnectionProfile, count: Int)?
+    @State var lastTapProfileId: String?
+    @State var lastTapDate: Date = .distantPast
 
     public init(
         engine: EngineClient,
         keychain: any KeychainStoring,
-        onOpenWorkspace: @escaping (AppConnectionProfile, String) -> Void,
+        runtime: AppRuntime,
+        onOpenWorkspace: @escaping (AppConnectionProfile, String, Bool) -> Void,
         onEnterDemo: @escaping () -> Void
     ) {
         self.engine = engine
         self.keychain = keychain
+        self.runtime = runtime
         self.onOpenWorkspace = onOpenWorkspace
         self.onEnterDemo = onEnterDemo
     }
 
     public var body: some View {
-        NavigationSplitView {
-            profileSidebar
-        } detail: {
-            detailContent
+        Group {
+            if profiles.isEmpty {
+                WelcomeView(
+                    onCreateConnection: beginNewDraft,
+                    onOpenSqlFile: openLocalSqlPlaceholder,
+                    onImportSanitizedProfiles: importSanitizedProfiles,
+                    onEnterDemoWorkspace: onEnterDemo
+                )
+            } else {
+                launcherSplitView
+                    .searchable(
+                        text: $searchText,
+                        placement: .toolbar,
+                        prompt: "搜索连接、主机或环境…"
+                    )
+            }
+        }
+        .frame(minWidth: 720, minHeight: 460)
+        .toolbar {
+            if !profiles.isEmpty {
+                launcherToolbarItems
+            }
         }
         .onAppear(perform: reloadProfiles)
-    }
-
-    @ViewBuilder
-    private var detailContent: some View {
-        switch detailMode {
-        case .welcome:
-            WelcomeView(
-                onCreateConnection: beginNewDraft,
-                onOpenSqlFile: {},
-                onImportSanitizedProfiles: importSanitizedProfiles,
-                onEnterDemoWorkspace: onEnterDemo
-            )
-        case .editingNew:
-            ConnectionFormView(
-                draft: $draft,
-                passwordInput: $passwordInput,
-                isCreatingNew: true,
-                configRevision: nil,
-                formResetToken: formResetToken,
-                showCancelNew: !profiles.isEmpty,
-                testResult: testResult,
-                isTesting: isTesting,
-                onCancelNew: cancelNewDraft,
-                onReturnToWelcome: returnToWelcome,
-                onTestConnection: runTestConnection,
-                onSave: { _ = saveDraft() },
-                onConnectNow: connectCurrentDraft
-            )
-        case let .editingExisting(profileId):
-            let revision = profiles.first(where: { $0.connectionId == profileId })?.configRevision
-            ConnectionFormView(
-                draft: $draft,
-                passwordInput: $passwordInput,
-                isCreatingNew: false,
-                configRevision: revision,
-                formResetToken: formResetToken,
-                showCancelNew: false,
-                testResult: testResult,
-                isTesting: isTesting,
-                onCancelNew: {},
-                onReturnToWelcome: returnToWelcome,
-                onTestConnection: runTestConnection,
-                onSave: { _ = saveDraft() },
-                onConnectNow: connectCurrentDraft
+        .sheet(item: $editorSheet) { sheet in
+            editorSheetContent(for: sheet)
+        }
+        .alert(deleteConfirmTitle, isPresented: deleteConfirmBinding, presenting: pendingDeleteProfile) { target in
+            Button("取消", role: .cancel) { pendingDeleteProfile = nil }
+            Button("删除连接", role: .destructive) {
+                performConfirmedDelete(target)
+                pendingDeleteProfile = nil
+            }
+        } message: { target in
+            Text(deleteConfirmMessage(for: target))
+        }
+        .alert("无法删除使用中的连接配置", isPresented: blockedDeleteBinding, presenting: blockedDeleteProfile) { blocked in
+            Button("取消", role: .cancel) { blockedDeleteProfile = nil }
+            Button("前往该工作窗口") {
+                _ = runtime.focusFirstWorkspace(forConnectionId: blocked.profile.connectionId)
+                blockedDeleteProfile = nil
+            }
+        } message: { blocked in
+            Text(
+                "连接配置「\(blocked.profile.name)」当前正在 \(blocked.count) 个工作窗口中使用。"
+                    + "删除配置前请先关闭对应工作窗口，以确保未提交草稿与活动事务受到关闭保护。"
             )
         }
     }
 
-    private var profileSidebar: some View {
-        VStack(spacing: 0) {
-            List(selection: $selectedProfileId) {
-                ForEach(groupedProfiles, id: \.group) { section in
-                    Section(section.group) {
-                        ForEach(section.items) { profile in
-                            ConnectionProfileSidebarRow(profile: profile)
-                                .tag(profile.connectionId)
-                        }
+    private func editorSheetContent(for sheet: ConnectionEditorSheet) -> some View {
+        let isNew = switch sheet {
+        case .create, .duplicate: true
+        case .edit: false
+        }
+        let revision: UInt64? = if case let .edit(profileId) = sheet {
+            profiles.first { $0.connectionId == profileId }?.configRevision
+        } else {
+            nil
+        }
+        return ConnectionFormView(
+            draft: $draft,
+            passwordInput: $passwordInput,
+            isCreatingNew: isNew,
+            configRevision: revision,
+            formResetToken: formResetToken,
+            testResult: testResult,
+            isTesting: isTesting,
+            onCancel: { editorSheet = nil },
+            onRequestDelete: isNew ? nil : {
+                if case let .edit(profileId) = sheet {
+                    let target = profiles.first { $0.connectionId == profileId }
+                    if let target {
+                        editorSheet = nil
+                        requestDelete(target)
                     }
                 }
-            }
-            .onChange(of: selectedProfileId) { _, newId in
-                handleSidebarSelectionChange(newId)
-            }
-
-            Divider()
-            sidebarFooter
-        }
-        .frame(minWidth: 248)
-    }
-
-    private var sidebarFooter: some View {
-        VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
-            HStack(spacing: SemanticTokens.spacingXS) {
-                Button(action: beginNewDraft) {
-                    Image(systemName: "plus")
-                }
-                .help("新建连接配置")
-
-                Button(action: deleteSelectedProfile) {
-                    Image(systemName: "minus")
-                }
-                .disabled(selectedProfileId == nil)
-                .help("删除选中连接")
-
-                Button(action: returnToWelcome) {
-                    Image(systemName: "house")
-                }
-                .disabled(detailMode == .welcome)
-                .help("返回欢迎页")
-
-                Spacer()
-
-                Button(action: importSanitizedProfiles) {
-                    Image(systemName: "square.and.arrow.down")
-                }
-                .help("导入无密码连接清单")
-
-                Button(action: exportSanitizedProfiles) {
-                    Image(systemName: "square.and.arrow.up")
-                }
-                .disabled(profiles.isEmpty)
-                .help("导出无密码连接清单")
-            }
-
-            if let feedbackMessage {
-                Text(feedbackMessage)
-                    .font(.caption2)
-                    .foregroundStyle(SemanticTokens.secondaryText)
-                    .lineLimit(2)
-            }
-        }
-        .padding(SemanticTokens.spacingSM)
-    }
-
-    private var groupedProfiles: [(group: String, items: [AppConnectionProfile])] {
-        let grouped = Dictionary(grouping: profiles) {
-            $0.groupName.isEmpty ? "默认分组" : $0.groupName
-        }
-        return grouped.keys.sorted().map { key in
-            (group: key, items: grouped[key] ?? [])
-        }
+            },
+            onTestConnection: runFormTestConnection,
+            onSave: {
+                if saveDraft() != nil { editorSheet = nil }
+            },
+            onConnectNow: saveAndConnectFromSheet
+        )
+        .frame(width: 660, height: 640)
     }
 }
 
 private extension ConnectionCenterView {
-    func reloadProfiles() {
-        do {
-            profiles = try engine.listProfiles()
-            let nextMode = ConnectionFormHelper.reconcileModeOnReload(
-                currentMode: detailMode,
-                hasInitialized: hasLoadedInitialProfiles,
-                availableProfileIds: profiles.map(\.connectionId)
+    @ToolbarContentBuilder
+    var launcherToolbarItems: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: beginNewDraft) {
+                Label("新建连接", systemImage: "plus")
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .help("新建连接配置 (⌘N)")
+        }
+    }
+
+    var launcherSplitView: some View {
+        HStack(spacing: 0) {
+            ConnectionCenterSidebarView(
+                profiles: profiles,
+                recentProfileCount: recentProfileCount,
+                groupNames: allGroupNames,
+                selectedScope: $selectedScope,
+                onOpenLocalSql: openLocalSqlPlaceholder,
+                onImportProfiles: importSanitizedProfiles,
+                onExportProfiles: exportSanitizedProfiles,
+                onEnterDemo: onEnterDemo
             )
-            hasLoadedInitialProfiles = true
-            detailMode = nextMode
-            if case let .editingExisting(profileId) = nextMode {
-                selectedProfileId = profileId
-                loadProfileIntoDraft(id: profileId)
-            } else {
-                selectedProfileId = nil
+            .frame(width: 204)
+
+            Divider()
+
+            VStack(spacing: 0) {
+                profileListPane
+                Divider()
+                ConnectionCenterFooterBar(
+                    selectedProfile: selectedProfile,
+                    isSelectedOpen: selectedProfile.map {
+                        runtime.activeConnectionIds.contains($0.connectionId)
+                    } ?? false,
+                    isTesting: isTesting && editorSheet == nil,
+                    feedback: feedback,
+                    onTest: {
+                        if let selected = selectedProfile { runQuickTestConnection(for: selected) }
+                    },
+                    onEdit: {
+                        if let selected = selectedProfile { beginEdit(selected) }
+                    },
+                    onOpenWorkspace: {
+                        if let selected = selectedProfile { openProfile(selected, forceNewWindow: false) }
+                    }
+                )
             }
-        } catch {
-            feedbackMessage = error.localizedDescription
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(SemanticTokens.windowBackground)
+        .background(hiddenLauncherShortcuts)
     }
 
-    func handleSidebarSelectionChange(_ newId: String?) {
-        guard let newId else {
-            if case .editingExisting = detailMode {
-                detailMode = .welcome
+    @ViewBuilder
+    var profileListPane: some View {
+        let items = filteredProfiles
+        if items.isEmpty {
+            VStack(spacing: SemanticTokens.spacingSM) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(SemanticTokens.tertiaryText)
+                Text(searchText.isEmpty ? "当前分组暂无连接配置" : "未找到匹配的连接配置")
+                    .font(.callout)
+                    .foregroundStyle(SemanticTokens.secondaryText)
+                if !searchText.isEmpty {
+                    Button("清空搜索") { searchText = "" }
+                        .controlSize(.small)
+                }
             }
-            return
-        }
-        previousSelectedProfileId = newId
-        if detailMode == .editingExisting(newId), draft.connectionId == newId {
-            return
-        }
-        detailMode = .editingExisting(newId)
-        loadProfileIntoDraft(id: newId)
-    }
-
-    func loadProfileIntoDraft(id: String) {
-        testResult = nil
-        guard let profile = profiles.first(where: { $0.connectionId == id }) else { return }
-        draft = AppProfileDraft(
-            connectionId: profile.connectionId,
-            name: profile.name,
-            groupName: profile.groupName,
-            environmentTag: profile.environmentTag,
-            safetyProfile: profile.safetyProfile,
-            dialect: profile.dialect,
-            host: profile.host,
-            port: profile.port,
-            username: profile.username,
-            defaultDatabase: profile.defaultDatabase,
-            timezonePolicy: profile.timezonePolicy,
-            tlsPolicy: profile.tlsPolicy,
-            credentialRef: profile.credentialRef
-        )
-        // Never touch Keychain eagerly on row selection; read lazily on Test Connection / Open Workspace.
-        passwordInput = ""
-        formResetToken = UUID()
-    }
-
-    func beginNewDraft() {
-        if let currentId = selectedProfileId {
-            previousSelectedProfileId = currentId
-        }
-        selectedProfileId = nil
-        testResult = nil
-        draft = AppProfileDraft(name: "")
-        passwordInput = ""
-        formResetToken = UUID()
-        detailMode = .editingNew
-    }
-
-    func cancelNewDraft() {
-        testResult = nil
-        let nextMode = ConnectionFormHelper.modeAfterCancelingNewDraft(
-            previousProfileId: previousSelectedProfileId,
-            availableProfileIds: profiles.map(\.connectionId)
-        )
-        detailMode = nextMode
-        if case let .editingExisting(profileId) = nextMode {
-            selectedProfileId = profileId
-            loadProfileIntoDraft(id: profileId)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(SemanticTokens.windowBackground)
         } else {
-            selectedProfileId = nil
-        }
-    }
-
-    func returnToWelcome() {
-        testResult = nil
-        selectedProfileId = nil
-        detailMode = .welcome
-    }
-
-    @discardableResult
-    func saveDraft() -> AppConnectionProfile? {
-        do {
-            var updatedDraft = draft
-            updatedDraft.name = updatedDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            updatedDraft.host = updatedDraft.host.trimmingCharacters(in: .whitespacesAndNewlines)
-            updatedDraft.username = updatedDraft.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            let credRef = updatedDraft.credentialRef ?? "cred_\(UUID().uuidString.lowercased())"
-            if !passwordInput.isEmpty {
-                try keychain.saveSecret(passwordInput, forAccount: credRef)
-                updatedDraft.credentialRef = credRef
-            }
-            let saved = try engine.saveProfile(updatedDraft)
-            detailMode = .editingExisting(saved.profile.connectionId)
-            selectedProfileId = saved.profile.connectionId
-            previousSelectedProfileId = saved.profile.connectionId
-            passwordInput = ""
-            reloadProfiles()
-            feedbackMessage = saved.revisionIncremented
-                ? "已保存（配置修订号递增至 r\(saved.profile.configRevision)）"
-                : "已保存展示字段（配置修订号保持 r\(saved.profile.configRevision)）"
-            return saved.profile
-        } catch {
-            feedbackMessage = error.localizedDescription
-            return nil
-        }
-    }
-
-    func connectCurrentDraft() {
-        let typedPassword = passwordInput
-        guard let profile = saveDraft() else { return }
-        let store = keychain
-        Task {
-            do {
-                let secret = try await Task.detached(priority: .userInitiated) {
-                    try ConnectionFormHelper.resolveActionPassword(
-                        typedPassword: typedPassword,
-                        credentialRef: profile.credentialRef,
-                        keychain: store
-                    )
-                }.value
-                await MainActor.run {
-                    onOpenWorkspace(profile, secret)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if selectedScope == .all, searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ForEach(groupedFilteredProfiles(items), id: \.group) { section in
+                            groupCardSection(title: section.group, items: section.items)
+                        }
+                    } else {
+                        groupCardSection(title: currentScopeHeading, items: items)
+                    }
                 }
-            } catch {
-                await MainActor.run {
-                    feedbackMessage = error.localizedDescription
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+            }
+            .background(SemanticTokens.windowBackground)
+        }
+    }
+
+    func groupCardSection(title: String, items: [AppConnectionProfile]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(verbatim: title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(SemanticTokens.secondaryText)
+                Text(verbatim: "\(items.count)")
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(SemanticTokens.tertiaryText)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+
+            ForEach(items) { profile in
+                launcherRow(for: profile)
+            }
+        }
+    }
+
+    func launcherRow(for profile: AppConnectionProfile) -> some View {
+        let isOpen = runtime.activeConnectionIds.contains(profile.connectionId)
+        let isSelected = selectedProfileId == profile.connectionId
+        return ConnectionLauncherRow(
+            profile: profile,
+            isSelected: isSelected,
+            isOpenInWorkspace: isOpen,
+            probeStatus: probeStatuses[profile.connectionId],
+            onTapCard: { handleCardTap(profile) },
+            onOpenWorkspace: {
+                selectedProfileId = profile.connectionId
+                openProfile(profile, forceNewWindow: false)
+            },
+            onEdit: {
+                selectedProfileId = profile.connectionId
+                beginEdit(profile)
+            }
+        )
+        .contextMenu {
+            profileContextMenu(for: profile, isOpen: isOpen)
+        }
+    }
+
+    @ViewBuilder
+    func profileContextMenu(for profile: AppConnectionProfile, isOpen: Bool) -> some View {
+        Button {
+            selectedProfileId = profile.connectionId
+            openProfile(profile, forceNewWindow: false)
+        } label: {
+            Label(isOpen ? "切换到工作窗口" : "打开工作窗口", systemImage: "arrow.up.right.square")
+        }
+        Button {
+            selectedProfileId = profile.connectionId
+            openProfile(profile, forceNewWindow: true)
+        } label: {
+            Label("在新窗口中打开", systemImage: "plus.rectangle.on.rectangle")
+        }
+        Divider()
+        Button {
+            selectedProfileId = profile.connectionId
+            beginEdit(profile)
+        } label: {
+            Label("编辑配置…", systemImage: "pencil")
+        }
+        Button {
+            selectedProfileId = profile.connectionId
+            runQuickTestConnection(for: profile)
+        } label: {
+            Label("测试连接", systemImage: "antenna.radiowaves.left.and.right")
+        }
+        Button { beginDuplicate(profile) } label: { Label("复制配置", systemImage: "doc.on.doc") }
+        Button {
+            exportSanitizedProfiles(selectedIds: [profile.connectionId])
+        } label: {
+            Label("导出此配置（无密码）", systemImage: "square.and.arrow.up")
+        }
+        Divider()
+        Button(role: .destructive) {
+            requestDelete(profile)
+        } label: {
+            Label("删除连接…", systemImage: "trash")
+        }
+    }
+
+    var hiddenLauncherShortcuts: some View {
+        Group {
+            Button("") {
+                if let selected = selectedProfile, editorSheet == nil {
+                    openProfile(selected, forceNewWindow: false)
                 }
             }
-        }
-    }
+            .keyboardShortcut(.return, modifiers: [])
 
-    func deleteSelectedProfile() {
-        guard let id = selectedProfileId,
-              let target = profiles.first(where: { $0.connectionId == id })
-        else { return }
-        if let ref = target.credentialRef {
-            try? keychain.deleteSecret(forAccount: ref)
-        }
-        _ = try? engine.deleteProfile(connectionId: id)
-        selectedProfileId = nil
-        previousSelectedProfileId = nil
-        draft = AppProfileDraft()
-        passwordInput = ""
-        reloadProfiles()
-    }
-
-    func runTestConnection() {
-        isTesting = true
-        testResult = nil
-        let typedPassword = passwordInput
-        let currentDraft = draft
-        let store = keychain
-        Task {
-            do {
-                let secret = try await Task.detached(priority: .userInitiated) {
-                    try ConnectionFormHelper.resolveActionPassword(
-                        typedPassword: typedPassword,
-                        credentialRef: currentDraft.credentialRef,
-                        keychain: store
-                    )
-                }.value
-                let req = ConnectionFormHelper.makeProbeRequest(draft: currentDraft, password: secret)
-                let result = await engine.testConnection(req)
-                await MainActor.run {
-                    testResult = result
-                    isTesting = false
-                }
-            } catch {
-                await MainActor.run {
-                    isTesting = false
-                    feedbackMessage = error.localizedDescription
-                    testResult = ConnectionFormHelper.keychainFailureTestResult(error)
-                }
+            Button("") {
+                if let selected = selectedProfile, editorSheet == nil { beginEdit(selected) }
             }
-        }
-    }
+            .keyboardShortcut("e", modifiers: .command)
 
-    func exportSanitizedProfiles() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "tableray-connections-sanitized.json"
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                let json = try engine.exportProfilesSanitized()
-                try json.write(to: url, atomically: true, encoding: .utf8)
-                feedbackMessage = "已导出无密码连接清单（已剥离全部凭据）"
-            } catch {
-                feedbackMessage = error.localizedDescription
+            Button("") {
+                if let selected = selectedProfile, editorSheet == nil { requestDelete(selected) }
             }
-        }
-    }
+            .keyboardShortcut(.delete, modifiers: .command)
 
-    func importSanitizedProfiles() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                let json = try String(contentsOf: url, encoding: .utf8)
-                let imported = try engine.importProfilesSanitized(jsonPayload: json)
-                hasLoadedInitialProfiles = false
-                reloadProfiles()
-                feedbackMessage = "已导入 \(imported.count) 个连接配置（请按需补录 Keychain 密码）"
-            } catch {
-                feedbackMessage = error.localizedDescription
+            Button("") {
+                if editorSheet == nil { moveSelection(delta: -1) }
             }
+            .keyboardShortcut(.upArrow, modifiers: [])
+
+            Button("") {
+                if editorSheet == nil { moveSelection(delta: 1) }
+            }
+            .keyboardShortcut(.downArrow, modifiers: [])
         }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
     }
 }

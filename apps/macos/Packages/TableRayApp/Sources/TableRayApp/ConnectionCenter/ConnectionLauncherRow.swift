@@ -1,0 +1,282 @@
+import SwiftUI
+
+/// Rich launcher card row for a persisted `AppConnectionProfile` with ternary environment badge,
+/// connectivity probe status dot (green = passed, red/orange = failed), active workspace indicator,
+/// clear selection highlight, and comfortably sized right-side action buttons.
+struct ConnectionLauncherRow: View {
+    let profile: AppConnectionProfile
+    let isSelected: Bool
+    let isOpenInWorkspace: Bool
+    let probeStatus: ConnectionProbeStatus?
+    let onTapCard: () -> Void
+    let onOpenWorkspace: () -> Void
+    let onEdit: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        let envColor = SemanticTokens.environmentColor(for: profile.environmentTag.tone)
+        let endpoint = ConnectionFormHelper.formatEndpoint(
+            dialect: profile.dialect,
+            host: profile.host,
+            port: profile.port
+        )
+
+        HStack(spacing: SemanticTokens.spacingMD) {
+            VStack(alignment: .leading, spacing: 5) {
+                titleLine(envColor: envColor)
+                endpointLine(endpoint: endpoint)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            trailingActions
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .background(cardBackground, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(cardBorderColor, lineWidth: isSelected ? 1.25 : 0.75)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onTapGesture(perform: onTapCard)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+    }
+
+    private func titleLine(envColor: Color) -> some View {
+        HStack(spacing: SemanticTokens.spacingSM) {
+            probeStatusIndicator
+
+            Text(verbatim: profile.name)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(SemanticTokens.primaryText)
+                .lineLimit(1)
+
+            HStack(spacing: 4) {
+                Image(systemName: profile.environmentTag.symbolName)
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(profile.environmentTag.name)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(envColor)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(envColor.opacity(0.12), in: Capsule())
+
+            if profile.safetyProfile != .standard {
+                HStack(spacing: 3) {
+                    Image(systemName: profile.safetyProfile == .readOnlyGuard ? "lock.fill" : "shield.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(profile.safetyProfile.rawValue)
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .foregroundStyle(
+                    profile.safetyProfile == .protected
+                        ? SemanticTokens.warningAccent
+                        : SemanticTokens.secondaryText
+                )
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(SemanticTokens.subtleSurface, in: Capsule())
+            }
+
+            if isOpenInWorkspace {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(SemanticTokens.successAccent)
+                        .frame(width: 6, height: 6)
+                    Text("已打开")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(SemanticTokens.successAccent)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(SemanticTokens.successAccent.opacity(0.12), in: Capsule())
+            } else if let probeStatus {
+                probeBadgeIfNeeded(probeStatus)
+            }
+        }
+    }
+
+    private func endpointLine(endpoint: String) -> some View {
+        HStack(spacing: SemanticTokens.spacingSM) {
+            Text(verbatim: endpoint)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(SemanticTokens.secondaryText)
+                .lineLimit(1)
+
+            if let defaultDb = profile.defaultDatabase, !defaultDb.isEmpty {
+                Text(verbatim: "· \(defaultDb)")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(SemanticTokens.secondaryText)
+                    .lineLimit(1)
+            }
+
+            tlsSummaryBadge
+
+            Text(verbatim: "r\(profile.configRevision)")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(SemanticTokens.tertiaryText)
+        }
+    }
+
+    @ViewBuilder
+    private var probeStatusIndicator: some View {
+        switch probeStatus {
+        case .testing:
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: 10, height: 10)
+                .help("正在校验连接连通性…")
+        case let .succeeded(version):
+            Circle()
+                .fill(SemanticTokens.successAccent)
+                .frame(width: 8, height: 8)
+                .overlay(
+                    Circle()
+                        .strokeBorder(SemanticTokens.successAccent.opacity(0.35), lineWidth: 2)
+                        .frame(width: 12, height: 12)
+                )
+                .help(version.map { "连通性校验通过（\($0)）" } ?? "连通性校验通过")
+                .accessibilityLabel("连通性校验通过")
+        case let .failed(kind, summary):
+            let dotColor = (kind == .permission)
+                ? SemanticTokens.warningAccent
+                : SemanticTokens.dangerAccent
+            Circle()
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+                .overlay(
+                    Circle()
+                        .strokeBorder(dotColor.opacity(0.35), lineWidth: 2)
+                        .frame(width: 12, height: 12)
+                )
+                .help("\(kind?.rawValue ?? "连接失败")：\(summary)")
+                .accessibilityLabel(kind?.rawValue ?? "连通性校验失败")
+        case nil:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func probeBadgeIfNeeded(_ status: ConnectionProbeStatus) -> some View {
+        switch status {
+        case let .succeeded(version):
+            if let version {
+                Text(verbatim: version)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(SemanticTokens.successAccent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(SemanticTokens.successAccent.opacity(0.10), in: Capsule())
+            }
+        case let .failed(kind, summary):
+            let color = (kind == .permission) ? SemanticTokens.warningAccent : SemanticTokens.dangerAccent
+            Text(kind?.rawValue ?? "校验失败")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(color)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(color.opacity(0.10), in: Capsule())
+                .help(summary)
+        case .testing:
+            Text("校验中…")
+                .font(.system(size: 10.5))
+                .foregroundStyle(SemanticTokens.secondaryText)
+        }
+    }
+
+    private var trailingActions: some View {
+        HStack(spacing: 8) {
+            Button(action: onEdit) {
+                Image(systemName: "pencil")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(SemanticTokens.secondaryText)
+                    .frame(width: 30, height: 28)
+                    .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7)
+                            .strokeBorder(SemanticTokens.separator.opacity(0.65), lineWidth: 0.75)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("编辑配置 (⌘E)")
+            .accessibilityLabel("编辑配置")
+
+            Button(action: onOpenWorkspace) {
+                HStack(spacing: 4) {
+                    Text(isOpenInWorkspace ? "切换" : "连接")
+                        .font(.system(size: 12, weight: .medium))
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(isSelected || isHovering ? Color.white : SemanticTokens.primaryText)
+                .padding(.horizontal, 11)
+                .frame(height: 28)
+                .background(
+                    isSelected || isHovering ? Color.accentColor : SemanticTokens.controlBackground,
+                    in: RoundedRectangle(cornerRadius: 7)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(
+                            isSelected || isHovering ? Color.clear : SemanticTokens.separator.opacity(0.65),
+                            lineWidth: 0.75
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .help(isOpenInWorkspace ? "切换到已打开的工作窗口 (↵)" : "打开工作窗口 (↵)")
+        }
+        .opacity(isSelected || isHovering ? 1.0 : 0.78)
+    }
+
+    private var cardBackground: Color {
+        if isSelected {
+            return Color.accentColor.opacity(0.08)
+        }
+        if isHovering {
+            return SemanticTokens.subtleSurface
+        }
+        return SemanticTokens.textBackground
+    }
+
+    private var cardBorderColor: Color {
+        if isSelected {
+            return Color.accentColor.opacity(0.62)
+        }
+        if isHovering {
+            return SemanticTokens.separator.opacity(0.85)
+        }
+        return SemanticTokens.separator.opacity(0.45)
+    }
+}
+
+private extension ConnectionLauncherRow {
+    @ViewBuilder
+    var tlsSummaryBadge: some View {
+        if let warn = profile.tlsWarningLabel {
+            HStack(spacing: 3) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9.5))
+                Text(warn)
+                    .font(.caption2.weight(.medium))
+            }
+            .foregroundStyle(
+                profile.tlsPolicy == .disabled
+                    ? SemanticTokens.dangerAccent
+                    : SemanticTokens.warningAccent
+            )
+        } else if profile.tlsPolicy != .disabled {
+            HStack(spacing: 2) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 9))
+                Text("TLS")
+                    .font(.system(size: 10.5, design: .monospaced))
+            }
+            .foregroundStyle(SemanticTokens.tertiaryText)
+        }
+    }
+}

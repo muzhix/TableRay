@@ -51,7 +51,7 @@ public struct MenuBarVisibilityModel: Sendable, Equatable {
 
     /// Strictly sanitized menu titles containing ZERO hosts, databases, tables, SQL, or credentials.
     public func menuItemTitles(workspaceWindowCount: Int) -> [String] {
-        var titles = [AppStrings.localized("menubar.show")]
+        var titles = [AppStrings.localized("menubar.show"), "显示连接中心"]
         if workspaceWindowCount > 1 {
             for idx in 1 ... workspaceWindowCount {
                 titles.append("工作窗口 \(idx)")
@@ -75,6 +75,8 @@ public struct MenuBarVisibilityModel: Sendable, Equatable {
 @MainActor
 public final class StatusBarController: NSObject {
     public static let shared = StatusBarController()
+
+    public var onShowConnectionCenter: (() -> Void)?
 
     private var statusItem: NSStatusItem?
     private var model = MenuBarVisibilityModel()
@@ -146,7 +148,10 @@ public final class StatusBarController: NSObject {
             return false
         }
         let identifier = window.identifier?.rawValue ?? ""
-        if identifier.contains("about") || identifier.contains("settings") {
+        let isAuxiliary = identifier.contains("about")
+            || identifier.contains("settings")
+            || identifier.contains("connection-center")
+        if isAuxiliary {
             return false
         }
         return window.canBecomeMain
@@ -182,6 +187,14 @@ public final class StatusBarController: NSObject {
         showItem.target = self
         menu.addItem(showItem)
 
+        let hubItem = NSMenuItem(
+            title: "显示连接中心",
+            action: #selector(showConnectionCenter),
+            keyEquivalent: ""
+        )
+        hubItem.target = self
+        menu.addItem(hubItem)
+
         let workspaceCount = max(trackedWorkspaceWindows.count, model.minimizedWorkspaceWindowIDs.count)
         if workspaceCount > 1 {
             menu.addItem(.separator())
@@ -213,6 +226,10 @@ public final class StatusBarController: NSObject {
         for window in trackedWorkspaceWindows where window.isMiniaturized {
             window.deminiaturize(nil)
         }
+    }
+
+    @objc private func showConnectionCenter() {
+        onShowConnectionCenter?()
     }
 
     @objc private func restoreWorkspaceWindowAtIndex(_ sender: NSMenuItem) {

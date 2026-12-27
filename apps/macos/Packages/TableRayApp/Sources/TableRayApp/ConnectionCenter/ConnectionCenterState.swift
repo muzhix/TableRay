@@ -1,13 +1,79 @@
 import Foundation
 
-/// Explicit detail-pane mode for `ConnectionCenterView` (decoupled from `draft.name` emptiness).
-public enum ConnectionDetailMode: Sendable, Equatable {
-    case welcome
-    case editingNew
-    case editingExisting(String)
+/// Sidebar filter scope in the Connection Center launcher.
+public enum ConnectionHubFilter: Hashable, Sendable {
+    case all
+    case recent
+    case group(String)
 }
 
-/// Pure formatting, validation, and navigation helpers for `ConnectionCenterView` & `ConnectionFormView`.
+/// Modal sheet identity for creating, editing, or duplicating a `ConnectionProfile`.
+public enum ConnectionEditorSheet: Identifiable, Equatable, Sendable {
+    case create
+    case edit(profileId: String)
+    case duplicate(sourceProfileId: String)
+
+    public var id: String {
+        switch self {
+        case .create: "create"
+        case let .edit(profileId): "edit:\(profileId)"
+        case let .duplicate(sourceId): "duplicate:\(sourceId)"
+        }
+    }
+}
+
+/// Guard evaluation result before deleting a persisted `ConnectionProfile`.
+public enum ConnectionDeleteGuardDecision: Equatable, Sendable {
+    case blockedByOpenWorkspaces(count: Int)
+    case requireConfirmation(requiresElevatedWarning: Bool)
+}
+
+/// Latest connectivity probe status tracked per `connectionId` inside the Connection Center.
+public enum ConnectionProbeStatus: Equatable, Sendable {
+    case testing
+    case succeeded(serverVersion: String?)
+    case failed(kind: AppConnectionTestFailureKind?, summary: String)
+
+    public var isFailureWarningTone: Bool {
+        if case .failed(.permission, _) = self {
+            return true
+        }
+        return false
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .testing:
+            "校验中…"
+        case let .succeeded(version):
+            version.map { "已连通 · \($0)" } ?? "已连通"
+        case let .failed(kind, _):
+            kind?.rawValue ?? "校验失败"
+        }
+    }
+}
+
+/// Visual tone for the bottom inline status bar in `ConnectionCenterView`.
+public enum ConnectionFeedbackTone: Equatable, Sendable {
+    case neutral
+    case testing
+    case success
+    case warning
+    case error
+}
+
+/// Structured bottom feedback banner model.
+public struct ConnectionFeedbackBanner: Equatable, Sendable {
+    public let tone: ConnectionFeedbackTone
+    public let message: String
+
+    public init(tone: ConnectionFeedbackTone, message: String) {
+        self.tone = tone
+        self.message = message
+    }
+}
+
+/// Pure formatting, validation, filtering, and guard helpers for `ConnectionCenterView` & `ConnectionFormView`.
 public enum ConnectionFormHelper {
     /// Strips non-ASCII-digit characters (including locale grouping commas) and validates port range `1...65535`.
     public static func sanitizePortInput(_ raw: String) -> (text: String, port: UInt16?) {
@@ -39,15 +105,89 @@ public enum ConnectionFormHelper {
         return lower == "localhost" || lower == "127.0.0.1" || lower == "::1"
     }
 
-    /// Computes the next detail mode after closing/canceling a new draft.
-    public static func modeAfterCancelingNewDraft(
-        previousProfileId: String?,
-        availableProfileIds: [String]
-    ) -> ConnectionDetailMode {
-        if let prevId = previousProfileId, availableProfileIds.contains(prevId) {
-            return .editingExisting(prevId)
+    /// Normalizes a profile's group name, falling back to `"默认分组"` when empty.
+    public static func normalizedGroupName(for profile: AppConnectionProfile) -> String {
+        let trimmed = profile.groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "默认分组" : trimmed
+    }
+
+    /// Filters and orders profiles for the launcher list based on sidebar scope, recent history, and search text.
+    public static func filterProfiles(
+        _ profiles: [AppConnectionProfile],
+        scope: ConnectionHubFilter,
+        recentIds: [String],
+        searchText: String
+    ) -> [AppConnectionProfile] {
+        let scoped: [AppConnectionProfile] = switch scope {
+        case .all:
+            profiles
+        case .recent:
+            recentIds.compactMap { id in
+                profiles.first { $0.connectionId == id }
+            }
+        case let .group(groupName):
+            profiles.filter { normalizedGroupName(for: $0) == groupName }
         }
-        return .welcome
+
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return scoped }
+        return scoped.filter { profile in
+            profile.name.lowercased().contains(query)
+                || profile.host.lowercased().contains(query)
+                || normalizedGroupName(for: profile).lowercased().contains(query)
+                || profile.environmentTag.name.lowercased().contains(query)
+                || profile.dialect.rawValue.lowercased().contains(query)
+                || (profile.defaultDatabase?.lowercased().contains(query) ?? false)
+        }
+    }
+
+    /// Evaluates whether a profile can proceed to deletion confirmation or must wait for open workspaces to close.
+    public static func evaluateDeleteGuard(
+        for profile: AppConnectionProfile,
+        openWorkspaceCount: Int
+    ) -> ConnectionDeleteGuardDecision {
+        if openWorkspaceCount > 0 {
+            return .blockedByOpenWorkspaces(count: openWorkspaceCount)
+        }
+        return .requireConfirmation(requiresElevatedWarning: profile.safetyProfile != .standard)
+    }
+
+    /// Creates an editable `AppProfileDraft` populated from an existing persisted profile.
+    public static func makeDraft(from profile: AppConnectionProfile) -> AppProfileDraft {
+        AppProfileDraft(
+            connectionId: profile.connectionId,
+            name: profile.name,
+            groupName: profile.groupName,
+            environmentTag: profile.environmentTag,
+            safetyProfile: profile.safetyProfile,
+            dialect: profile.dialect,
+            host: profile.host,
+            port: profile.port,
+            username: profile.username,
+            defaultDatabase: profile.defaultDatabase,
+            timezonePolicy: profile.timezonePolicy,
+            tlsPolicy: profile.tlsPolicy,
+            credentialRef: profile.credentialRef
+        )
+    }
+
+    /// Creates a new unsaved duplicate draft without copying the original Keychain credential reference.
+    public static func makeDuplicateDraft(from profile: AppConnectionProfile) -> AppProfileDraft {
+        AppProfileDraft(
+            connectionId: nil,
+            name: "\(profile.name) 副本",
+            groupName: profile.groupName,
+            environmentTag: profile.environmentTag,
+            safetyProfile: profile.safetyProfile,
+            dialect: profile.dialect,
+            host: profile.host,
+            port: profile.port,
+            username: profile.username,
+            defaultDatabase: profile.defaultDatabase,
+            timezonePolicy: profile.timezonePolicy,
+            tlsPolicy: profile.tlsPolicy,
+            credentialRef: nil
+        )
     }
 
     /// Resolves the password for an explicit network action (`testConnection` or `openWorkspace`),
@@ -97,30 +237,5 @@ public enum ConnectionFormHelper {
             safetyProfile: draft.safetyProfile,
             purpose: .metadata
         )
-    }
-
-    /// Reconciles the detail mode after reloading persisted profiles without kicking an active new draft to Welcome.
-    public static func reconcileModeOnReload(
-        currentMode: ConnectionDetailMode,
-        hasInitialized: Bool,
-        availableProfileIds: [String]
-    ) -> ConnectionDetailMode {
-        switch currentMode {
-        case .editingNew:
-            return .editingNew
-        case let .editingExisting(existingId):
-            if availableProfileIds.contains(existingId) {
-                return .editingExisting(existingId)
-            }
-            if let first = availableProfileIds.first {
-                return .editingExisting(first)
-            }
-            return .welcome
-        case .welcome:
-            if !hasInitialized, let first = availableProfileIds.first {
-                return .editingExisting(first)
-            }
-            return .welcome
-        }
     }
 }

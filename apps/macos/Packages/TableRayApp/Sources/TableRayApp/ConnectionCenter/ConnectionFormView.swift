@@ -1,18 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Editor form for creating or modifying a single `ConnectionProfile` with 4-tier TLS & orthogonal `SafetyProfile`.
+/// Modal editor sheet form for creating or modifying a single `ConnectionProfile`
+/// with 4-tier TLS & orthogonal `SafetyProfile`.
 public struct ConnectionFormView: View {
     @Binding public var draft: AppProfileDraft
     @Binding public var passwordInput: String
     public let isCreatingNew: Bool
     public let configRevision: UInt64?
     public let formResetToken: UUID
-    public let showCancelNew: Bool
     public let testResult: AppConnectionTestResult?
     public let isTesting: Bool
-    public let onCancelNew: () -> Void
-    public let onReturnToWelcome: () -> Void
+    public let onCancel: () -> Void
+    public let onRequestDelete: (() -> Void)?
     public let onTestConnection: () -> Void
     public let onSave: () -> Void
     public let onConnectNow: () -> Void
@@ -21,6 +21,8 @@ public struct ConnectionFormView: View {
     @State private var customCaPem: String?
     @State private var confirmedRemotePlaintext = false
     @State private var portInput = ""
+    @State private var initialDraftSnapshot: AppProfileDraft?
+    @State private var isDiscardAlertPresented = false
 
     public init(
         draft: Binding<AppProfileDraft>,
@@ -28,11 +30,10 @@ public struct ConnectionFormView: View {
         isCreatingNew: Bool = true,
         configRevision: UInt64? = nil,
         formResetToken: UUID = UUID(),
-        showCancelNew: Bool = false,
         testResult: AppConnectionTestResult?,
         isTesting: Bool,
-        onCancelNew: @escaping () -> Void = {},
-        onReturnToWelcome: @escaping () -> Void = {},
+        onCancel: @escaping () -> Void = {},
+        onRequestDelete: (() -> Void)? = nil,
         onTestConnection: @escaping () -> Void,
         onSave: @escaping () -> Void,
         onConnectNow: @escaping () -> Void
@@ -42,11 +43,10 @@ public struct ConnectionFormView: View {
         self.isCreatingNew = isCreatingNew
         self.configRevision = configRevision
         self.formResetToken = formResetToken
-        self.showCancelNew = showCancelNew
         self.testResult = testResult
         self.isTesting = isTesting
-        self.onCancelNew = onCancelNew
-        self.onReturnToWelcome = onReturnToWelcome
+        self.onCancel = onCancel
+        self.onRequestDelete = onRequestDelete
         self.onTestConnection = onTestConnection
         self.onSave = onSave
         self.onConnectNow = onConnectNow
@@ -57,52 +57,69 @@ public struct ConnectionFormView: View {
             ConnectionFormHeader(
                 isCreatingNew: isCreatingNew,
                 configRevision: configRevision,
-                draft: draft,
-                showCancelNew: showCancelNew,
-                onCancelNew: onCancelNew,
-                onReturnToWelcome: onReturnToWelcome
+                draft: draft
             )
             Divider()
 
             ScrollView {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    VStack(alignment: .leading, spacing: SemanticTokens.spacingLG) {
-                        identityCard
-                        endpointCard
-                        ConnectionTlsCard(
-                            tlsMode: $tlsMode,
-                            customCaPem: $customCaPem,
-                            confirmedRemotePlaintext: $confirmedRemotePlaintext,
-                            host: draft.host,
-                            onApplyPolicy: applyTlsSelectionToDraft
-                        )
-                        if let testResult {
-                            ConnectionTestResultBanner(result: testResult)
-                        }
+                VStack(alignment: .leading, spacing: SemanticTokens.spacingLG) {
+                    identityCard
+                    endpointCard
+                    ConnectionTlsCard(
+                        tlsMode: $tlsMode,
+                        customCaPem: $customCaPem,
+                        confirmedRemotePlaintext: $confirmedRemotePlaintext,
+                        host: draft.host,
+                        onApplyPolicy: applyTlsSelectionToDraft
+                    )
+                    if let testResult {
+                        ConnectionTestResultBanner(result: testResult)
                     }
-                    .frame(maxWidth: 680, alignment: .leading)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
-                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
             }
             .background(SemanticTokens.windowBackground)
 
             Divider()
             actionBar
         }
-        .onAppear(perform: syncLocalFormState)
-        .onChange(of: formResetToken) { _, _ in syncLocalFormState() }
+        .onAppear {
+            syncLocalFormState()
+            initialDraftSnapshot = draft
+        }
+        .onChange(of: formResetToken) { _, _ in
+            syncLocalFormState()
+            initialDraftSnapshot = draft
+        }
         .onChange(of: draft.port) { _, newPort in
             if ConnectionFormHelper.sanitizePortInput(portInput).port != newPort {
                 portInput = String(newPort)
             }
         }
+        .alert("放弃未保存的更改？", isPresented: $isDiscardAlertPresented) {
+            Button("继续编辑", role: .cancel) {}
+            Button("放弃更改", role: .destructive, action: onCancel)
+        } message: {
+            Text("当前连接配置表单中有尚未保存的修改，关闭后将不会保留。")
+        }
     }
 }
 
 private extension ConnectionFormView {
+    var hasUnsavedChanges: Bool {
+        guard let initial = initialDraftSnapshot else { return false }
+        return draft != initial || !passwordInput.isEmpty
+    }
+
+    func handleCancelTap() {
+        if hasUnsavedChanges {
+            isDiscardAlertPresented = true
+        } else {
+            onCancel()
+        }
+    }
+
     var identityCard: some View {
         ConnectionFormCard(
             title: "身份与环境标识",
@@ -118,7 +135,7 @@ private extension ConnectionFormView {
                     TextField("默认分组", text: $draft.groupName)
                         .textFieldStyle(.roundedBorder)
                 }
-                .frame(width: 190)
+                .frame(width: 180)
             }
 
             HStack(alignment: .top, spacing: SemanticTokens.spacingMD) {
@@ -147,7 +164,7 @@ private extension ConnectionFormView {
                     .labelsHidden()
                     .frame(maxWidth: .infinity)
                 }
-                .frame(width: 190)
+                .frame(width: 180)
             }
 
             ConnectionLabeledField(
@@ -218,7 +235,7 @@ private extension ConnectionFormView {
                     TextField("可选，如 UTC / +08:00", text: optionalBinding($draft.timezonePolicy))
                         .textFieldStyle(.roundedBorder)
                 }
-                .frame(width: 190)
+                .frame(width: 180)
             }
         }
     }
@@ -237,6 +254,10 @@ private extension ConnectionFormView {
             }
             .disabled(isTesting || !canProbeConnection)
 
+            if !isCreatingNew, let onRequestDelete {
+                Button("删除连接…", role: .destructive, action: onRequestDelete)
+            }
+
             if let hint = validationHint {
                 Text(hint)
                     .font(.caption)
@@ -246,10 +267,13 @@ private extension ConnectionFormView {
 
             Spacer(minLength: SemanticTokens.spacingSM)
 
-            Button("保存配置", action: onSave)
+            Button("取消", action: handleCancelTap)
+                .keyboardShortcut(.cancelAction)
+
+            Button("保存", action: onSave)
                 .disabled(!canSaveOrConnect)
 
-            Button("打开工作窗口", action: onConnectNow)
+            Button("保存并连接", action: onConnectNow)
                 .buttonStyle(.borderedProminent)
                 .disabled(!canSaveOrConnect)
         }

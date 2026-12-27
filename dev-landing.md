@@ -395,10 +395,10 @@ apps/macos/Packages/TableRayApp/
 ├── Package.swift
 ├── Sources/TableRayApp/
 │   ├── Resources/                # Localizable.xcstrings（Bundle.module）
-│   ├── App/                      # AppCoordinator、AppDelegate、applicationShouldTerminate 事务/草稿保护
+│   ├── App/                      # AppRuntime（共享唯一 EngineClient/Keychain 与活跃工作窗口注册表）、多 Scene 窗口拓扑（单例连接中心 + 多工作窗口）、Dock/关闭保护
 │   ├── DesignSystem/             # AppAssets（Bundle.main 封装）、语义色 Token、排版样式、三元徽标、标准空态/错误态
 │   ├── Services/                 # EngineClient（封装 UniFFI 长轮询与批次解码）、KeychainStore、CommandRegistry、WorkspaceStore
-│   ├── ConnectionCenter/         # 连接分组管理、四档 TLS 与 SSH 配置表单、无密码导入导出
+│   ├── ConnectionCenter/         # 单例连接中心启动器（0 连接欢迎态 / 日常列表与搜索态）、模态 Sheet 配置表单（四档 TLS）、高危删除二次确认与无密码导入导出
 │   ├── Workspace/                # 单连接工作窗口、标题栏、渐进工具栏、同窗单表唯一标签调度、⌘K 快速打开面板
 │   ├── ObjectBrowser/            # AppKit NSOutlineView 封装、当前库/Schema 加载与延迟展开、对象右键菜单
 │   ├── DataGrid/                 # AppKit NSTableView 封装、虚拟分页、编辑草稿高亮、右侧行检查器、三值冲突审查面板

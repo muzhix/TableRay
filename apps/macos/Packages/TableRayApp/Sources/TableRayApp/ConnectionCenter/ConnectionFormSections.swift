@@ -1,18 +1,19 @@
 import AppKit
 import SwiftUI
 
-/// Sticky top header displaying connection identity, live ternary badges, and navigation back to Welcome.
+/// Sticky top header for the modal `ConnectionFormView` sheet displaying connection identity and live ternary badges.
 struct ConnectionFormHeader: View {
     let isCreatingNew: Bool
     let configRevision: UInt64?
     let draft: AppProfileDraft
-    let showCancelNew: Bool
-    let onCancelNew: () -> Void
-    let onReturnToWelcome: () -> Void
 
     var body: some View {
         let trimmedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let titleText = trimmedName.isEmpty ? (isCreatingNew ? "新建连接配置" : "未命名连接") : trimmedName
+        let titleText = if isCreatingNew {
+            trimmedName.isEmpty ? "新建连接配置" : "新建连接 · \(trimmedName)"
+        } else {
+            trimmedName.isEmpty ? "编辑连接配置" : "编辑连接 · \(trimmedName)"
+        }
         let tlsWarn = previewTlsWarning
 
         HStack(alignment: .center, spacing: SemanticTokens.spacingMD) {
@@ -51,20 +52,6 @@ struct ConnectionFormHeader: View {
             }
 
             Spacer(minLength: SemanticTokens.spacingSM)
-
-            HStack(spacing: SemanticTokens.spacingSM) {
-                if showCancelNew {
-                    Button("取消新建", action: onCancelNew)
-                        .controlSize(.regular)
-                }
-                Button(action: onReturnToWelcome) {
-                    Label(
-                        isCreatingNew && !showCancelNew ? "返回欢迎页" : "欢迎页",
-                        systemImage: isCreatingNew && !showCancelNew ? "chevron.left" : "house"
-                    )
-                }
-                .controlSize(.regular)
-            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, SemanticTokens.spacingMD)
@@ -243,54 +230,5 @@ struct ConnectionTestResultBanner: View {
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(accent.opacity(0.35), lineWidth: 1)
         )
-    }
-}
-
-/// Sidebar row for a persisted `AppConnectionProfile`, formatted without locale port commas.
-struct ConnectionProfileSidebarRow: View {
-    let profile: AppConnectionProfile
-
-    var body: some View {
-        let envColor = SemanticTokens.environmentColor(for: profile.environmentTag.tone)
-        let endpoint = ConnectionFormHelper.formatEndpoint(
-            dialect: profile.dialect,
-            host: profile.host,
-            port: profile.port
-        )
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: SemanticTokens.spacingXS) {
-                Image(systemName: profile.environmentTag.symbolName)
-                    .font(.caption2)
-                    .foregroundStyle(envColor)
-                Text(verbatim: profile.name)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                if profile.safetyProfile != .standard {
-                    Image(systemName: profile.safetyProfile == .readOnlyGuard ? "lock.fill" : "shield.fill")
-                        .font(.caption2)
-                        .foregroundStyle(
-                            profile.safetyProfile == .protected
-                                ? SemanticTokens.warningAccent
-                                : SemanticTokens.secondaryText
-                        )
-                }
-                Spacer(minLength: SemanticTokens.spacingXS)
-                Text(verbatim: "r\(profile.configRevision)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(SemanticTokens.tertiaryText)
-            }
-            HStack(spacing: SemanticTokens.spacingXS) {
-                Text(verbatim: endpoint)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(SemanticTokens.secondaryText)
-                    .lineLimit(1)
-                if let warn = profile.tlsWarningLabel {
-                    Text(warn)
-                        .font(.caption2)
-                        .foregroundStyle(SemanticTokens.warningAccent)
-                }
-            }
-        }
-        .padding(.vertical, 3)
     }
 }

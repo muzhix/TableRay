@@ -37,6 +37,14 @@ final class TableRayShellAppDelegate: NSObject, NSApplicationDelegate {
         TableRayBootstrap.didFinishLaunching()
     }
 
+    func applicationDockMenu(_: NSApplication) -> NSMenu? {
+        TableRayBootstrap.makeDockMenu()
+    }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        TableRayBootstrap.handleDockReopen(hasVisibleWindows: flag)
+    }
+
     private static func currentPhysicalFootprintMiB() -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(

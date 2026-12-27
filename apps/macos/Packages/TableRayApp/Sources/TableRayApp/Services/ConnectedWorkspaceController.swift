@@ -7,7 +7,7 @@ import Observation
 @MainActor
 @Observable
 public final class ConnectedWorkspaceController {
-    public let profile: AppConnectionProfile
+    public var profile: AppConnectionProfile
     public let engine: EngineClient
     let password: String
 
@@ -31,6 +31,7 @@ public final class ConnectedWorkspaceController {
     public var isQuickOpenPresented: Bool = false
     public var isHistoryPresented: Bool = false
     public var statusMessage: String?
+    public var pendingRevisionUpdateBanner: String?
     public var pendingCloseDecision: (tabId: String?, decision: CloseProtectionDecision)?
 
     var sqlCounter = 0

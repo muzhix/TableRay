@@ -5,7 +5,7 @@ import SwiftUI
 /// isolated SQL tabs, verification banners, and close protection.
 public struct ConnectedWorkspaceView: View {
     @Bindable public var controller: ConnectedWorkspaceController
-    public let onBackToConnectionCenter: () -> Void
+    public let onShowConnectionCenter: () -> Void
 
     @State private var clearingVerificationId: String?
     @State private var clearReasonInput = ""
@@ -16,16 +16,17 @@ public struct ConnectedWorkspaceView: View {
 
     public init(
         controller: ConnectedWorkspaceController,
-        onBackToConnectionCenter: @escaping () -> Void
+        onShowConnectionCenter: @escaping () -> Void
     ) {
         self.controller = controller
-        self.onBackToConnectionCenter = onBackToConnectionCenter
+        self.onShowConnectionCenter = onShowConnectionCenter
     }
 
     public var body: some View {
         GeometryReader { geometry in
             let compact = geometry.size.width < 1080
             VStack(spacing: 0) {
+                revisionUpdateBannerIfNeeded
                 verificationBannerIfNeeded
                 HStack(spacing: 0) {
                     if controller.isSidebarVisible, !compact {
@@ -74,7 +75,7 @@ public struct ConnectedWorkspaceView: View {
         .sheet(isPresented: $controller.isQuickOpenPresented) {
             ConnectedQuickOpenSheet(
                 controller: controller,
-                onBackToConnectionCenter: onBackToConnectionCenter
+                onShowConnectionCenter: onShowConnectionCenter
             )
         }
         .sheet(item: clearVerificationBinding) { item in
@@ -110,10 +111,10 @@ public struct ConnectedWorkspaceView: View {
             .help("折叠/展开侧栏 (⌘⌥S)")
             .keyboardShortcut("s", modifiers: [.command, .option])
 
-            Button(action: onBackToConnectionCenter) {
+            Button(action: onShowConnectionCenter) {
                 Image(systemName: "rectangle.stack")
             }
-            .help("返回连接中心")
+            .help("显示连接中心 (⌘⇧0)")
 
             WorkspaceDatabasePickerMenu(
                 databases: controller.discoveredDatabases,
@@ -188,6 +189,27 @@ public struct ConnectedWorkspaceView: View {
                     )
             }
             .help("显示/隐藏右侧整行检查器（查看选中行完整字段与 JSON，Space）")
+        }
+    }
+
+    @ViewBuilder
+    private var revisionUpdateBannerIfNeeded: some View {
+        if let banner = controller.pendingRevisionUpdateBanner {
+            HStack(spacing: SemanticTokens.spacingSM) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(SemanticTokens.warningAccent)
+                Text(banner)
+                    .font(.caption.weight(.medium))
+                Spacer()
+                Button("忽略") {
+                    controller.pendingRevisionUpdateBanner = nil
+                }
+                .controlSize(.small)
+            }
+            .padding(.horizontal, SemanticTokens.spacingMD)
+            .padding(.vertical, 6)
+            .background(SemanticTokens.controlBackground)
+            Divider()
         }
     }
 
