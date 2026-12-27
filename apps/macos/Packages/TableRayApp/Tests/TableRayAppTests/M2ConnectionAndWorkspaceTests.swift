@@ -261,3 +261,66 @@ struct M2ConnectionAndWorkspaceTests {
         #expect(denied.localizedDescription.contains("始终允许"))
     }
 }
+
+@Suite("Workspace UI Redesign: Grid Layout, Multi-Filter & SQL Cursor Metrics")
+struct WorkspaceRedesignTests {
+    @Test("GridColumnLayoutHelper cycles 3-state sort, sizes columns smartly, and formats honest pagination")
+    @MainActor
+    func gridLayoutAndSortingHelpers() {
+        let asc = GridColumnLayoutHelper.nextSortState(clickedColumn: "id", currentSorts: [])
+        #expect(asc == [AppSortSpec(columnName: "id", ascending: true)])
+        let desc = GridColumnLayoutHelper.nextSortState(clickedColumn: "id", currentSorts: asc)
+        #expect(desc == [AppSortSpec(columnName: "id", ascending: false)])
+        let reset = GridColumnLayoutHelper.nextSortState(clickedColumn: "id", currentSorts: desc)
+        #expect(reset.isEmpty)
+
+        #expect(GridColumnLayoutHelper
+            .paginationSummary(pageOffset: 0, rowCount: 26, hasNext: false) == "第 1–26 行（已达末页）")
+        #expect(GridColumnLayoutHelper
+            .paginationSummary(pageOffset: 100, rowCount: 100, hasNext: true) == "第 101–200 行 · 有下一页")
+        #expect(GridColumnLayoutHelper.rowNumberColumnWidth(pageOffset: 0, rowCount: 26) == 40)
+        #expect(GridColumnLayoutHelper.rowNumberColumnWidth(pageOffset: 100_000, rowCount: 100) >= 64)
+
+        let shortCol = AppColumnMeta(ordinal: 0, name: "id", dialectType: "int", nullable: false)
+        let longCol = AppColumnMeta(ordinal: 1, name: "object_key", dialectType: "varchar(255)", nullable: true)
+        let rows = [
+            AppTypedRow(values: [.int64(1), .text("resources/res_01J8A9K2M4P7Q9R1S3T5/image_preview.png")]),
+        ]
+        let shortWidth = GridColumnLayoutHelper.estimateInitialWidth(
+            column: shortCol,
+            sampleRows: rows,
+            cellFont: SemanticTokens.gridCellNSFont(),
+            headerFont: SemanticTokens.gridHeaderNSFont
+        )
+        let longWidth = GridColumnLayoutHelper.estimateInitialWidth(
+            column: longCol,
+            sampleRows: rows,
+            cellFont: SemanticTokens.gridCellNSFont(),
+            headerFont: SemanticTokens.gridHeaderNSFont
+        )
+        #expect(longWidth > shortWidth)
+        #expect(longWidth <= 360)
+
+        let json = GridColumnLayoutHelper.rowAsPrettyJson(columns: [shortCol, longCol], row: rows[0])
+        #expect(json.contains("\"id\" : 1"))
+        #expect(json.contains("object_key"))
+    }
+
+    @Test("FilterDraftRow and SqlCursorMetrics accurately model multi-filter drafts and 1-based coordinates")
+    func filterDraftAndSqlCursorMetrics() {
+        let intDraft = FilterDraftRow(columnName: "id", filterOp: .equal, valueText: "42")
+        #expect(intDraft.toAppFilterCondition()?.value == .int64(42))
+
+        let nullDraft = FilterDraftRow(columnName: "note", filterOp: .isNull, valueText: "ignored")
+        let nullCond = nullDraft.toAppFilterCondition()
+        #expect(nullCond?.filterOp == .isNull)
+        #expect(nullCond?.value == nil)
+
+        let sql = "SELECT id\nFROM orders\nWHERE status = 'PAID';"
+        let posLine2 = SqlCursorMetrics.position(in: sql, selectionUTF16: NSRange(location: 15, length: 6))
+        #expect(posLine2.line == 2)
+        #expect(posLine2.column == 6)
+        #expect(posLine2.selectionLength == 6)
+        #expect(posLine2.statusSummary == "行 2, 列 6 · 已选 6 字符")
+    }
+}

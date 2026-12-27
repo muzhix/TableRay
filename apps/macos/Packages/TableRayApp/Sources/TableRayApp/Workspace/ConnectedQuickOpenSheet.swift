@@ -1,0 +1,183 @@
+import SwiftUI
+
+/// Entry item displayed in the connected workspace `⌘K` Quick Open sheet (`DESIGN.md §6.1`).
+enum ConnectedQuickOpenItem: Identifiable, Equatable {
+    case object(AppObjectSummary)
+    case openSqlTab(tabId: String, title: String, database: String)
+    case command(id: String, title: String, subtitle: String, symbol: String)
+
+    var id: String {
+        switch self {
+        case let .object(obj): "obj:\(obj.id)"
+        case let .openSqlTab(tabId, _, _): "tab:\(tabId)"
+        case let .command(id, _, _, _): "cmd:\(id)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case let .object(obj): obj.identity.objectName
+        case let .openSqlTab(_, title, _): title
+        case let .command(_, title, _, _): title
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case let .object(obj):
+            if let schema = obj.identity.schema, !schema.isEmpty {
+                return "\(obj.identity.database) · \(schema)"
+            }
+            return obj.identity.database
+        case let .openSqlTab(_, _, database):
+            return database.isEmpty ? "已打开 SQL 标签" : "SQL 标签 · \(database)"
+        case let .command(_, _, subtitle, _):
+            return subtitle
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case let .object(obj): obj.identity.objectType == .view ? "eye" : "tablecells"
+        case .openSqlTab: "terminal"
+        case let .command(_, _, _, symbol): symbol
+        }
+    }
+
+    var isMonospacedTitle: Bool {
+        if case .object = self { return true }
+        return false
+    }
+}
+
+/// IME-safe `⌘K` Quick Open panel for `ConnectedWorkspaceView` covering loaded objects, open SQL tabs, and commands.
+public struct ConnectedQuickOpenSheet: View {
+    @Bindable public var controller: ConnectedWorkspaceController
+    public let onBackToConnectionCenter: () -> Void
+
+    @State private var query = ""
+    @State private var selectedId: String?
+
+    public init(
+        controller: ConnectedWorkspaceController,
+        onBackToConnectionCenter: @escaping () -> Void
+    ) {
+        self.controller = controller
+        self.onBackToConnectionCenter = onBackToConnectionCenter
+    }
+
+    private var filteredItems: [ConnectedQuickOpenItem] {
+        var items: [ConnectedQuickOpenItem] = []
+        items.append(contentsOf: controller.loadedObjectsCatalog.map { .object($0) })
+        items.append(
+            contentsOf: controller.sqlTabs.map { tab in
+                .openSqlTab(tabId: "sql:\(tab.id.uuidString)", title: tab.title, database: tab.databaseName)
+            }
+        )
+        items.append(contentsOf: [
+            .command(id: "new-sql", title: "新建独立 SQL 标签", subtitle: "快捷键 ⌘T", symbol: "terminal"),
+            .command(id: "refresh", title: "刷新当前视图与对象树", subtitle: "快捷键 ⌘R", symbol: "arrow.clockwise"),
+            .command(id: "inspector", title: "显示/隐藏右侧整行检查器", subtitle: "快捷键 Space", symbol: "sidebar.right"),
+            .command(id: "conn-center", title: "返回连接中心", subtitle: "管理或切换连接配置", symbol: "rectangle.stack"),
+        ])
+
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return items }
+        return items.filter { item in
+            item.title.lowercased().contains(trimmed) || item.subtitle.lowercased().contains(trimmed)
+        }
+    }
+
+    public var body: some View {
+        let items = filteredItems
+        VStack(spacing: 0) {
+            HStack(spacing: SemanticTokens.spacingSM) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(SemanticTokens.secondaryText)
+                IMESafeSearchField(
+                    text: $query,
+                    placeholder: "搜索表、视图、已开标签或命令…",
+                    onCommit: { activateSelected(in: items) },
+                    onMoveUp: { moveSelection(delta: -1, in: items) },
+                    onMoveDown: { moveSelection(delta: 1, in: items) },
+                    onEscape: { controller.isQuickOpenPresented = false }
+                )
+            }
+            .padding(SemanticTokens.spacingMD)
+
+            Divider()
+
+            List(items, selection: $selectedId) { item in
+                HStack(spacing: SemanticTokens.spacingSM) {
+                    Image(systemName: item.symbolName)
+                        .font(.system(size: 12))
+                        .foregroundStyle(SemanticTokens.environmentDev)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: item.title)
+                            .font(
+                                item.isMonospacedTitle
+                                    ? .system(size: 12.5, weight: .medium, design: .monospaced)
+                                    : .system(size: 12.5, weight: .medium)
+                            )
+                        Text(verbatim: item.subtitle)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(SemanticTokens.secondaryText)
+                    }
+                    Spacer()
+                    EnvironmentBadge(
+                        tag: controller.profile.environmentTag,
+                        safetyProfile: controller.profile.safetyProfile,
+                        isDemoData: false
+                    )
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    activate(item)
+                }
+            }
+            .frame(minHeight: 260, maxHeight: 360)
+        }
+        .frame(width: 560)
+        .onChange(of: query, initial: true) { _, _ in
+            let current = filteredItems
+            if let existing = selectedId, current.contains(where: { $0.id == existing }) {
+                return
+            }
+            selectedId = current.first?.id
+        }
+    }
+
+    private func moveSelection(delta: Int, in items: [ConnectedQuickOpenItem]) {
+        guard !items.isEmpty else { return }
+        if let currentId = selectedId, let idx = items.firstIndex(where: { $0.id == currentId }) {
+            let nextIdx = max(0, min(items.count - 1, idx + delta))
+            selectedId = items[nextIdx].id
+        } else {
+            selectedId = items.first?.id
+        }
+    }
+
+    private func activateSelected(in items: [ConnectedQuickOpenItem]) {
+        guard let target = items.first(where: { $0.id == selectedId }) ?? items.first else { return }
+        activate(target)
+    }
+
+    private func activate(_ item: ConnectedQuickOpenItem) {
+        controller.isQuickOpenPresented = false
+        switch item {
+        case let .object(summary):
+            Task { await controller.openTable(summary) }
+        case let .openSqlTab(tabId, _, _):
+            controller.tabRegistry.selectTab(id: tabId)
+        case let .command(id, _, _, _):
+            switch id {
+            case "new-sql": Task { await controller.openNewSqlTab() }
+            case "refresh": Task { await controller.refreshActiveTab() }
+            case "inspector": controller.isInspectorOpen.toggle()
+            case "conn-center": onBackToConnectionCenter()
+            default: break
+            }
+        }
+    }
+}

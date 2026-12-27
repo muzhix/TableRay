@@ -43,6 +43,7 @@ public struct ConnectedWorkspaceView: View {
             .onChange(of: compact, initial: true) { _, newValue in
                 isCompactWindow = newValue
             }
+            .background(hiddenCloseTabShortcut)
         }
         .toolbar {
             workspaceToolbarItems
@@ -53,8 +54,25 @@ public struct ConnectedWorkspaceView: View {
         .onDisappear {
             Task { await controller.closeAllSessions() }
         }
+        .sheet(isPresented: $controller.isQuickOpenPresented) {
+            ConnectedQuickOpenSheet(
+                controller: controller,
+                onBackToConnectionCenter: onBackToConnectionCenter
+            )
+        }
         .sheet(item: clearVerificationBinding) { item in
-            clearVerificationSheet(item: item)
+            WorkspaceVerificationClearSheet(
+                item: item,
+                reasonInput: $clearReasonInput,
+                onCancel: { clearingVerificationId = nil },
+                onConfirm: {
+                    controller.clearVerificationManually(
+                        verificationId: item.verificationId,
+                        reason: clearReasonInput
+                    )
+                    clearingVerificationId = nil
+                }
+            )
         }
         .alert(
             closeAlertTitle,
@@ -288,46 +306,26 @@ private extension ConnectedWorkspaceView {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    var hiddenCloseTabShortcut: some View {
+        Button("") {
+            if let activeId = controller.tabRegistry.activeTabId {
+                Task { await controller.requestCloseTab(id: activeId) }
+            }
+        }
+        .keyboardShortcut("w", modifiers: .command)
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
     var clearVerificationBinding: Binding<AppVerificationItem?> {
         Binding(
             get: {
                 guard let id = clearingVerificationId else { return nil }
                 return controller.activeConnectionVerifications.first { $0.verificationId == id }
             },
-            set: { newItem in
-                clearingVerificationId = newItem?.verificationId
-            }
+            set: { clearingVerificationId = $0?.verificationId }
         )
-    }
-
-    func clearVerificationSheet(item: AppVerificationItem) -> some View {
-        VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
-            Text("待核实项人工消警")
-                .font(.headline)
-            Text("编号：\(item.verificationId) · 创建于 \(item.createdAt)")
-                .font(.caption.monospaced())
-            Text(item.expectedSummaryJson)
-                .font(.caption.monospaced())
-                .padding(8)
-                .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
-            TextField("请输入核验结论原因（必填）", text: $clearReasonInput)
-                .textFieldStyle(.roundedBorder)
-            HStack {
-                Spacer()
-                Button("取消") { clearingVerificationId = nil }
-                Button("确认消警") {
-                    controller.clearVerificationManually(
-                        verificationId: item.verificationId,
-                        reason: clearReasonInput
-                    )
-                    clearingVerificationId = nil
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(clearReasonInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(SemanticTokens.spacingMD)
-        .frame(width: 480)
     }
 }
 

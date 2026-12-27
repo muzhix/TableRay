@@ -309,3 +309,35 @@ public struct WorkspaceDatabasePickerMenu: View {
         .disabled(!dbEntry.accessible)
     }
 }
+
+/// Modal sheet for manual resolution of an open `VerificationItem` (`ADR-0002`).
+struct WorkspaceVerificationClearSheet: View {
+    let item: AppVerificationItem
+    @Binding var reasonInput: String
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
+            Text("待核实项人工消警")
+                .font(.headline)
+            Text("编号：\(item.verificationId) · 创建于 \(item.createdAt)")
+                .font(.caption.monospaced())
+            Text(item.expectedSummaryJson)
+                .font(.caption.monospaced())
+                .padding(8)
+                .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+            TextField("请输入核验结论原因（必填）", text: $reasonInput)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("取消", action: onCancel)
+                Button("确认消警", action: onConfirm)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(reasonInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(SemanticTokens.spacingMD)
+        .frame(width: 480)
+    }
+}

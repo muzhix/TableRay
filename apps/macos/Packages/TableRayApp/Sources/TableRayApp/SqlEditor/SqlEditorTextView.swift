@@ -31,6 +31,14 @@ public final class SqlTextKit2TextView: NSTextView {
         textView.backgroundColor = .textBackgroundColor
         textView.insertionPointColor = .controlAccentColor
         textView.textContainerInset = NSSize(width: 10, height: 10)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = 1.45
+        textView.defaultParagraphStyle = paragraph
+        textView.typingAttributes = [
+            .font: SemanticTokens.sqlEditorNSFont(),
+            .foregroundColor: SemanticTokens.sqlPlainNSColor,
+            .paragraphStyle: paragraph,
+        ]
         return textView
     }
 
@@ -232,37 +240,39 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
         Coordinator(parent: self)
     }
 
-    public func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.borderType = .noBorder
-
-        let textView = SqlTextKit2TextView.makeTextKit2Editor(
-            frame: NSRect(x: 0, y: 0, width: 800, height: 320)
-        )
+    public func makeNSView(context: Context) -> NSView {
+        let container = SqlEditorContainerNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 320))
+        let textView = container.textView
         textView.delegate = context.coordinator
         textView.string = text
         textView.font = SemanticTokens.sqlEditorNSFont(size: fontSize)
         textView.onRunShortcut = onRunShortcut
         textView.onCancelShortcut = onCancelShortcut
         textView.onEscapeShortcut = onEscapeShortcut
-        textView.onSelectionOrCursorChanged = onSelectionChange
+        textView.onSelectionOrCursorChanged = { [weak container] range in
+            container?.gutterView.needsDisplay = true
+            onSelectionChange(range)
+        }
 
-        scrollView.documentView = textView
+        context.coordinator.containerView = container
         context.coordinator.textView = textView
+        context.coordinator.observeScrollBounds(of: container.scrollView)
+        container.updateGutterMetrics(fontSize: fontSize)
         context.coordinator.scheduleHighlight(immediate: true)
-        return scrollView
+        return container
     }
 
-    public func updateNSView(_ nsView: NSScrollView, context: Context) {
+    public func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.parent = self
-        guard let textView = nsView.documentView as? SqlTextKit2TextView else { return }
+        guard let container = nsView as? SqlEditorContainerNSView else { return }
+        let textView = container.textView
         textView.onRunShortcut = onRunShortcut
         textView.onCancelShortcut = onCancelShortcut
         textView.onEscapeShortcut = onEscapeShortcut
-        textView.onSelectionOrCursorChanged = onSelectionChange
+        textView.onSelectionOrCursorChanged = { [weak container] range in
+            container?.gutterView.needsDisplay = true
+            onSelectionChange(range)
+        }
 
         if textView.string != text, !textView.hasMarkedText() {
             let prevSel = textView.selectedRange()
@@ -271,23 +281,27 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
             let clampedLoc = min(prevSel.location, maxLen)
             let clampedLen = min(prevSel.length, maxLen - clampedLoc)
             textView.setSelectedRange(NSRange(location: clampedLoc, length: clampedLen))
+            container.updateGutterMetrics(fontSize: fontSize)
             context.coordinator.scheduleHighlight(immediate: true)
         } else if context.coordinator.lastDialect != dialect || context.coordinator.lastFontSize != fontSize {
             context.coordinator.lastDialect = dialect
             context.coordinator.lastFontSize = fontSize
             textView.font = SemanticTokens.sqlEditorNSFont(size: fontSize)
+            container.updateGutterMetrics(fontSize: fontSize)
             context.coordinator.scheduleHighlight(immediate: true)
         }
 
         if let target = jumpTarget, target.token != context.coordinator.lastJumpToken {
             context.coordinator.lastJumpToken = target.token
             textView.jumpTo(line: target.line, column: target.column)
+            container.gutterView.needsDisplay = true
         }
     }
 
     @MainActor
     public final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: SqlEditorViewRepresentable
+        weak var containerView: SqlEditorContainerNSView?
         weak var textView: SqlTextKit2TextView?
         var lastDialect: AppDialect
         var lastFontSize: CGFloat
@@ -303,11 +317,25 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
             lastFontSize = parent.fontSize
         }
 
+        func observeScrollBounds(of scrollView: NSScrollView) {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleScrollBoundsDidChange(_:)),
+                name: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView
+            )
+        }
+
+        @objc private func handleScrollBoundsDidChange(_: Notification) {
+            containerView?.gutterView.needsDisplay = true
+        }
+
         public func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? SqlTextKit2TextView else { return }
             if !textView.hasMarkedText() {
                 parent.text = textView.string
             }
+            containerView?.updateGutterMetrics(fontSize: parent.fontSize)
             scheduleHighlight(immediate: false)
         }
 

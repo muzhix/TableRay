@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// SQL query tab combining `S6` TextKit 2 editor, multi-resultset pane, four-state transaction controls,
-/// PG `InTransactionAborted` banner, and clickable `(line, col)` error jump (`T03`).
+/// SQL query tab combining `S6` TextKit 2 editor with read-only line-number gutter,
+/// unified bottom action/status bar, progressive collapsible multi-resultset pane (`⌘J`),
+/// four-state transaction controls, and clickable `(line, col)` error jump (`T03`).
 public struct SqlTabWorkspaceView: View {
     @Bindable public var controller: ConnectedWorkspaceController
     public let tabId: String
@@ -24,36 +25,107 @@ public struct SqlTabWorkspaceView: View {
     public var body: some View {
         if let state {
             VStack(spacing: 0) {
-                sqlToolbar(state: state)
                 transactionOrDisconnectBanner(state: state)
-                Divider()
-                VSplitView {
-                    editorPane(state: state)
-                        .frame(minHeight: 160)
-                    resultPane(state: state)
-                        .frame(minHeight: 180)
+                if state.isResultPaneExpanded, let report = state.lastReport {
+                    VSplitView {
+                        editorSection(state: state)
+                            .frame(minHeight: 160)
+                        resultPane(state: state, report: report)
+                            .frame(minHeight: 150)
+                    }
+                } else {
+                    editorSection(state: state)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .background(hiddenResultToggleShortcut(state: state))
         }
     }
 
-    private func sqlToolbar(state: SqlTabDocumentState) -> some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
-            Label(contextSummary(state: state), systemImage: "cylinder")
-                .font(.caption.monospaced())
+    private func hiddenResultToggleShortcut(state: SqlTabDocumentState) -> some View {
+        Button("") {
+            guard state.lastReport != nil else { return }
+            controller.tabRegistry.updateSqlTab(id: tabId) { $0.isResultPaneExpanded.toggle() }
+        }
+        .keyboardShortcut("j", modifiers: .command)
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func editorSection(state: SqlTabDocumentState) -> some View {
+        VStack(spacing: 0) {
+            editorPane(state: state)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            editorBottomBar(state: state)
+        }
+    }
+
+    private func editorBottomBar(state: SqlTabDocumentState) -> some View {
+        let cursor = SqlCursorMetrics.position(in: state.sqlText, selectionUTF16: state.selectionUTF16Range)
+        return HStack(spacing: SemanticTokens.spacingSM) {
+            fontSizeMenu
+            Text(verbatim: cursor.statusSummary)
+                .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(SemanticTokens.secondaryText)
-
-            Spacer()
-
-            transactionControls(state: state)
-            SqlLocalSaveButton {
-                controller.saveSqlTabToLocalFile(tabId: tabId)
+            if state.lastReport == nil, let status = state.statusMessage, !status.isEmpty {
+                Divider().frame(height: 12)
+                Text(status).font(.caption).foregroundStyle(SemanticTokens.warningAccent).lineLimit(1)
             }
+            Spacer()
+            transactionControls(state: state)
+            resultToggleButton(state: state)
+            SqlLocalSaveButton { controller.saveSqlTabToLocalFile(tabId: tabId) }
+            runActionControls(state: state)
+        }
+        .padding(.horizontal, SemanticTokens.spacingSM)
+        .frame(height: 30)
+        .background(SemanticTokens.underPageBackground)
+    }
+
+    private var fontSizeMenu: some View {
+        Menu {
+            ForEach([11, 12, 13, 14, 16], id: \.self) { size in
+                Button("字号 \(String(size)) pt") { fontSize = CGFloat(size) }
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 11))
+                .foregroundStyle(SemanticTokens.secondaryText)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 20)
+        .help("调整 SQL 编辑器字号")
+    }
+
+    @ViewBuilder
+    private func resultToggleButton(state: SqlTabDocumentState) -> some View {
+        if state.lastReport != nil {
+            Button {
+                controller.tabRegistry.updateSqlTab(id: tabId) { $0.isResultPaneExpanded.toggle() }
+            } label: {
+                Image(
+                    systemName: state.isResultPaneExpanded
+                        ? "rectangle.bottomhalf.inset.filled"
+                        : "rectangle.bottomhalf.filled"
+                )
+                .font(.system(size: 11.5))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(SemanticTokens.secondaryText)
+            .help(state.isResultPaneExpanded ? "收起结果区 (⌘J)" : "展开结果区 (⌘J)")
+        }
+    }
+
+    private func runActionControls(state: SqlTabDocumentState) -> some View {
+        HStack(spacing: 2) {
             Button {
                 Task { await controller.runSqlTab(tabId: tabId) }
             } label: {
                 if state.isRunning {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.mini)
                 } else {
                     Label(runButtonTitle, systemImage: runButtonSymbol)
                 }
@@ -62,16 +134,31 @@ public struct SqlTabWorkspaceView: View {
             .tint(controller.profile.safetyProfile == .protected ? SemanticTokens.warningAccent : nil)
             .controlSize(.small)
             .disabled(state.isRunning || state.disconnectedTransactionLost)
+
+            Menu {
+                Button("运行当前语句或选区 (⌘Return)") {
+                    Task { await controller.runSqlTab(tabId: tabId) }
+                }
+                Button("运行全部语句") {
+                    Task { await controller.runSqlTab(tabId: tabId, explicitScope: .allStatements) }
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .frame(width: 16, height: 20)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .disabled(state.isRunning || state.disconnectedTransactionLost)
+            .help("更多运行范围选项")
         }
-        .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, 6)
     }
 
     private var runButtonTitle: String {
         switch controller.profile.safetyProfile {
-        case .standard: "运行 (⌘Return)"
-        case .protected: "受保护运行 (⌘Return)"
-        case .readOnlyGuard: "只读运行 (⌘Return)"
+        case .standard: "运行 ⌘↵"
+        case .protected: "受保护运行 ⌘↵"
+        case .readOnlyGuard: "只读运行 ⌘↵"
         }
     }
 
@@ -87,6 +174,13 @@ public struct SqlTabWorkspaceView: View {
     private func transactionControls(state: SqlTabDocumentState) -> some View {
         if state.transactionState.isActiveOrAborted {
             HStack(spacing: SemanticTokens.spacingXS) {
+                Circle()
+                    .fill(
+                        state.transactionState == .inTransactionAborted
+                            ? SemanticTokens.dangerAccent
+                            : SemanticTokens.warningAccent
+                    )
+                    .frame(width: 6, height: 6)
                 Text(state.transactionState.rawValue)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(
@@ -98,13 +192,16 @@ public struct SqlTabWorkspaceView: View {
                     Button("提交") {
                         Task { await controller.commitSqlTabTransaction(tabId: tabId) }
                     }
-                    .controlSize(.small)
+                    .controlSize(.mini)
                 }
                 Button("回滚") {
                     Task { await controller.rollbackSqlTabTransaction(tabId: tabId) }
                 }
-                .controlSize(.small)
+                .controlSize(.mini)
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(SemanticTokens.controlBackground, in: Capsule())
         }
     }
 
@@ -112,32 +209,28 @@ public struct SqlTabWorkspaceView: View {
     private func transactionOrDisconnectBanner(state: SqlTabDocumentState) -> some View {
         if state.transactionState == .inTransactionAborted {
             HStack(spacing: SemanticTokens.spacingSM) {
-                Image(systemName: "exclamationmark.octagon.fill")
-                    .foregroundStyle(SemanticTokens.dangerAccent)
-                Text("当前查询会话事务已中止（需先回滚才能继续执行）")
-                    .font(.caption.weight(.semibold))
+                Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(SemanticTokens.dangerAccent)
+                Text("当前查询会话事务已中止（需先回滚才能继续执行）").font(.caption.weight(.semibold))
                 Spacer()
-                Button("一键回滚事务") {
-                    Task { await controller.rollbackSqlTabTransaction(tabId: tabId) }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(SemanticTokens.dangerAccent)
-                .controlSize(.small)
+                Button("一键回滚事务") { Task { await controller.rollbackSqlTabTransaction(tabId: tabId) } }
+                    .buttonStyle(.borderedProminent)
+                    .tint(SemanticTokens.dangerAccent)
+                    .controlSize(.small)
             }
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
             .background(SemanticTokens.controlBackground)
+            Divider()
         } else if state.disconnectedTransactionLost {
             HStack(spacing: SemanticTokens.spacingSM) {
-                Image(systemName: "bolt.slash.fill")
-                    .foregroundStyle(SemanticTokens.dangerAccent)
-                Text("原连接已断开（TransactionLost），服务端通常已回滚未提交事务，TableRay 绝不自动重连掩盖。")
-                    .font(.caption)
+                Image(systemName: "bolt.slash.fill").foregroundStyle(SemanticTokens.dangerAccent)
+                Text("原连接已断开（TransactionLost），服务端通常已回滚未提交事务，TableRay 绝不自动重连掩盖。").font(.caption)
                 Spacer()
             }
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
             .background(SemanticTokens.controlBackground)
+            Divider()
         }
     }
 
@@ -160,65 +253,77 @@ public struct SqlTabWorkspaceView: View {
                 Task { await controller.runSqlTab(tabId: tabId) }
             },
             onCancelShortcut: {},
-            onEscapeShortcut: {}
+            onEscapeShortcut: {
+                if controller.isInspectorOpen {
+                    controller.isInspectorOpen = false
+                }
+            }
         )
     }
+}
 
-    @ViewBuilder
-    private func resultPane(state: SqlTabDocumentState) -> some View {
-        if let report = state.lastReport {
-            VStack(spacing: 0) {
-                resultTabStrip(state: state, report: report)
-                Divider()
-                if let errMsg = report.errorMessage {
-                    errorBanner(report: report, message: errMsg)
-                    Divider()
-                }
-                activeResultBody(state: state, report: report)
-            }
-        } else {
-            VStack(spacing: SemanticTokens.spacingXS) {
-                Text("按 ⌘Return 运行选区或光标所在当前语句")
-                    .font(.callout)
-                    .foregroundStyle(SemanticTokens.secondaryText)
-                if let msg = state.statusMessage {
-                    Text(msg)
-                        .font(.caption)
-                        .foregroundStyle(SemanticTokens.warningAccent)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    private func resultTabStrip(
+private extension SqlTabWorkspaceView {
+    func resultPane(
         state: SqlTabDocumentState,
         report: AppMultiResultExecutionReport
     ) -> some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
+        VStack(spacing: 0) {
+            resultTabStrip(state: state, report: report)
+            Divider()
+            if let errMsg = report.errorMessage {
+                errorBanner(report: report, message: errMsg)
+                Divider()
+            }
+            activeResultBody(state: state, report: report)
+        }
+    }
+
+    func resultTabStrip(
+        state: SqlTabDocumentState,
+        report: AppMultiResultExecutionReport
+    ) -> some View {
+        HStack(spacing: 6) {
             ForEach(report.resultSets) { resultSet in
+                let isSelected = state.activeResultSetIndex == resultSet.resultSetIndex
                 Button {
                     controller.tabRegistry.updateSqlTab(id: tabId) {
                         $0.activeResultSetIndex = resultSet.resultSetIndex
+                        $0.selectedResultRowIndex = resultSet.rows.isEmpty ? nil : 0
                     }
                 } label: {
-                    Text("结果 \(resultSet.resultSetIndex + 1)（\(resultSet.rows.count) 行）")
-                        .font(.caption)
+                    Text("结果 \(String(resultSet.resultSetIndex + 1))（\(String(resultSet.rows.count)) 行）")
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
+                        .foregroundStyle(isSelected ? Color.white : SemanticTokens.secondaryText)
+                        .background(
+                            isSelected ? SemanticTokens.environmentDev : SemanticTokens.controlBackground,
+                            in: RoundedRectangle(cornerRadius: 4)
+                        )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .tint(state.activeResultSetIndex == resultSet.resultSetIndex ? .accentColor : nil)
+                .buttonStyle(.plain)
             }
             Spacer()
-            Text("耗时 \(report.durationMs) ms")
-                .font(.caption.monospacedDigit())
+            Text(verbatim: "耗时 \(String(report.durationMs)) ms")
+                .font(SemanticTokens.footerMetricFont)
                 .foregroundStyle(SemanticTokens.secondaryText)
+            Button {
+                controller.tabRegistry.updateSqlTab(id: tabId) { $0.isResultPaneExpanded = false }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(SemanticTokens.secondaryText)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help("收起结果区 (⌘J)")
         }
-        .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, 5)
+        .padding(.horizontal, SemanticTokens.spacingSM)
+        .frame(height: 28)
+        .background(SemanticTokens.underPageBackground)
     }
 
-    private func errorBanner(report: AppMultiResultExecutionReport, message: String) -> some View {
+    func errorBanner(report: AppMultiResultExecutionReport, message: String) -> some View {
         HStack(spacing: SemanticTokens.spacingSM) {
             Image(systemName: "xmark.circle.fill")
                 .foregroundStyle(SemanticTokens.dangerAccent)
@@ -233,7 +338,7 @@ public struct SqlTabWorkspaceView: View {
             }
             Spacer()
             if let line = report.failedLine, let col = report.failedColumn {
-                Button("定位第 \(line) 行第 \(col) 列") {
+                Button("定位第 \(String(line)) 行第 \(String(col)) 列") {
                     jumpCounter &+= 1
                     let target = SqlJumpTarget(line: Int(line), column: Int(col), token: jumpCounter)
                     controller.tabRegistry.updateSqlTab(id: tabId) { $0.jumpTarget = target }
@@ -245,9 +350,7 @@ public struct SqlTabWorkspaceView: View {
         .padding(.vertical, 6)
         .background(SemanticTokens.controlBackground)
     }
-}
 
-private extension SqlTabWorkspaceView {
     @ViewBuilder
     func activeResultBody(
         state: SqlTabDocumentState,
@@ -258,7 +361,7 @@ private extension SqlTabWorkspaceView {
         if let activeSet {
             if activeSet.columns.isEmpty {
                 VStack(spacing: SemanticTokens.spacingXS) {
-                    Text("语句已执行完成（影响 \(activeSet.rowsAffected ?? 0) 行）")
+                    Text("语句已执行完成（影响 \(String(activeSet.rowsAffected ?? 0)) 行）")
                         .font(.callout)
                     ForEach(activeSet.warnings) { warning in
                         Text("[\(warning.level)] \(warning.message)")
@@ -271,11 +374,18 @@ private extension SqlTabWorkspaceView {
                 GridTableViewRepresentable(
                     columns: activeSet.columns,
                     rows: activeSet.rows,
-                    selectedRowIndex: activeSet.rows.isEmpty ? nil : 0,
+                    selectedRowIndex: state.selectedResultRowIndex,
+                    selectedColumnIndex: state.selectedResultColumnIndex,
                     focusRestoreToken: 0,
-                    onSelectCell: { _, _ in },
-                    onSpacePressed: {},
-                    onEscapePressed: {}
+                    showRowNumbers: true,
+                    onSelectCell: { row, col in
+                        controller.tabRegistry.updateSqlTab(id: tabId) {
+                            $0.selectedResultRowIndex = row
+                            $0.selectedResultColumnIndex = col
+                        }
+                    },
+                    onSpacePressed: { controller.isInspectorOpen.toggle() },
+                    onEscapePressed: { controller.isInspectorOpen = false }
                 )
             }
         } else {
@@ -284,12 +394,5 @@ private extension SqlTabWorkspaceView {
                 .foregroundStyle(SemanticTokens.secondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    func contextSummary(state: SqlTabDocumentState) -> String {
-        if let searchPath = state.searchPath, !searchPath.isEmpty {
-            return "\(state.databaseName) · search_path=\(searchPath)"
-        }
-        return state.databaseName.isEmpty ? "默认会话" : state.databaseName
     }
 }

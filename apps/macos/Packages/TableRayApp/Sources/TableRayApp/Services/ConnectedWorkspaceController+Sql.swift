@@ -49,6 +49,9 @@ public extension ConnectedWorkspaceController {
                 tab.isRunning = false
                 tab.lastReport = report
                 tab.activeResultSetIndex = 0
+                tab.selectedResultRowIndex = report.resultSets.first?.rows.isEmpty == false ? 0 : nil
+                tab.selectedResultColumnIndex = 0
+                tab.isResultPaneExpanded = true
                 tab.transactionState = report.transactionState
                 if let dbName = report.currentDatabase, !dbName.isEmpty {
                     tab.databaseName = dbName
