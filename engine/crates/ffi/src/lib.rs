@@ -4,12 +4,14 @@
 
 mod m2_types;
 mod m3_types;
+mod schema_types;
 
 use std::path::Path;
 use std::sync::Arc;
 
 pub use m2_types::*;
 pub use m3_types::*;
+pub use schema_types::*;
 
 use tableray_domain::{
     CancelDispatchOutcome, ColumnMeta, ConnectionId, Dialect, DriverDescriptor, EngineError,
@@ -923,6 +925,58 @@ impl CoreEngineHandle {
             .await
             .map_err(FfiError::from)?;
         Ok(out.into())
+    }
+
+    // --- Schema Snapshot, Index Inspection & Controlled Single-Table DDL (T04) ---
+
+    pub async fn capture_table_schema(
+        &self,
+        session_id: u64,
+        target: FfiObjectIdentity,
+    ) -> Result<FfiTableSchemaSnapshot, FfiError> {
+        let snap = self
+            .facade
+            .capture_table_schema_snapshot(session_id, target.into())
+            .await
+            .map_err(FfiError::from)?;
+        Ok(snap.into())
+    }
+
+    pub fn preview_single_table_ddl_plan(
+        &self,
+        draft: FfiTableSchemaDraft,
+    ) -> Result<FfiSingleTableDdlPlan, FfiError> {
+        let plan = self
+            .facade
+            .preview_single_table_ddl_plan(&draft.into())
+            .map_err(FfiError::from)?;
+        Ok(plan.into())
+    }
+
+    pub fn prepare_single_table_ddl_plan(
+        &self,
+        draft: FfiTableSchemaDraft,
+    ) -> Result<FfiSingleTableDdlPlan, FfiError> {
+        let plan = self
+            .facade
+            .prepare_single_table_ddl_plan(&draft.into())
+            .map_err(FfiError::from)?;
+        Ok(plan.into())
+    }
+
+    pub async fn apply_single_table_ddl_plan(
+        &self,
+        plan_id: String,
+        approval: FfiWriteApproval,
+        password_or_token: String,
+    ) -> Result<FfiDdlApplyOutcome, FfiError> {
+        let cred = EphemeralCredential::new(password_or_token);
+        let outcome = self
+            .facade
+            .apply_single_table_ddl_plan(&plan_id, approval.into(), cred)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(outcome.into())
     }
 }
 
