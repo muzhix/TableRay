@@ -32,6 +32,7 @@ public struct PaginatedTableTabView: View {
     @State var pendingDraftGuardAction: PendingDraftNavigationAction?
     @State var previewDrawerHeight: CGFloat = 200
     @State var previewRefreshTask: Task<Void, Never>?
+    @State var ddlDrawerHeight: CGFloat = 220
 
     public init(controller: ConnectedWorkspaceController, tabId: String) {
         self.controller = controller
@@ -71,9 +72,8 @@ public struct PaginatedTableTabView: View {
                                 onRemoveInsertedRow: { removeInsertedRow(at: $0) }
                             )
                         }
-                    case .structure:
-                        TableStructureReadonlyView(state: state)
-                            .frame(maxHeight: .infinity)
+                    case .structure, .indexes:
+                        schemaSubViewContent(state: state, maxDrawerHeight: maxDrawerHeight)
                     }
 
                     Divider()
@@ -82,9 +82,17 @@ public struct PaginatedTableTabView: View {
                         environmentName: controller.profile.environmentTag.name,
                         safetyProfile: controller.profile.safetyProfile,
                         isApplying: controller.isApplyingRowPlan,
+                        canDeleteSchemaSelection: canDeleteSelectedSchemaItem(state: state),
+                        deleteSchemaHelpText: deleteSchemaItemHelpText(state: state),
                         onSelectSubView: { mode in
                             controller.tabRegistry.updateTableTab(id: tabId) { $0.subViewMode = mode }
+                            if mode != .data {
+                                Task { await controller.loadTableSchemaSnapshot(tabId: tabId) }
+                            }
                         },
+                        onSetDdlPopoverOpen: { open in setDdlPopoverOpen(open, state: state) },
+                        onRefreshSchemaForDdl: { requestSchemaRefresh(state: state) },
+                        onOpenRawDdlInSqlTab: { openPreviewSqlInNewTab($0, state: state) },
                         onToggleFilter: { toggleFilterBar(forceOpen: nil) },
                         onToggleColumnVisibility: { colName, show in
                             toggleColumnVisibility(columnName: colName, show: show)
@@ -94,7 +102,13 @@ public struct PaginatedTableTabView: View {
                         },
                         onPrevPage: { requestDraftGuarded(.stepPage(forward: false), state: state) },
                         onNextPage: { requestDraftGuarded(.stepPage(forward: true), state: state) },
-                        onRefresh: { requestDraftGuarded(.refresh, state: state) },
+                        onRefresh: {
+                            if state.subViewMode == .data {
+                                requestDraftGuarded(.refresh, state: state)
+                            } else {
+                                requestSchemaRefresh(state: state)
+                            }
+                        },
                         onAppendInsertRow: state.editCapability?.editable == true
                             ? { appendInsertRow(state: state) }
                             : nil,
@@ -105,7 +119,22 @@ public struct PaginatedTableTabView: View {
                         onUndoDraft: { undoDraft() },
                         onDiscardAllDrafts: { discardAllDrafts(state: state) },
                         onToggleSqlPreview: { toggleSqlPreviewDrawer(state: state) },
-                        onSubmitDraft: { submitDraft(state: state) }
+                        onSubmitDraft: { submitDraft(state: state) },
+                        onAddSchemaColumn: { appendSchemaColumn(state: state) },
+                        onAddSchemaIndex: { appendSchemaIndex(state: state) },
+                        onDeleteSchemaSelection: { deleteSelectedSchemaItem(state: state) },
+                        onLocateFirstSchemaChange: { locateFirstSchemaChange(state: state) },
+                        onUndoSchemaDraft: { controller.undoSchemaDraft(tabId: tabId) },
+                        onDiscardSchemaDraft: { controller.discardSchemaDraft(tabId: tabId) },
+                        onToggleDdlPreview: { toggleDdlPreviewDrawer() },
+                        onSubmitAllowedDdl: {
+                            Task { await controller.applySingleTableDdl(tabId: tabId) }
+                        },
+                        onOpenDdlInSqlTab: {
+                            if let sql = state.ddlPreviewPlan?.combinedSql {
+                                openPreviewSqlInNewTab(sql, state: state)
+                            }
+                        }
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
@@ -133,9 +162,11 @@ public struct PaginatedTableTabView: View {
             )
         }
     }
+}
 
+private extension PaginatedTableTabView {
     @ViewBuilder
-    private func topBanners(state: TableTabDocumentState) -> some View {
+    func topBanners(state: TableTabDocumentState) -> some View {
         if state.subViewMode == .data, state.isFilterBarVisible {
             TableFilterDrawerView(
                 columns: state.columns,
@@ -165,30 +196,45 @@ public struct PaginatedTableTabView: View {
             Button("") { toggleFilterBar(forceOpen: nil) }
                 .keyboardShortcut("f", modifiers: .command)
             Button("") {
-                if let state = tabState, state.subViewMode == .data, state.editDraft.hasChanges {
+                guard let state = tabState else { return }
+                if state.subViewMode == .data, state.editDraft.hasChanges {
                     toggleSqlPreviewDrawer(state: state)
+                } else if state.subViewMode != .data, state.schemaDraft.hasChanges {
+                    toggleDdlPreviewDrawer()
                 }
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("") {
                 guard let state = tabState,
-                      state.subViewMode == .data,
-                      state.editDraft.hasChanges,
                       controller.profile.safetyProfile != .readOnlyGuard
                 else { return }
-                submitDraft(state: state)
+                if state.subViewMode == .data, state.editDraft.hasChanges {
+                    submitDraft(state: state)
+                } else if state.subViewMode != .data, state.schemaDraft.hasChanges {
+                    handleSchemaReturnShortcut(state: state)
+                }
             }
             .keyboardShortcut(.return, modifiers: .command)
             Button("") {
-                if let state = tabState, state.subViewMode == .data, state.editDraft.hasChanges {
+                guard let state = tabState else { return }
+                if state.subViewMode == .data, state.editDraft.hasChanges {
                     discardAllDrafts(state: state)
+                } else if state.subViewMode != .data, state.schemaDraft.hasChanges {
+                    controller.discardSchemaDraft(tabId: tabId)
                 }
             }
             .keyboardShortcut("z", modifiers: [.command, .option])
             Button("") {
                 guard let state = tabState else { return }
-                if state.subViewMode == .data, state.editCapability?.editable == true {
-                    appendInsertRow(state: state)
+                switch state.subViewMode {
+                case .data:
+                    if state.editCapability?.editable == true {
+                        appendInsertRow(state: state)
+                    }
+                case .structure:
+                    appendSchemaColumn(state: state)
+                case .indexes:
+                    appendSchemaIndex(state: state)
                 }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])

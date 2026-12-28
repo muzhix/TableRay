@@ -6,18 +6,26 @@ public enum CloseProtectionDecision: Sendable, Equatable {
     case requireTransactionRollback(tabTitle: String, txState: AppTransactionState)
     case requireUnsavedSqlDecision(tabTitle: String)
     case requireEditDraftDecision(tabTitle: String, modifiedRowCount: Int)
+    case requireSchemaDraftDecision(tabTitle: String, changeSummary: String)
 }
 
 /// Pure, unit-testable close protection guard enforcing zero silent commits and zero silent drops.
 public enum CloseProtectionGuard {
     public static func evaluateTableTabClose(
         tabTitle: String,
-        editDraft: TableEditDraft
+        editDraft: TableEditDraft,
+        schemaDraft: TableSchemaDraftState = TableSchemaDraftState()
     ) -> CloseProtectionDecision {
         if editDraft.hasChanges {
             return .requireEditDraftDecision(
                 tabTitle: tabTitle,
                 modifiedRowCount: editDraft.affectedRowCount
+            )
+        }
+        if schemaDraft.hasChanges {
+            return .requireSchemaDraftDecision(
+                tabTitle: tabTitle,
+                changeSummary: schemaDraft.summaryText
             )
         }
         return .allowImmediateClose
@@ -47,10 +55,16 @@ public enum CloseProtectionGuard {
                 txState: activeTx.transactionState
             )
         }
-        if let dirtyTable = tableTabs.first(where: { $0.editDraft.hasChanges }) {
+        if let dirtyRowTable = tableTabs.first(where: { $0.editDraft.hasChanges }) {
             return .requireEditDraftDecision(
-                tabTitle: dirtyTable.tabTitle,
-                modifiedRowCount: dirtyTable.editDraft.affectedRowCount
+                tabTitle: dirtyRowTable.tabTitle,
+                modifiedRowCount: dirtyRowTable.editDraft.affectedRowCount
+            )
+        }
+        if let dirtySchemaTable = tableTabs.first(where: { $0.schemaDraft.hasChanges }) {
+            return .requireSchemaDraftDecision(
+                tabTitle: dirtySchemaTable.tabTitle,
+                changeSummary: dirtySchemaTable.schemaDraft.summaryText
             )
         }
         if let dirty = sqlTabs.first(where: { $0.isDirty }) {
@@ -89,10 +103,11 @@ public enum LosslessClipboardFormatter {
     }
 }
 
-/// Sub-view mode for a unique table document tab (`DESIGN.md §4.1`).
+/// Sub-view mode for a unique table document tab (`DESIGN.md §4.1`, unified 3-grid switcher).
 public enum TableSubViewMode: String, Sendable, CaseIterable, Identifiable {
     case data = "数据"
     case structure = "结构"
+    case indexes = "索引"
 
     public var id: String { rawValue }
 }
@@ -127,6 +142,28 @@ public struct TableTabDocumentState: Sendable, Identifiable {
     public var changePreviewPlan: AppRowChangePlan?
     public var changePreviewError: String?
     public var isRefreshingChangePreview: Bool = false
+
+    // Schema / Index / DDL Designer state (`docs/schema-designer-design.md`,
+    // `docs/schema-views-unification-redesign.md`)
+    public var schemaSnapshot: AppTableSchemaSnapshot?
+    public var isLoadingSchema: Bool = false
+    public var schemaLoadError: String?
+    public var schemaDraft = TableSchemaDraftState()
+    public var schemaUndoStack: [TableSchemaDraftState] = []
+    public var ddlPreviewPlan: AppSingleTableDdlPlan?
+    public var ddlPreviewError: String?
+    public var isDdlPreviewDrawerOpen: Bool = false
+    public var isDdlPopoverOpen: Bool = false
+    public var isStructureFilterVisible: Bool = false
+    public var structureFilterText: String = ""
+    public var isIndexFilterVisible: Bool = false
+    public var indexFilterText: String = ""
+    public var selectedStructureRowIndex: Int?
+    public var selectedStructureColumnIndex: Int = 1
+    public var selectedIndexRowIndex: Int?
+    public var selectedIndexColumnIndex: Int = 1
+    public var isApplyingDdl: Bool = false
+    public var ddlApplyMessage: String?
 
     public var tabTitle: String {
         if let schema = target.schema, !schema.isEmpty {
@@ -202,7 +239,8 @@ public enum WorkspaceTabItem: Sendable, Identifiable {
 
     public var title: String {
         switch self {
-        case let .table(tab): tab.editDraft.hasChanges ? "\(tab.tabTitle) •" : tab.tabTitle
+        case let .table(tab):
+            (tab.editDraft.hasChanges || tab.schemaDraft.hasChanges) ? "\(tab.tabTitle) •" : tab.tabTitle
         case let .sql(tab): tab.isDirty ? "\(tab.title) •" : tab.title
         }
     }

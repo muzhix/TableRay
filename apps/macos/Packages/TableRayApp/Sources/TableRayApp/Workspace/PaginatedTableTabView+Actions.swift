@@ -198,10 +198,13 @@ extension PaginatedTableTabView {
 
     func toggleFilterBar(forceOpen: Bool?) {
         controller.tabRegistry.updateTableTab(id: tabId) { state in
-            let nextOpen = forceOpen ?? !state.isFilterBarVisible
-            state.isFilterBarVisible = nextOpen
-            if nextOpen, state.subViewMode != .data {
-                state.subViewMode = .data
+            switch state.subViewMode {
+            case .data:
+                state.isFilterBarVisible = forceOpen ?? !state.isFilterBarVisible
+            case .structure:
+                state.isStructureFilterVisible = forceOpen ?? !state.isStructureFilterVisible
+            case .indexes:
+                state.isIndexFilterVisible = forceOpen ?? !state.isIndexFilterVisible
             }
         }
         syncDraftsFromState()
@@ -264,11 +267,21 @@ extension PaginatedTableTabView {
     }
 
     func handleEscape(state: TableTabDocumentState) {
-        if state.isChangePreviewDrawerOpen {
+        if state.isDdlPopoverOpen {
+            controller.tabRegistry.updateTableTab(id: tabId) { $0.isDdlPopoverOpen = false }
+            focusToken &+= 1
+        } else if state.subViewMode == .data, state.isChangePreviewDrawerOpen {
             closeSqlPreviewDrawer()
-        } else if state.isFilterBarVisible {
+        } else if state.subViewMode != .data, state.isDdlPreviewDrawerOpen {
+            controller.tabRegistry.updateTableTab(id: tabId) { $0.isDdlPreviewDrawerOpen = false }
+            focusToken &+= 1
+        } else if state.subViewMode == .data, state.isFilterBarVisible {
             toggleFilterBar(forceOpen: false)
             focusToken &+= 1
+        } else if state.subViewMode == .structure, state.isStructureFilterVisible {
+            closeSchemaFilter(isStructure: true)
+        } else if state.subViewMode == .indexes, state.isIndexFilterVisible {
+            closeSchemaFilter(isStructure: false)
         } else if controller.isInspectorOpen {
             controller.isInspectorOpen = false
             focusToken &+= 1

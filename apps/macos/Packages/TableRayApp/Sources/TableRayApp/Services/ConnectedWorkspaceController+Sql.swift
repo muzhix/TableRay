@@ -222,7 +222,8 @@ public extension ConnectedWorkspaceController {
         case let .table(state):
             let decision = CloseProtectionGuard.evaluateTableTabClose(
                 tabTitle: state.tabTitle,
-                editDraft: state.editDraft
+                editDraft: state.editDraft,
+                schemaDraft: state.schemaDraft
             )
             if decision == .allowImmediateClose {
                 tabRegistry.removeTab(id: id)

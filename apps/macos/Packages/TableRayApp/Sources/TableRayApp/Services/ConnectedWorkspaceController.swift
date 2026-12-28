@@ -127,6 +127,8 @@ public final class ConnectedWorkspaceController {
         }
     }
 
+    public var pendingSchemaRefreshTabId: String?
+
     public func refreshActiveTab() async {
         guard let active = activeTab else {
             await loadLazyRootTree()
@@ -134,7 +136,14 @@ public final class ConnectedWorkspaceController {
         }
         switch active {
         case let .table(state):
-            await reloadTableTab(id: "table:\(state.id)")
+            let tabId = "table:\(state.id)"
+            if state.subViewMode == .data {
+                await reloadTableTab(id: tabId)
+            } else if state.schemaDraft.hasChanges {
+                pendingSchemaRefreshTabId = tabId
+            } else {
+                await loadTableSchemaSnapshot(tabId: tabId, forceRefresh: true)
+            }
         case .sql:
             await loadLazyRootTree()
         }

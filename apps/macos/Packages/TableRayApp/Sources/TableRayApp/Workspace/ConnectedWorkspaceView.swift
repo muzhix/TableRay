@@ -49,7 +49,7 @@ public struct ConnectedWorkspaceView: View {
                             maxWidth: 460,
                             side: .trailing
                         )
-                        ConnectedRowInspectorView(controller: controller)
+                        activeRightInspector
                             .frame(width: inspectorWidth)
                             .frame(maxHeight: .infinity)
                     }
@@ -99,6 +99,12 @@ public struct ConnectedWorkspaceView: View {
             isPresented: closeAlertBinding,
             actions: { closeAlertActions },
             message: { Text(closeAlertMessage) }
+        )
+        .alert(
+            "当前表存在未提交的结构草稿，确定要刷新吗？",
+            isPresented: schemaRefreshAlertBinding,
+            actions: { schemaRefreshAlertActions },
+            message: { Text(schemaRefreshAlertMessage) }
         )
     }
 
@@ -224,9 +230,11 @@ public struct ConnectedWorkspaceView: View {
             .help("显示/隐藏右侧整行检查器（查看选中行完整字段与 JSON，Space）")
         }
     }
+}
 
+private extension ConnectedWorkspaceView {
     @ViewBuilder
-    private var revisionUpdateBannerIfNeeded: some View {
+    var revisionUpdateBannerIfNeeded: some View {
         if let banner = controller.pendingRevisionUpdateBanner {
             HStack(spacing: SemanticTokens.spacingSM) {
                 Image(systemName: "info.circle.fill")
@@ -247,7 +255,7 @@ public struct ConnectedWorkspaceView: View {
     }
 
     @ViewBuilder
-    private var verificationBannerIfNeeded: some View {
+    var verificationBannerIfNeeded: some View {
         if let first = controller.activeConnectionVerifications.first {
             HStack(spacing: SemanticTokens.spacingSM) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -268,9 +276,7 @@ public struct ConnectedWorkspaceView: View {
             Divider()
         }
     }
-}
 
-private extension ConnectedWorkspaceView {
     var tabWorkspacePane: some View {
         VStack(spacing: 0) {
             if !controller.tabRegistry.tabs.isEmpty {

@@ -170,6 +170,52 @@ struct WorkspaceM3TransferSheetsModifier: ViewModifier {
 }
 
 extension ConnectedWorkspaceView {
+    @ViewBuilder
+    var activeRightInspector: some View {
+        if case let .table(state) = controller.activeTab, state.subViewMode != .data {
+            TableSchemaInspectorView(
+                snapshot: state.schemaSnapshot,
+                selectedColumn: selectedSchemaColumn(in: state),
+                selectedIndex: selectedSchemaIndex(in: state),
+                onClose: { controller.isInspectorOpen = false }
+            )
+        } else {
+            ConnectedRowInspectorView(controller: controller)
+        }
+    }
+
+    private func selectedSchemaColumn(in state: TableTabDocumentState) -> AppColumnSchemaSpec? {
+        guard state.subViewMode == .structure,
+              let snapshot = state.schemaSnapshot,
+              let row = state.selectedStructureRowIndex
+        else { return nil }
+        let query = state.structureFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let visible = snapshot.columns.filter { col in
+            if query.isEmpty { return true }
+            let alter = state.schemaDraft.alterColumns.first { $0.originalName == col.name }
+            return (alter?.newName ?? col.name).lowercased().contains(query)
+                || (alter?.dataType ?? col.dataType).lowercased().contains(query)
+                || (alter?.comment ?? col.comment ?? "").lowercased().contains(query)
+        }
+        guard row >= 0, row < visible.count else { return nil }
+        return visible[row]
+    }
+
+    private func selectedSchemaIndex(in state: TableTabDocumentState) -> AppIndexSchemaSpec? {
+        guard state.subViewMode == .indexes,
+              let snapshot = state.schemaSnapshot,
+              let row = state.selectedIndexRowIndex
+        else { return nil }
+        let query = state.indexFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let visible = snapshot.indexes.filter { idx in
+            if query.isEmpty { return true }
+            return idx.name.lowercased().contains(query)
+                || idx.keyParts.contains { ($0.columnName ?? $0.expression ?? "").lowercased().contains(query) }
+        }
+        guard row >= 0, row < visible.count else { return nil }
+        return visible[row]
+    }
+
     var closeAlertBinding: Binding<Bool> {
         Binding(
             get: { controller.pendingCloseDecision != nil },
@@ -182,6 +228,7 @@ extension ConnectedWorkspaceView {
         case .requireTransactionRollback: "当前查询会话存在未提交事务"
         case .requireUnsavedSqlDecision: "本地 SQL 文件有未保存修改"
         case .requireEditDraftDecision: "当前表存在未提交本地暂存修改"
+        case .requireSchemaDraftDecision: "当前表存在未提交的结构设计草稿"
         default: "确认关闭"
         }
     }
@@ -194,6 +241,8 @@ extension ConnectedWorkspaceView {
             "标签「\(title)」包含未保存到磁盘的本地 SQL 文本。"
         case let .requireEditDraftDecision(title, count):
             "表「\(title)」有 \(count) 行本地暂存修改尚未提交。TableRay 绝不静默丢弃或静默提交。"
+        case let .requireSchemaDraftDecision(title, summary):
+            "表「\(title)」存在未提交的结构草稿（\(summary)）。TableRay 绝不静默丢弃或静默执行 DDL。"
         default:
             ""
         }
@@ -227,9 +276,54 @@ extension ConnectedWorkspaceView {
                     controller.pendingCloseDecision = nil
                 }
                 Button("取消", role: .cancel) { controller.pendingCloseDecision = nil }
+            case .requireSchemaDraftDecision:
+                Button("返回审查") {
+                    controller.pendingCloseDecision = nil
+                    controller.tabRegistry.selectTab(id: tabId)
+                    controller.tabRegistry.updateTableTab(id: tabId) { tab in
+                        if tab.subViewMode == .data {
+                            tab.subViewMode = .structure
+                        }
+                        tab.isDdlPreviewDrawerOpen = true
+                    }
+                    controller.refreshDdlPreview(tabId: tabId)
+                }
+                Button("放弃结构草稿并关闭", role: .destructive) {
+                    controller.tabRegistry.removeTab(id: tabId)
+                    controller.pendingCloseDecision = nil
+                }
+                Button("取消", role: .cancel) { controller.pendingCloseDecision = nil }
             case .allowImmediateClose:
                 EmptyView()
             }
+        }
+    }
+
+    var schemaRefreshAlertBinding: Binding<Bool> {
+        Binding(
+            get: { controller.pendingSchemaRefreshTabId != nil },
+            set: { if !$0 { controller.pendingSchemaRefreshTabId = nil } }
+        )
+    }
+
+    var schemaRefreshAlertMessage: String {
+        guard let tabId = controller.pendingSchemaRefreshTabId,
+              let item = controller.tabRegistry.tabs.first(where: { $0.id == tabId }),
+              case let .table(state) = item
+        else { return "" }
+        return "\(state.schemaDraft.summaryText)。刷新结构快照将放弃这些本地结构草稿，不会写入数据库。"
+    }
+
+    @ViewBuilder
+    var schemaRefreshAlertActions: some View {
+        Button("保留当前草稿", role: .cancel) {
+            controller.pendingSchemaRefreshTabId = nil
+        }
+        Button("放弃草稿并刷新", role: .destructive) {
+            guard let tabId = controller.pendingSchemaRefreshTabId else { return }
+            controller.pendingSchemaRefreshTabId = nil
+            controller.discardSchemaDraft(tabId: tabId)
+            Task { await controller.loadTableSchemaSnapshot(tabId: tabId, forceRefresh: true) }
         }
     }
 }
