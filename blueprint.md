@@ -300,9 +300,11 @@ TypedValue =
 
 ```text
 本地暂存 EditDraft (不持锁、可随时撤销/切标签保留)
-  -> 打开变更审查 (展示目标身份、行列汇总、字段前后值、可展开参数化 SQL)
-  -> 用户显式触发“提交到〈环境〉”(受 SafetyProfile 与 VerificationItem 门控校验)
-  -> 冻结为不可变 RowChangePlan，在独立短事务(Apply 会话)内按主键升序执行：
+  -> 随时可开关底部非模态「SQL 预览与变更抽屉」(展示目标身份、高亮参数化 SQL 与字段前后值，零写锁)
+  -> 用户显式触发底栏“提交到〈环境〉”(⌘↵)：
+       ├─ Standard 档位且无未决门控 -> 前置校验必填列通过后直接冻结不可变 RowChangePlan 并提交
+       └─ Protected 档位 或 存在未决 VerificationItem 门控 -> 弹出/展开确认面板完成二次目标核对或知情确认
+  -> 在独立短事务(Apply 会话)内按主键升序执行：
        SELECT <已加载非生成列> FROM tbl WHERE <pk> FOR UPDATE
        -> 引擎按 TypedValue 逐列比对整行所有已加载非生成列(仅跳过未修改的 Unloaded 超长列)
        ├─ 全部一致 -> 仅对修改行执行 UPDATE <changed_cols>、对删除行执行 DELETE -> 提交并回读 -> Completed

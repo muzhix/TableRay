@@ -460,6 +460,35 @@ impl CoreEngineFacade {
         grid::plan::prepare_row_changes_inner(&self.store, &profile, &capability, submission)
     }
 
+    /// Stateless preview of row changes (SQL & diff steps) without persisting a `change_plans` row.
+    pub async fn preview_row_changes(
+        &self,
+        session_id: u64,
+        submission: EditDraftSubmission,
+    ) -> Result<RowChangePlan, EngineError> {
+        let profile = self
+            .store
+            .get_profile(&submission.target.connection_id.0)?
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "未找到连接配置 {}，无法预览行变更。",
+                        submission.target.connection_id.0
+                    ),
+                    "请刷新连接列表后重试。",
+                )
+            })?;
+        let capability = self
+            .sessions
+            .describe_table_edit_capability(session_id, submission.target.clone())
+            .await?;
+        grid::plan::preview_row_changes_inner(&self.store, &profile, &capability, submission)
+    }
+
     /// Prepares a row change plan directly with caller-supplied profile and capability (used by
     /// offline tests and custom proxy profiles in `tableray-acceptance`).
     pub fn prepare_row_changes_with_capability(
@@ -469,6 +498,16 @@ impl CoreEngineFacade {
         submission: EditDraftSubmission,
     ) -> Result<RowChangePlan, EngineError> {
         grid::plan::prepare_row_changes_inner(&self.store, profile, capability, submission)
+    }
+
+    /// Statelessly previews row changes directly with caller-supplied profile and capability.
+    pub fn preview_row_changes_with_capability(
+        &self,
+        profile: &ConnectionProfile,
+        capability: &TableEditCapability,
+        submission: EditDraftSubmission,
+    ) -> Result<RowChangePlan, EngineError> {
+        grid::plan::preview_row_changes_inner(&self.store, profile, capability, submission)
     }
 
     pub async fn apply_row_changes(

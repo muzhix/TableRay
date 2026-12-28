@@ -99,15 +99,24 @@ extension GridTableViewRepresentable.Coordinator {
         ) ?? baseValue
         let badge = parent.editDraft?.badge(rowIndex: rowIdx, columnOrdinal: ordinalIdx)
         let display = TypedValueFormatter.gridDisplay(for: value)
-        cell.label.stringValue = badge.map { "\($0.symbolText) \(display.text)" } ?? display.text
-        cell.label.font = display.isSentinel
+        let font = display.isSentinel
             ? SemanticTokens.gridSentinelNSFont(size: max(11, parent.gridFontSize - 0.5))
             : SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
-        cell.label.textColor = display.isSentinel ? .tertiaryLabelColor : .labelColor
-        cell.label.alignment = display.isNumeric ? .right : .left
+        let textColor: NSColor = if badge == .deleted {
+            display.isSentinel ? .tertiaryLabelColor : .secondaryLabelColor
+        } else {
+            display.isSentinel ? .tertiaryLabelColor : .labelColor
+        }
+        cell.setDisplayText(
+            display.text,
+            font: font,
+            color: textColor,
+            alignment: display.isNumeric ? .right : .left,
+            strikethrough: badge == .deleted
+        )
         cell.setTopInsertSeparatorVisible(false)
         cell.setFocusedCellHighlight(parent.selectedRowIndex == gridRow && parent.selectedColumnIndex == ordinalIdx)
-        cell.applyDraftBadge(badge)
+        cell.applyDraftBadge(badge, showLeftAccent: true)
     }
 
     private func configureInsertedDataCell(
@@ -165,37 +174,47 @@ extension GridTableViewRepresentable.Coordinator {
 
     func configureRowNumberCell(
         _ cell: TableRayGridCellView,
-        gridRow: Int,
+        gridRow _: Int,
         kind: GridRowKind
     ) {
         switch kind {
         case let .existing(rowIdx):
             let rowNum = String(parent.pageOffset + UInt64(rowIdx) + 1)
             let isDeleted = parent.editDraft?.deletedRowIndices.contains(rowIdx) ?? false
-            let isConflict = parent.editDraft?.conflictDeletedRows.contains(rowIdx) ?? false
+            let isConflict = (parent.editDraft?.conflictDeletedRows.contains(rowIdx) ?? false)
+                || (parent.editDraft?.conflictCells.contains { $0.rowIndex == rowIdx } ?? false)
+            let isModified = parent.editDraft?.updatedCells.keys.contains { $0.rowIndex == rowIdx } ?? false
+            var stateNote = ""
             if isConflict {
                 cell.label.stringValue = "! \(rowNum)"
                 cell.label.textColor = .systemOrange
                 cell.applyDraftBadge(.conflict)
+                stateNote = "（存在冲突）"
             } else if isDeleted {
                 cell.label.stringValue = "− \(rowNum)"
                 cell.label.textColor = .systemRed
                 cell.applyDraftBadge(.deleted)
+                stateNote = "（待删除）"
+            } else if isModified {
+                cell.label.stringValue = "• \(rowNum)"
+                cell.label.textColor = .systemBlue
+                cell.applyDraftBadge(.modified)
+                stateNote = "（已修改）"
             } else {
                 cell.label.stringValue = rowNum
                 cell.label.textColor = .tertiaryLabelColor
                 cell.applyDraftBadge(nil)
             }
             cell.setTopInsertSeparatorVisible(false)
+            cell.setFocusedCellHighlight(false)
+            cell.setAccessibilityLabel("第 \(rowNum) 行\(stateNote)")
         case let .inserted(insIdx):
             cell.label.stringValue = "+\(insIdx + 1)"
             cell.label.textColor = .systemGreen
             cell.applyDraftBadge(.addedEdited)
             cell.setTopInsertSeparatorVisible(insIdx == 0 && !parent.rows.isEmpty)
+            cell.setFocusedCellHighlight(false)
+            cell.setAccessibilityLabel("待新增第 \(insIdx + 1) 行")
         }
-        cell.setFocusedCellHighlight(false)
-        cell.setAccessibilityLabel(
-            kind == .existing(gridRow) ? "第 \(parent.pageOffset + UInt64(gridRow) + 1) 行" : "待新增行"
-        )
     }
 }

@@ -742,4 +742,68 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn preview_row_changes_is_stateless_and_matches_prepare_sql() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = seed_state(CommitBehavior::Ok);
+        let driver = Arc::new(MockEditDriver { state });
+        let facade = CoreEngineFacade::initialize_with_drivers(
+            CoreEngineConfig::with_data_dir(dir.path()),
+            vec![driver],
+        )
+        .expect("init");
+        let profile = sample_profile();
+        let target = sample_target();
+        let cap = sample_capability(&target);
+        let submission = EditDraftSubmission {
+            target: target.clone(),
+            base_schema_digest: cap.schema_digest.clone(),
+            updates: vec![RowUpdateDraft {
+                row_identity: mk_row_id(&target, 1001),
+                loaded_original_cells: vec![
+                    NamedTypedValue {
+                        column_name: "status".to_owned(),
+                        value: TypedValue::Text("pending".to_owned()),
+                    },
+                    NamedTypedValue {
+                        column_name: "remark".to_owned(),
+                        value: TypedValue::Text("init-1".to_owned()),
+                    },
+                ],
+                changed_cells: vec![NamedTypedValue {
+                    column_name: "status".to_owned(),
+                    value: TypedValue::Text("paid".to_owned()),
+                }],
+            }],
+            deletes: vec![],
+            inserts: vec![],
+        };
+
+        let preview = facade
+            .preview_row_changes_with_capability(&profile, &cap, submission.clone())
+            .expect("preview");
+        assert_eq!(preview.plan_id, "preview_only");
+        assert_eq!(preview.update_count, 1);
+        assert_eq!(preview.preview_sql.len(), 1);
+        assert!(
+            facade
+                .store
+                .get_row_change_plan("preview_only")
+                .expect("store query")
+                .is_none()
+        );
+
+        let prepared = facade
+            .prepare_row_changes_with_capability(&profile, &cap, submission)
+            .expect("prepare");
+        assert_eq!(preview.preview_sql, prepared.preview_sql);
+        assert!(
+            facade
+                .store
+                .get_row_change_plan(&prepared.plan_id)
+                .expect("store query")
+                .is_some()
+        );
+    }
 }

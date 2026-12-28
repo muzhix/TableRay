@@ -179,7 +179,7 @@ public struct WorkspaceSidebarView: View {
                 .foregroundStyle(SemanticTokens.tertiaryText)
         }
         .padding(.horizontal, 8)
-        .frame(height: 28)
+        .frame(height: SemanticTokens.bottomBarHeight)
     }
 
     private var defaultFooterActions: some View {

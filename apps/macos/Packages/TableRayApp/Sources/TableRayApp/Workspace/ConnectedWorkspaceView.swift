@@ -56,13 +56,14 @@ public struct ConnectedWorkspaceView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(minWidth: 1024, minHeight: 700)
+            .frame(width: geometry.size.width, height: geometry.size.height)
             .background(SemanticTokens.windowBackground)
             .onChange(of: compact, initial: true) { _, newValue in
                 isCompactWindow = newValue
             }
             .background(hiddenCloseTabShortcut)
         }
+        .frame(minWidth: 800, minHeight: 520)
         .toolbar {
             workspaceToolbarItems
         }

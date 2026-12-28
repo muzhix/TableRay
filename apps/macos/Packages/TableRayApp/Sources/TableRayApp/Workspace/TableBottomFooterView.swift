@@ -1,8 +1,12 @@
 import SwiftUI
 
-/// Unified single-row bottom footer for table document tabs (`docs/workspace-ui-redesign.md §4.5.3`).
+/// Unified single-row bottom footer for table document tabs with zero-layout-shift CRUD and
+/// transaction commit action cluster (`docs/row-commit-transaction-ux-design.md §3.2`).
 public struct TableBottomFooterView: View {
     public let state: TableTabDocumentState
+    public let environmentName: String
+    public let safetyProfile: AppSafetyProfile
+    public let isApplying: Bool
     public let onSelectSubView: (TableSubViewMode) -> Void
     public let onToggleFilter: () -> Void
     public let onToggleColumnVisibility: (String, Bool) -> Void
@@ -11,12 +15,30 @@ public struct TableBottomFooterView: View {
     public let onNextPage: () -> Void
     public let onRefresh: () -> Void
     public let onAppendInsertRow: (() -> Void)?
+    public let onDeleteSelectedRow: (() -> Void)?
+    public let onLocateFirstChange: (() -> Void)?
+    public let onUndoDraft: (() -> Void)?
+    public let onDiscardAllDrafts: (() -> Void)?
+    public let onToggleSqlPreview: (() -> Void)?
+    public let onSubmitDraft: (() -> Void)?
 
     @State private var isColumnPopoverPresented = false
     @State private var columnSearchText = ""
+    @State private var footerWidth: CGFloat = 1000
+
+    private var isCompactLayout: Bool {
+        footerWidth > 0 && footerWidth < 900
+    }
+
+    private var isVeryCompactLayout: Bool {
+        footerWidth > 0 && footerWidth < 740
+    }
 
     public init(
         state: TableTabDocumentState,
+        environmentName: String = "开发",
+        safetyProfile: AppSafetyProfile = .standard,
+        isApplying: Bool = false,
         onSelectSubView: @escaping (TableSubViewMode) -> Void,
         onToggleFilter: @escaping () -> Void,
         onToggleColumnVisibility: @escaping (String, Bool) -> Void,
@@ -24,9 +46,18 @@ public struct TableBottomFooterView: View {
         onPrevPage: @escaping () -> Void,
         onNextPage: @escaping () -> Void,
         onRefresh: @escaping () -> Void,
-        onAppendInsertRow: (() -> Void)? = nil
+        onAppendInsertRow: (() -> Void)? = nil,
+        onDeleteSelectedRow: (() -> Void)? = nil,
+        onLocateFirstChange: (() -> Void)? = nil,
+        onUndoDraft: (() -> Void)? = nil,
+        onDiscardAllDrafts: (() -> Void)? = nil,
+        onToggleSqlPreview: (() -> Void)? = nil,
+        onSubmitDraft: (() -> Void)? = nil
     ) {
         self.state = state
+        self.environmentName = environmentName
+        self.safetyProfile = safetyProfile
+        self.isApplying = isApplying
         self.onSelectSubView = onSelectSubView
         self.onToggleFilter = onToggleFilter
         self.onToggleColumnVisibility = onToggleColumnVisibility
@@ -35,6 +66,12 @@ public struct TableBottomFooterView: View {
         self.onNextPage = onNextPage
         self.onRefresh = onRefresh
         self.onAppendInsertRow = onAppendInsertRow
+        self.onDeleteSelectedRow = onDeleteSelectedRow
+        self.onLocateFirstChange = onLocateFirstChange
+        self.onUndoDraft = onUndoDraft
+        self.onDiscardAllDrafts = onDiscardAllDrafts
+        self.onToggleSqlPreview = onToggleSqlPreview
+        self.onSubmitDraft = onSubmitDraft
     }
 
     public var body: some View {
@@ -42,14 +79,33 @@ public struct TableBottomFooterView: View {
             subViewSegmentedControl
             Divider().frame(height: 14)
             footerMetrics
-            Spacer()
+            Spacer(minLength: 4)
+            if state.subViewMode == .data, state.editCapability?.editable == true, safetyProfile != .readOnlyGuard {
+                TableBottomFooterEditActions(
+                    state: state,
+                    environmentName: environmentName,
+                    safetyProfile: safetyProfile,
+                    isApplying: isApplying,
+                    isCompact: isCompactLayout,
+                    onAppendInsertRow: onAppendInsertRow,
+                    onDeleteSelectedRow: onDeleteSelectedRow,
+                    onUndoDraft: onUndoDraft,
+                    onDiscardAllDrafts: onDiscardAllDrafts,
+                    onToggleSqlPreview: onToggleSqlPreview,
+                    onSubmitDraft: onSubmitDraft
+                )
+                Divider().frame(height: 14)
+            }
             filterAndColumnButtons
             Divider().frame(height: 14)
             paginationAndRefreshButtons
         }
         .padding(.horizontal, SemanticTokens.spacingSM)
-        .frame(height: 28)
+        .frame(height: SemanticTokens.bottomBarHeight)
         .background(SemanticTokens.subtleSurface)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
+            footerWidth = newWidth
+        }
     }
 
     private var subViewSegmentedControl: some View {
@@ -77,67 +133,95 @@ public struct TableBottomFooterView: View {
     }
 
     private var footerMetrics: some View {
-        HStack(spacing: 10) {
-            Text(
-                verbatim: GridColumnLayoutHelper.paginationSummary(
-                    pageOffset: state.pageOffset,
-                    rowCount: state.rows.count,
-                    hasNext: state.hasNext
+        HStack(spacing: 8) {
+            if state.subViewMode == .data, state.editDraft.hasChanges {
+                draftSummaryPill
+            } else {
+                Text(
+                    verbatim: GridColumnLayoutHelper.paginationSummary(
+                        pageOffset: state.pageOffset,
+                        rowCount: state.rows.count,
+                        hasNext: state.hasNext
+                    )
                 )
-            )
-            .font(SemanticTokens.footerMetricFont)
-            .foregroundStyle(SemanticTokens.primaryText)
+                .font(SemanticTokens.footerMetricFont)
+                .foregroundStyle(SemanticTokens.primaryText)
+                .lineLimit(1)
 
-            if !state.editDraft.insertedRows.isEmpty {
-                Text(verbatim: "+\(state.editDraft.insertedRows.count) 待新增")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(SemanticTokens.successAccent)
+                if !isVeryCompactLayout, !state.pkColumns.isEmpty {
+                    Text(verbatim: "主键: \(state.pkColumns.joined(separator: ", "))")
+                        .font(SemanticTokens.footerLabelFont)
+                        .foregroundStyle(SemanticTokens.secondaryText)
+                        .lineLimit(1)
+                }
+
+                if !isCompactLayout {
+                    Text(verbatim: state.sessionTz)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(SemanticTokens.tertiaryText)
+                        .lineLimit(1)
+                }
             }
-
-            if !state.pkColumns.isEmpty {
-                Text(verbatim: "主键: \(state.pkColumns.joined(separator: ", "))")
-                    .font(SemanticTokens.footerLabelFont)
-                    .foregroundStyle(SemanticTokens.secondaryText)
-                    .lineLimit(1)
-            }
-
-            Text(verbatim: state.sessionTz)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(SemanticTokens.tertiaryText)
         }
+    }
+
+    private var draftSummaryPill: some View {
+        Button {
+            onLocateFirstChange?()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "pencil.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(SemanticTokens.environmentDev)
+                Text(verbatim: compactDraftBadgeText)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(SemanticTokens.primaryText)
+                    .lineLimit(1)
+                if !isCompactLayout {
+                    Text("未写入")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(SemanticTokens.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(SemanticTokens.environmentDev.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+        }
+        .buttonStyle(.plain)
+        .help("\(state.editDraft.summaryText)（点击定位到首个变更行）")
+    }
+
+    private var compactDraftBadgeText: String {
+        var parts: [String] = []
+        if !state.editDraft.insertedRows.isEmpty {
+            parts.append("+\(state.editDraft.insertedRows.count)")
+        }
+        if state.editDraft.updatedExistingRowCount > 0 {
+            parts.append("~\(state.editDraft.updatedExistingRowCount)")
+        }
+        if !state.editDraft.deletedRowIndices.isEmpty {
+            parts.append("−\(state.editDraft.deletedRowIndices.count)")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var filterAndColumnButtons: some View {
         HStack(spacing: 6) {
-            if state.subViewMode == .data, state.editCapability?.editable == true, let onAppendInsertRow {
-                Button(action: onAppendInsertRow) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text("新增行")
-                            .font(SemanticTokens.footerLabelFont)
-                    }
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .foregroundStyle(SemanticTokens.successAccent)
-                    .background(
-                        SemanticTokens.successAccent.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 4)
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("在本地草稿中新增一行（支持 DEFAULT / NULL，审阅后再提交）")
-            }
-
             let filterCount = state.filters.count
             Button(action: onToggleFilter) {
                 HStack(spacing: 4) {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .font(.system(size: 11))
-                    Text(filterCount > 0 ? "筛选 (\(String(filterCount)))" : "筛选")
-                        .font(SemanticTokens.footerLabelFont)
+                    if !isCompactLayout {
+                        Text(filterCount > 0 ? "筛选 (\(String(filterCount)))" : "筛选")
+                            .font(SemanticTokens.footerLabelFont)
+                    } else if filterCount > 0 {
+                        Text(verbatim: String(filterCount))
+                            .font(SemanticTokens.footerMetricFont)
+                    }
                 }
-                .padding(.horizontal, 7)
+                .padding(.horizontal, isCompactLayout ? 5 : 7)
                 .frame(height: 20)
                 .foregroundStyle(
                     filterCount > 0 || state.isFilterBarVisible
@@ -160,10 +244,15 @@ public struct TableBottomFooterView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "rectangle.split.3x1")
                         .font(.system(size: 11))
-                    Text(state.hiddenColumns.isEmpty ? "列" : "列 (-\(String(state.hiddenColumns.count)))")
-                        .font(SemanticTokens.footerLabelFont)
+                    if !isCompactLayout {
+                        Text(state.hiddenColumns.isEmpty ? "列" : "列 (-\(String(state.hiddenColumns.count)))")
+                            .font(SemanticTokens.footerLabelFont)
+                    } else if !state.hiddenColumns.isEmpty {
+                        Text(verbatim: "-\(state.hiddenColumns.count)")
+                            .font(SemanticTokens.footerMetricFont)
+                    }
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, isCompactLayout ? 5 : 6)
                 .frame(height: 20)
                 .foregroundStyle(
                     state.hiddenColumns.isEmpty ? SemanticTokens.secondaryText : SemanticTokens.environmentDev
@@ -176,8 +265,10 @@ public struct TableBottomFooterView: View {
             .help("选择显示或隐藏列")
         }
     }
+}
 
-    private var paginationAndRefreshButtons: some View {
+private extension TableBottomFooterView {
+    var paginationAndRefreshButtons: some View {
         HStack(spacing: 4) {
             Button(action: onPrevPage) {
                 Image(systemName: "chevron.left")
@@ -210,7 +301,7 @@ public struct TableBottomFooterView: View {
         }
     }
 
-    private var columnVisibilityPopover: some View {
+    var columnVisibilityPopover: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 let visibleCount = state.columns.count - state.hiddenColumns.count

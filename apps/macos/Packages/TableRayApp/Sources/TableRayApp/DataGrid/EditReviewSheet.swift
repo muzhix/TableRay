@@ -21,7 +21,7 @@ public struct EditReviewSheet: View {
 
     @State private var protectedInput = ""
     @State private var acknowledgedDbBanner = false
-    @State private var isSqlPreviewExpanded = false
+    @State private var isSqlPreviewExpanded = true
 
     public init(
         profile: AppConnectionProfile,
@@ -65,13 +65,17 @@ public struct EditReviewSheet: View {
             changeSummaryScrollView
             DisclosureGroup("参数化 SQL 预览（\(plan.previewSql.count) 条 · 提交前零写锁）", isExpanded: $isSqlPreviewExpanded) {
                 ScrollView {
-                    Text(verbatim: plan.previewSql.joined(separator: "\n"))
-                        .font(.system(size: 12, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                    Text(
+                        RowChangeSqlPreviewFormatter.highlightedSql(
+                            plan.previewSql.joined(separator: "\n"),
+                            dialect: profile.dialect
+                        )
+                    )
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
                 }
-                .frame(maxHeight: 130)
+                .frame(maxHeight: 150)
                 .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
             }
             Divider()

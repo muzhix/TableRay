@@ -30,6 +30,8 @@ public struct PaginatedTableTabView: View {
     @State var focusToken: UInt64 = 0
     @State var scrollToken: UInt64 = 0
     @State var pendingDraftGuardAction: PendingDraftNavigationAction?
+    @State var previewDrawerHeight: CGFloat = 200
+    @State var previewRefreshTask: Task<Void, Never>?
 
     public init(controller: ConnectedWorkspaceController, tabId: String) {
         self.controller = controller
@@ -45,40 +47,83 @@ public struct PaginatedTableTabView: View {
 
     public var body: some View {
         if let state = tabState {
-            VStack(spacing: 0) {
-                topBanners(state: state)
+            GeometryReader { proxy in
+                let maxDrawerHeight = max(100, min(380, proxy.size.height * 0.45))
+                VStack(spacing: 0) {
+                    topBanners(state: state)
 
-                switch state.subViewMode {
-                case .data:
-                    gridBody(state: state)
-                case .structure:
-                    TableStructureReadonlyView(state: state)
+                    switch state.subViewMode {
+                    case .data:
+                        gridBody(state: state)
+                            .frame(minHeight: 80, maxHeight: .infinity)
+                        if state.isChangePreviewDrawerOpen, state.editDraft.hasChanges {
+                            TableChangePreviewDrawer(
+                                state: state,
+                                profile: controller.profile,
+                                drawerHeight: $previewDrawerHeight,
+                                maxDrawerHeight: maxDrawerHeight,
+                                onClose: { closeSqlPreviewDrawer() },
+                                onCopySql: { copyPreviewSql($0) },
+                                onOpenInSqlTab: { openPreviewSqlInNewTab($0, state: state) },
+                                onLocateGridRow: { row, col in locateGridRow(row, columnOrdinal: col) },
+                                onRevertUpdatedCell: { row, col in revertCell(row: row, col: col) },
+                                onToggleDeleteRow: { toggleDeleteRow($0) },
+                                onRemoveInsertedRow: { removeInsertedRow(at: $0) }
+                            )
+                        }
+                    case .structure:
+                        TableStructureReadonlyView(state: state)
+                            .frame(maxHeight: .infinity)
+                    }
+
+                    Divider()
+                    TableBottomFooterView(
+                        state: state,
+                        environmentName: controller.profile.environmentTag.name,
+                        safetyProfile: controller.profile.safetyProfile,
+                        isApplying: controller.isApplyingRowPlan,
+                        onSelectSubView: { mode in
+                            controller.tabRegistry.updateTableTab(id: tabId) { $0.subViewMode = mode }
+                        },
+                        onToggleFilter: { toggleFilterBar(forceOpen: nil) },
+                        onToggleColumnVisibility: { colName, show in
+                            toggleColumnVisibility(columnName: colName, show: show)
+                        },
+                        onShowAllColumns: {
+                            controller.tabRegistry.updateTableTab(id: tabId) { $0.hiddenColumns.removeAll() }
+                        },
+                        onPrevPage: { requestDraftGuarded(.stepPage(forward: false), state: state) },
+                        onNextPage: { requestDraftGuarded(.stepPage(forward: true), state: state) },
+                        onRefresh: { requestDraftGuarded(.refresh, state: state) },
+                        onAppendInsertRow: state.editCapability?.editable == true
+                            ? { appendInsertRow(state: state) }
+                            : nil,
+                        onDeleteSelectedRow: state.editCapability?.editable == true
+                            ? { deleteSelectedRow(state: state) }
+                            : nil,
+                        onLocateFirstChange: { locateFirstChange(state: state) },
+                        onUndoDraft: { undoDraft() },
+                        onDiscardAllDrafts: { discardAllDrafts(state: state) },
+                        onToggleSqlPreview: { toggleSqlPreviewDrawer(state: state) },
+                        onSubmitDraft: { submitDraft(state: state) }
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
                 }
-
-                Divider()
-                TableBottomFooterView(
-                    state: state,
-                    onSelectSubView: { mode in
-                        controller.tabRegistry.updateTableTab(id: tabId) { $0.subViewMode = mode }
-                    },
-                    onToggleFilter: { toggleFilterBar(forceOpen: nil) },
-                    onToggleColumnVisibility: { colName, show in
-                        toggleColumnVisibility(columnName: colName, show: show)
-                    },
-                    onShowAllColumns: {
-                        controller.tabRegistry.updateTableTab(id: tabId) { $0.hiddenColumns.removeAll() }
-                    },
-                    onPrevPage: { requestDraftGuarded(.stepPage(forward: false), state: state) },
-                    onNextPage: { requestDraftGuarded(.stepPage(forward: true), state: state) },
-                    onRefresh: { requestDraftGuarded(.refresh, state: state) },
-                    onAppendInsertRow: state.editCapability?.editable == true
-                        ? { appendInsertRow(state: state) }
-                        : nil
-                )
+                .frame(width: proxy.size.width, height: proxy.size.height)
             }
             .background(hiddenShortcutButtons)
             .onChange(of: tabId, initial: true) { _, _ in
                 syncDraftsFromState()
+            }
+            .onChange(of: state.editDraft) { _, newDraft in
+                if !newDraft.hasChanges {
+                    if state.isChangePreviewDrawerOpen {
+                        closeSqlPreviewDrawer()
+                    }
+                } else if state.isChangePreviewDrawerOpen {
+                    schedulePreviewRefresh()
+                }
             }
             .alert(
                 draftGuardAlertTitle,
@@ -113,18 +158,6 @@ public struct PaginatedTableTabView: View {
             }
             Divider()
         }
-
-        if state.subViewMode == .data, state.editDraft.hasChanges {
-            TableStagedEditDraftBanner(
-                state: state,
-                onAppendInsertRow: { appendInsertRow(state: state) },
-                onLocateInsertedRow: { locateFirstInsertedRow(state: state) },
-                onUndo: { undoDraft() },
-                onDiscardAll: { discardAllDrafts(state: state) },
-                onOpenReview: { openReview(state: state) }
-            )
-            Divider()
-        }
     }
 
     private var hiddenShortcutButtons: some View {
@@ -132,9 +165,26 @@ public struct PaginatedTableTabView: View {
             Button("") { toggleFilterBar(forceOpen: nil) }
                 .keyboardShortcut("f", modifiers: .command)
             Button("") {
-                if let state = tabState { openReview(state: state) }
+                if let state = tabState, state.subViewMode == .data, state.editDraft.hasChanges {
+                    toggleSqlPreviewDrawer(state: state)
+                }
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("") {
+                guard let state = tabState,
+                      state.subViewMode == .data,
+                      state.editDraft.hasChanges,
+                      controller.profile.safetyProfile != .readOnlyGuard
+                else { return }
+                submitDraft(state: state)
+            }
+            .keyboardShortcut(.return, modifiers: .command)
+            Button("") {
+                if let state = tabState, state.subViewMode == .data, state.editDraft.hasChanges {
+                    discardAllDrafts(state: state)
+                }
+            }
+            .keyboardShortcut("z", modifiers: [.command, .option])
             Button("") {
                 guard let state = tabState else { return }
                 if state.subViewMode == .data, state.editCapability?.editable == true {

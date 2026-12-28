@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Progressive M3 draft banners rendered inside `PaginatedTableTabView`.
-/// Staged insert rows now render natively inside the main data grid (`docs/inline-insert-row-design.md`).
+/// System-alert banner rendered inside `PaginatedTableTabView` when a short-transaction commit
+/// succeeded on the server but the follow-up readback failed.
+/// Regular staged-draft controls live in `TableBottomFooterView` (`docs/row-commit-transaction-ux-design.md`).
 struct TableCommittedReadbackFailedBanner: View {
     let detail: String
     let onRetryRefresh: () -> Void
@@ -19,43 +20,5 @@ struct TableCommittedReadbackFailedBanner: View {
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 6)
         .background(SemanticTokens.warningAccent.opacity(0.12))
-    }
-}
-
-struct TableStagedEditDraftBanner: View {
-    let state: TableTabDocumentState
-    let onAppendInsertRow: () -> Void
-    let onLocateInsertedRow: (() -> Void)?
-    let onUndo: () -> Void
-    let onDiscardAll: () -> Void
-    let onOpenReview: () -> Void
-
-    var body: some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
-            Image(systemName: "pencil.circle.fill")
-                .foregroundStyle(SemanticTokens.environmentDev)
-            Text(state.editDraft.summaryText)
-                .font(.caption.weight(.semibold))
-            Spacer()
-            if !state.editDraft.insertedRows.isEmpty, let onLocateInsertedRow {
-                Button("定位新行", action: onLocateInsertedRow)
-                    .controlSize(.small)
-            }
-            if state.editCapability?.editable == true {
-                Button("+ 新增行", action: onAppendInsertRow)
-                    .controlSize(.small)
-            }
-            Button("撤销 (⌘Z)", action: onUndo)
-                .controlSize(.small)
-                .disabled(!state.editDraft.canUndo)
-            Button("放弃全部", role: .destructive, action: onDiscardAll)
-                .controlSize(.small)
-            Button("审查变更 (⌘⇧P)", action: onOpenReview)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-        }
-        .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, 6)
-        .background(SemanticTokens.environmentDev.opacity(0.10))
     }
 }

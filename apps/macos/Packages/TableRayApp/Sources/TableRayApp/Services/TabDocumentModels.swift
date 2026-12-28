@@ -123,6 +123,10 @@ public struct TableTabDocumentState: Sendable, Identifiable {
     public var editCapability: AppTableEditCapability?
     public var editDraft = TableEditDraft()
     public var committedReadbackFailureDetail: String?
+    public var isChangePreviewDrawerOpen: Bool = false
+    public var changePreviewPlan: AppRowChangePlan?
+    public var changePreviewError: String?
+    public var isRefreshingChangePreview: Bool = false
 
     public var tabTitle: String {
         if let schema = target.schema, !schema.isEmpty {

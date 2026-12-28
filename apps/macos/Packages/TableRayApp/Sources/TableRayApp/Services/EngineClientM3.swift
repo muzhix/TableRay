@@ -34,6 +34,21 @@ public extension EngineClient {
         }
     }
 
+    func previewRowChanges(
+        sessionId: UInt64,
+        submission: AppEditDraftSubmission
+    ) async throws -> AppRowChangePlan {
+        do {
+            let plan = try await handle.previewRowChanges(
+                sessionId: sessionId,
+                submission: EngineM3BridgeMapper.toFfiSubmission(submission)
+            )
+            return EngineM3BridgeMapper.fromFfiRowChangePlan(plan)
+        } catch {
+            throw EngineBridgeMapper.mapError(error)
+        }
+    }
+
     func applyRowChanges(
         planId: String,
         approval: AppWriteApproval,

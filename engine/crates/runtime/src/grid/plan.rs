@@ -16,6 +16,26 @@ pub fn prepare_row_changes_inner(
     capability: &TableEditCapability,
     submission: EditDraftSubmission,
 ) -> Result<RowChangePlan, EngineError> {
+    build_row_change_plan_inner(store, profile, capability, submission, true)
+}
+
+/// Stateless, lock-free SQL and diff preview without persisting a row into `change_plans`.
+pub fn preview_row_changes_inner(
+    store: &LocalStore,
+    profile: &ConnectionProfile,
+    capability: &TableEditCapability,
+    submission: EditDraftSubmission,
+) -> Result<RowChangePlan, EngineError> {
+    build_row_change_plan_inner(store, profile, capability, submission, false)
+}
+
+fn build_row_change_plan_inner(
+    store: &LocalStore,
+    profile: &ConnectionProfile,
+    capability: &TableEditCapability,
+    submission: EditDraftSubmission,
+    persist: bool,
+) -> Result<RowChangePlan, EngineError> {
     // 1. Identity & config_revision consistency check.
     if profile.connection_id != submission.target.connection_id
         || profile.config_revision != submission.target.config_revision
@@ -235,7 +255,11 @@ pub fn prepare_row_changes_inner(
     }
 
     let plan = RowChangePlan {
-        plan_id: format!("plan_{}", ulid::Ulid::new()),
+        plan_id: if persist {
+            format!("plan_{}", ulid::Ulid::new())
+        } else {
+            "preview_only".to_owned()
+        },
         target: submission.target.clone(),
         base_schema_digest: capability.schema_digest.clone(),
         steps,
@@ -250,7 +274,9 @@ pub fn prepare_row_changes_inner(
         created_at: utc_rfc3339_now(),
     };
 
-    store.save_row_change_plan(&plan)?;
+    if persist {
+        store.save_row_change_plan(&plan)?;
+    }
     Ok(plan)
 }
 

@@ -25,9 +25,9 @@ extension PaginatedTableTabView {
         Button("返回当前草稿", role: .cancel) {
             pendingDraftGuardAction = nil
         }
-        Button("审查变更 (⌘⇧P)") {
+        Button("提交变更 (⌘↵)") {
             pendingDraftGuardAction = nil
-            openReview(state: state)
+            submitDraft(state: state)
         }
         Button("放弃本地暂存并继续", role: .destructive) {
             guard let action = pendingDraftGuardAction else { return }
@@ -110,55 +110,6 @@ extension PaginatedTableTabView {
         }
         scrollToken &+= 1
         focusToken &+= 1
-    }
-
-    func locateFirstInsertedRow(state: TableTabDocumentState) {
-        guard !state.editDraft.insertedRows.isEmpty else { return }
-        let targetRow = state.rows.count
-        controller.tabRegistry.updateTableTab(id: tabId) { tab in
-            tab.selectedRowIndex = targetRow
-        }
-        scrollToken &+= 1
-        focusToken &+= 1
-    }
-
-    func discardAllDrafts(state: TableTabDocumentState) {
-        controller.tabRegistry.updateTableTab(id: tabId) { tab in
-            tab.editDraft.clearAll()
-            if let sel = tab.selectedRowIndex, sel >= tab.rows.count {
-                tab.selectedRowIndex = tab.rows.isEmpty ? nil : tab.rows.count - 1
-            }
-        }
-        if !state.rows.isEmpty {
-            focusToken &+= 1
-        }
-    }
-
-    func openReview(state: TableTabDocumentState) {
-        if let capability = state.editCapability {
-            let missing = state.editDraft.missingRequiredCells(capability: capability)
-            if let first = missing.first {
-                let targetGridRow = state.rows.count + first.insertedIndex
-                let targetOrdinal = Int(first.column.meta.ordinal)
-                let colNames = Array(
-                    Set(missing.filter { $0.insertedIndex == first.insertedIndex }.map(\.column.meta.name))
-                ).sorted()
-                controller.tabRegistry.updateTableTab(id: tabId) { tab in
-                    tab.selectedRowIndex = targetGridRow
-                    tab.selectedColumnIndex = targetOrdinal
-                    tab.editDraft.highlightedMissingCell = CellDraftKey(
-                        rowIndex: targetGridRow,
-                        columnOrdinal: targetOrdinal
-                    )
-                }
-                controller.statusMessage =
-                    "待新增行 +\(first.insertedIndex + 1) 仍有未填写的非空列：\(colNames.joined(separator: "、"))"
-                scrollToken &+= 1
-                focusToken &+= 1
-                return
-            }
-        }
-        Task { await controller.prepareEditReview(tabId: tabId) }
     }
 
     func selectCell(row: Int, col: Int) {
@@ -313,7 +264,9 @@ extension PaginatedTableTabView {
     }
 
     func handleEscape(state: TableTabDocumentState) {
-        if state.isFilterBarVisible {
+        if state.isChangePreviewDrawerOpen {
+            closeSqlPreviewDrawer()
+        } else if state.isFilterBarVisible {
             toggleFilterBar(forceOpen: false)
             focusToken &+= 1
         } else if controller.isInspectorOpen {

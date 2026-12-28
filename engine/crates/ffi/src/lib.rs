@@ -814,6 +814,19 @@ impl CoreEngineHandle {
         Ok(plan.into())
     }
 
+    pub async fn preview_row_changes(
+        &self,
+        session_id: u64,
+        submission: FfiEditDraftSubmission,
+    ) -> Result<FfiRowChangePlan, FfiError> {
+        let plan = self
+            .facade
+            .preview_row_changes(session_id, submission.into())
+            .await
+            .map_err(FfiError::from)?;
+        Ok(plan.into())
+    }
+
     pub async fn apply_row_changes(
         &self,
         plan_id: String,

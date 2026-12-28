@@ -126,6 +126,7 @@ final class TableRayGridTableView: NSTableView {
 final class TableRayGridCellView: NSTableCellView {
     let label = NSTextField(labelWithString: "")
     private let topDividerLayer = CALayer()
+    private let leftAccentLayer = CALayer()
     private(set) var isInlineEditing = false
 
     override init(frame frameRect: NSRect) {
@@ -143,7 +144,9 @@ final class TableRayGridCellView: NSTableCellView {
         textField = label
 
         topDividerLayer.isHidden = true
+        leftAccentLayer.isHidden = true
         layer?.addSublayer(topDividerLayer)
+        layer?.addSublayer(leftAccentLayer)
     }
 
     @available(*, unavailable)
@@ -161,6 +164,32 @@ final class TableRayGridCellView: NSTableCellView {
             label.frame = NSRect(x: 8, y: yPos, width: max(0, bounds.width - 16), height: textHeight)
         }
         topDividerLayer.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
+        leftAccentLayer.frame = NSRect(x: 0, y: 0, width: 2.5, height: bounds.height)
+    }
+
+    func setDisplayText(
+        _ text: String,
+        font: NSFont,
+        color: NSColor,
+        alignment: NSTextAlignment,
+        strikethrough: Bool = false
+    ) {
+        label.font = font
+        label.textColor = color
+        label.alignment = alignment
+        if strikethrough {
+            label.attributedStringValue = NSAttributedString(
+                string: text,
+                attributes: [
+                    .font: font,
+                    .foregroundColor: color,
+                    .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                    .strikethroughColor: color.withAlphaComponent(0.65),
+                ]
+            )
+        } else {
+            label.stringValue = text
+        }
     }
 
     func setTopInsertSeparatorVisible(_ visible: Bool) {
@@ -176,7 +205,8 @@ final class TableRayGridCellView: NSTableCellView {
         layer?.cornerRadius = focused ? 2 : 0
     }
 
-    func applyDraftBadge(_ badge: DraftCellBadgeKind?) {
+    func applyDraftBadge(_ badge: DraftCellBadgeKind?, showLeftAccent: Bool = false) {
+        leftAccentLayer.isHidden = true
         switch badge {
         case .none:
             layer?.backgroundColor = nil
@@ -188,10 +218,18 @@ final class TableRayGridCellView: NSTableCellView {
             layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.18).cgColor
         case .modified:
             layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.14).cgColor
+            if showLeftAccent {
+                leftAccentLayer.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.70).cgColor
+                leftAccentLayer.isHidden = false
+            }
         case .deleted:
             layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.14).cgColor
         case .conflict:
             layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.22).cgColor
+            if showLeftAccent {
+                leftAccentLayer.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.85).cgColor
+                leftAccentLayer.isHidden = false
+            }
         }
     }
 

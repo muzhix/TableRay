@@ -656,6 +656,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func previewExportSample(format: FfiExportFormat)  -> FfiExportPreviewSample
     
+    func previewRowChanges(sessionId: UInt64, submission: FfiEditDraftSubmission) async throws  -> FfiRowChangePlan
+    
     func probeVerification(verificationId: String, password: String) async throws  -> FfiVerificationProbeResult
     
     /**
@@ -1233,6 +1235,23 @@ open func previewExportSample(format: FfiExportFormat) -> FfiExportPreviewSample
         FfiConverterTypeFfiExportFormat.lower(format),$0
     )
 })
+}
+    
+open func previewRowChanges(sessionId: UInt64, submission: FfiEditDraftSubmission)async throws  -> FfiRowChangePlan {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_preview_row_changes(
+                    self.uniffiClonePointer(),
+                    FfiConverterUInt64.lower(sessionId),FfiConverterTypeFfiEditDraftSubmission.lower(submission)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFfiRowChangePlan.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
 }
     
 open func probeVerification(verificationId: String, password: String)async throws  -> FfiVerificationProbeResult {
@@ -11294,6 +11313,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_preview_export_sample() != 54897) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_preview_row_changes() != 8970) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_probe_verification() != 59235) {

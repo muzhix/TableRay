@@ -13,6 +13,7 @@ public enum SemanticTokens {
     public static let compactRowHeight: CGFloat = 23
     public static let defaultSidebarWidth: CGFloat = 232
     public static let defaultInspectorWidth: CGFloat = 320
+    public static let bottomBarHeight: CGFloat = 30
 
     public static let windowBackground = Color(nsColor: .windowBackgroundColor)
     public static let sidebarBackground = Color(nsColor: .tertiarySystemFill)
