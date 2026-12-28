@@ -268,7 +268,8 @@ TableRay/
 │   ├── gen-bindings.sh                   # 构建 Rust 静态库并生成 Swift UniFFI 绑定
 │   ├── check-boundaries.sh               # 校验 Rust crate DAG 与 Swift 模块导入红线
 │   ├── check.sh                          # 唯一权威验收脚本（本地与 CI 完全一致）
-│   ├── build-macos.sh                    # 编译打包 TableRay.app
+│   ├── build-macos.sh                    # 编译打包 TableRay.app（支持 --auto-rust / --skip-rust）
+│   ├── dev-macos.sh                      # 本地快速增量构建、重启与 --watch 文件监听热重启
 │   ├── test-dbs.sh                       # 运行真实 MySQL 8.4 + PostgreSQL 17 集成与故障注入测试（支持 --mysql / --pg）
 │   └── bench-results.sh                  # 宽表/百万行导出性能与内存采样基准
 └── docs/
@@ -532,7 +533,8 @@ apps/macos/Packages/TableRayApp/
 ./scripts/dev-dbs.sh down      # 销毁本机临时测试容器
 ./scripts/gen-bindings.sh      # 编译 Rust 静态库并重新生成 Swift UniFFI 绑定
 ./scripts/check.sh             # 【唯一权威验收】格式 + clippy + cargo-deny + 边界 DAG + 绑定零漂移 + Rust 单测 + SwiftLint + Swift 单测
-./scripts/build-macos.sh       # 构建 TableRay.app（支持 --release）
+./scripts/build-macos.sh       # 构建 TableRay.app（支持 --debug / --beta / --release / --auto-rust / --skip-rust）
+./scripts/dev-macos.sh         # 本地快速 Debug 增量构建并重启 TableRay.app（支持 --watch 监听自动重编重启）
 ./scripts/test-dbs.sh          # 运行真实 MySQL 8.4 + PostgreSQL 17 集成测试、并发冲突与断线故障注入（支持 --mysql / --pg）
 ./scripts/bench-results.sh     # 运行 200 列宽表与 100 万行流式导出性能/内存采样
 ```

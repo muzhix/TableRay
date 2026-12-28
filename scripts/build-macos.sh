@@ -17,6 +17,8 @@ Options:
   --debug               Build Debug configuration (default)
   --beta                Build Beta configuration
   --release             Build Release configuration
+  --auto-rust           Skip gen-bindings.sh when Rust/bindings sources are unchanged
+  --skip-rust           Skip gen-bindings.sh unconditionally (requires existing XCFramework)
   --team <TEAM_ID>      Sign with Apple Development using this 10-char Team ID
   --identity <NAME>     Override CODE_SIGN_IDENTITY (default: Apple Development)
   --unsigned            Force unsigned build (CODE_SIGNING_ALLOWED=NO; used by CI)
@@ -49,7 +51,9 @@ read_xcconfig_value() {
 }
 
 CONFIGURATION="Debug"
+RUST_PROFILE="debug"
 BINDING_ARGS=()
+RUST_MODE="always"
 CLI_TEAM=""
 CLI_IDENTITY=""
 FORCE_UNSIGNED=0
@@ -58,16 +62,27 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --release)
       CONFIGURATION="Release"
+      RUST_PROFILE="release"
       BINDING_ARGS+=(--release)
       shift
       ;;
     --beta)
       CONFIGURATION="Beta"
+      RUST_PROFILE="release"
       BINDING_ARGS+=(--release)
       shift
       ;;
     --debug)
       CONFIGURATION="Debug"
+      RUST_PROFILE="debug"
+      shift
+      ;;
+    --auto-rust)
+      RUST_MODE="auto"
+      shift
+      ;;
+    --skip-rust)
+      RUST_MODE="skip"
       shift
       ;;
     --team)
@@ -146,8 +161,70 @@ else
   fi
 fi
 
-tr_section "Refreshing Rust XCFramework & UniFFI Swift bindings ($CONFIGURATION)"
-"$REPO_ROOT/scripts/gen-bindings.sh" ${BINDING_ARGS[@]+"${BINDING_ARGS[@]}"}
+compute_rust_inputs_stamp() {
+  python3 - "$REPO_ROOT" "$RUST_PROFILE" <<'PY'
+import hashlib
+import pathlib
+import sys
+
+repo_root = pathlib.Path(sys.argv[1])
+profile = sys.argv[2]
+h = hashlib.sha256()
+h.update(f"profile={profile}\n".encode())
+
+paths = []
+for rel in ("engine/Cargo.toml", "engine/Cargo.lock", "scripts/gen-bindings.sh"):
+    p = repo_root / rel
+    if p.is_file():
+        paths.append(p)
+
+for root_rel in ("engine/crates", "bindings"):
+    root = repo_root / root_rel
+    if root.exists():
+        for p in root.rglob("*"):
+            if p.is_file() and "target" not in p.parts:
+                paths.append(p)
+
+for p in sorted(set(paths)):
+    rel = p.relative_to(repo_root).as_posix()
+    h.update(rel.encode())
+    h.update(b"\0")
+    h.update(p.read_bytes())
+    h.update(b"\0")
+
+print(h.hexdigest())
+PY
+}
+
+XCFRAMEWORK_PATH="$REPO_ROOT/apps/macos/Packages/TableRayBridge/Binaries/TableRayCoreFFI.xcframework"
+GENERATED_DIR="$REPO_ROOT/apps/macos/Packages/TableRayBridge/Sources/TableRayBridge/Generated"
+STAMP_DIR="$REPO_ROOT/apps/macos/build"
+RUST_STAMP_FILE="$STAMP_DIR/.rust-inputs-stamp"
+
+if [[ "$RUST_MODE" == "skip" ]]; then
+  if [[ ! -d "$XCFRAMEWORK_PATH" || ! -d "$GENERATED_DIR" ]]; then
+    tr_die "--skip-rust requested, but $XCFRAMEWORK_PATH or $GENERATED_DIR is missing. Run without --skip-rust first."
+  fi
+  tr_info "Skipping Rust XCFramework & UniFFI bindings (--skip-rust)."
+elif [[ "$RUST_MODE" == "auto" ]]; then
+  tr_require_cmd python3 "Python 3 is required for --auto-rust."
+  CURRENT_RUST_STAMP="$(compute_rust_inputs_stamp)"
+  if [[ -d "$XCFRAMEWORK_PATH" && -d "$GENERATED_DIR" && -f "$RUST_STAMP_FILE" ]] && [[ "$(cat "$RUST_STAMP_FILE")" == "$CURRENT_RUST_STAMP" ]]; then
+    tr_info "Rust & bindings unchanged ($RUST_PROFILE); skipping gen-bindings.sh (--auto-rust)."
+  else
+    tr_section "Refreshing Rust XCFramework & UniFFI Swift bindings ($CONFIGURATION)"
+    "$REPO_ROOT/scripts/gen-bindings.sh" ${BINDING_ARGS[@]+"${BINDING_ARGS[@]}"}
+    mkdir -p "$STAMP_DIR"
+    printf '%s\n' "$CURRENT_RUST_STAMP" >"$RUST_STAMP_FILE"
+  fi
+else
+  tr_section "Refreshing Rust XCFramework & UniFFI Swift bindings ($CONFIGURATION)"
+  "$REPO_ROOT/scripts/gen-bindings.sh" ${BINDING_ARGS[@]+"${BINDING_ARGS[@]}"}
+  if tr_has_cmd python3; then
+    mkdir -p "$STAMP_DIR"
+    compute_rust_inputs_stamp >"$RUST_STAMP_FILE"
+  fi
+fi
 
 tr_section "Building TableRay.app ($CONFIGURATION / arm64)"
 DERIVED_DATA="$REPO_ROOT/apps/macos/build/DerivedData"

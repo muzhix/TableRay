@@ -27,13 +27,26 @@ if [[ "$RELEASE_MODE" -eq 1 ]]; then
   CARGO_PROFILE_ARGS+=(--release)
 fi
 
-tr_section "Building tableray-ffi cdylib & running uniffi-bindgen"
-cargo build --manifest-path "$MANIFEST" -p tableray-ffi --lib ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
-
-if tr_is_macos; then
-  CDYLIB_PATH="$REPO_ROOT/engine/target/$PROFILE_DIR/libtableray_ffi.dylib"
+tr_section "Building tableray-ffi & running uniffi-bindgen ($PROFILE_DIR)"
+if tr_is_macos && [[ "$ARCH_NAME" == "arm64" ]]; then
+  MACOSX_DEPLOYMENT_TARGET=15.0 cargo build \
+    --manifest-path "$MANIFEST" \
+    -p tableray-ffi \
+    --lib \
+    --target aarch64-apple-darwin \
+    ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+  CDYLIB_PATH="$REPO_ROOT/engine/target/aarch64-apple-darwin/$PROFILE_DIR/libtableray_ffi.dylib"
 else
-  CDYLIB_PATH="$REPO_ROOT/engine/target/$PROFILE_DIR/libtableray_ffi.so"
+  cargo build \
+    --manifest-path "$MANIFEST" \
+    -p tableray-ffi \
+    --lib \
+    ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+  if tr_is_macos; then
+    CDYLIB_PATH="$REPO_ROOT/engine/target/$PROFILE_DIR/libtableray_ffi.dylib"
+  else
+    CDYLIB_PATH="$REPO_ROOT/engine/target/$PROFILE_DIR/libtableray_ffi.so"
+  fi
 fi
 
 if [[ ! -f "$CDYLIB_PATH" ]]; then
@@ -83,23 +96,56 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-rm -rf "$GENERATED_DIR"
-mkdir -p "$GENERATED_DIR"
-cp -R "$TMP_OUT/stage/." "$GENERATED_DIR/"
-tr_info "Updated generated Swift bindings in $GENERATED_DIR"
+if [[ -d "$GENERATED_DIR" ]] && diff -rq "$GENERATED_DIR" "$TMP_OUT/stage" >/dev/null 2>&1; then
+  tr_info "Generated Swift bindings unchanged; keeping existing timestamps in $GENERATED_DIR"
+else
+  rm -rf "$GENERATED_DIR"
+  mkdir -p "$GENERATED_DIR"
+  cp -R "$TMP_OUT/stage/." "$GENERATED_DIR/"
+  tr_info "Updated generated Swift bindings in $GENERATED_DIR"
+fi
 
 if tr_is_macos; then
   tr_require_cmd xcodebuild "Xcode is required to build TableRayCoreFFI.xcframework on macOS."
-  tr_section "Building arm64 staticlib & TableRayCoreFFI.xcframework"
-  MACOSX_DEPLOYMENT_TARGET=15.0 cargo build --manifest-path "$MANIFEST" -p tableray-ffi --lib --target aarch64-apple-darwin ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+  if [[ "$ARCH_NAME" != "arm64" ]]; then
+    tr_section "Building arm64 staticlib"
+    MACOSX_DEPLOYMENT_TARGET=15.0 cargo build \
+      --manifest-path "$MANIFEST" \
+      -p tableray-ffi \
+      --lib \
+      --target aarch64-apple-darwin \
+      ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
+  fi
   STATICLIB="$REPO_ROOT/engine/target/aarch64-apple-darwin/$PROFILE_DIR/libtableray_ffi.a"
-  mkdir -p "$BINARIES_DIR"
-  rm -rf "$XCFRAMEWORK_PATH"
-  xcodebuild -create-xcframework \
-    -library "$STATICLIB" \
-    -headers "$GENERATED_DIR/Headers" \
-    -output "$XCFRAMEWORK_PATH"
-  tr_info "Built XCFramework at $XCFRAMEWORK_PATH"
+  if [[ ! -f "$STATICLIB" ]]; then
+    tr_die "Expected arm64 staticlib not found at $STATICLIB"
+  fi
+
+  STAMP_DIR="$REPO_ROOT/apps/macos/build"
+  XCFRAMEWORK_STAMP_FILE="$STAMP_DIR/.xcframework-stamp"
+  CURRENT_XCF_STAMP="$(
+    {
+      printf 'profile=%s\n' "$PROFILE_DIR"
+      shasum -a 256 "$STATICLIB"
+      find "$GENERATED_DIR/Headers" -type f | LC_ALL=C sort | while IFS= read -r f; do
+        shasum -a 256 "$f"
+      done
+    } | shasum -a 256 | awk '{print $1}'
+  )"
+
+  if [[ -d "$XCFRAMEWORK_PATH" && -f "$XCFRAMEWORK_STAMP_FILE" ]] && [[ "$(cat "$XCFRAMEWORK_STAMP_FILE")" == "$CURRENT_XCF_STAMP" ]]; then
+    tr_info "XCFramework unchanged ($PROFILE_DIR); skipping xcodebuild -create-xcframework"
+  else
+    tr_section "Assembling TableRayCoreFFI.xcframework ($PROFILE_DIR)"
+    mkdir -p "$BINARIES_DIR" "$STAMP_DIR"
+    rm -rf "$XCFRAMEWORK_PATH"
+    xcodebuild -create-xcframework \
+      -library "$STATICLIB" \
+      -headers "$GENERATED_DIR/Headers" \
+      -output "$XCFRAMEWORK_PATH"
+    printf '%s\n' "$CURRENT_XCF_STAMP" >"$XCFRAMEWORK_STAMP_FILE"
+    tr_info "Built XCFramework at $XCFRAMEWORK_PATH"
+  fi
 else
   tr_warn "Skipping XCFramework assembly on $OS_NAME (macOS arm64 staticlib + xcodebuild required on Apple Silicon macOS)."
 fi
