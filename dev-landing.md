@@ -404,7 +404,7 @@ apps/macos/Packages/TableRayApp/
 │   ├── ObjectBrowser/            # AppKit NSOutlineView 封装、当前库/Schema 加载与延迟展开、对象右键菜单
 │   ├── DataGrid/                 # AppKit NSTableView 封装、虚拟分页、编辑草稿高亮、右侧行检查器、三值冲突审查面板
 │   ├── SqlEditor/                # AppKit NSTextView (TextKit 2) + Tree-sitter 后台高亮、选区/当前语句/脚本运行、多结果集
-│   ├── SchemaDesigner/           # 单表结构/DDL 视图、白名单增列增索引草稿、高风险 PlanOnly 一键发送 SQL 标签
+│   ├── SchemaDesigner/           # 单表结构 / 索引 / DDL 视图、结构化多列索引选择器、白名单增列增索引草稿、底部非模态 DDL 预览抽屉、高风险 PlanOnly 一键发送 SQL 标签
 │   ├── SchemaCompare/            # 专用跨环境比较文档、顶部方向锁定与反转重置、整库/Schema 差异树、候选改名裁决、脚本导出
 │   ├── TransferTasks/            # 导出范围/CSV 模式面板、CSV 全量预检与映射导入向导、任务中心与待核实核验弹窗
 │   └── MenuBar/                  # 唯一 NSStatusItem 控制器（idle/busy/attention 三态、零敏感信息菜单）
@@ -476,8 +476,8 @@ apps/macos/Packages/TableRayApp/
 ### 8.5 双引擎强类型结构快照与确定性比较
 
 - **统一骨架 + 强类型方言扩展枚举**：`tableray-domain` 中的 `TableSpec` / `ColumnSpec` / `IndexSpec` 持有通用结构字段，方言特有属性通过强类型枚举（`DialectTableMeta::MySql(...) | Postgres(...)`、`DialectColumnMeta::MySql(...) | Postgres(...)`）建模，禁止退化为弱类型 `HashMap<String, String>`；通用差异树、候选改名与确定性排序由 `tableray-runtime` 统一编排，规范化等价判断与迁移 SQL 生成通过 `DialectNormalizer` / `DialectSqlEmitter` SPI 委托给各驱动 crate。
-- **MySQL 8.4**：批量查询 `information_schema.TABLES`、`COLUMNS`、`STATISTICS`；剥离 `AUTO_INCREMENT` 当前值、折叠表默认排序规则与整数显示宽度；外键、触发器、分区与表达式索引入 `uncovered_items`。
-- **PostgreSQL 17（兼顾 PG 16+ `pg_catalog`）**：联合查询 `pg_catalog`（`pg_namespace`、`pg_class`、`pg_attribute`、`pg_attrdef`、`pg_index`、`pg_description`）与 `format_type()` 精确还原列类型、精度、可空、默认值、注释与普通/唯一索引；剥离序列当前值（`last_value`）、折叠等价类型别名与 `search_path` 限定；外键、触发器、RLS 策略、分区、部分/表达式索引、扩展与函数入 `uncovered_items`。
+- **MySQL 8.4**：批量查询 `information_schema.TABLES`、`COLUMNS`、`STATISTICS`、`KEY_COLUMN_USAGE`、`TABLE_CONSTRAINTS`、`CHECK_CONSTRAINTS`、`TRIGGERS` 及 `SHOW CREATE TABLE`；保留完整 `COLUMN_TYPE` 与索引列顺序/前缀长度/可见性；剥离 `AUTO_INCREMENT` 当前值、折叠表默认排序规则与整数显示宽度；外键、触发器、分区与表达式索引入 `uncovered_items`。
+- **PostgreSQL 17（兼顾 PG 16+ `pg_catalog`）**：联合查询 `pg_catalog`（`pg_namespace`、`pg_class`、`pg_attribute`、`pg_attrdef`、`pg_index`、`pg_am`、`pg_constraint`、`pg_trigger`、`pg_description`）与 `format_type()` / `pg_get_indexdef()` 精确还原列类型、精度、可空、默认值、Identity/Generated、外键、注释与完整索引属性；剥离序列当前值（`last_value`）、折叠等价类型别名与 `search_path` 限定；外键、触发器、RLS 策略、分区、部分/表达式索引、扩展与函数入 `uncovered_items`。
 - 两引擎均保证离线快照输入与在线采集产出字节级一致；跨异构方言输入在 `diff_snapshots` 入口即明确拒绝。
 
 ### 8.6 流式导出原子落盘与 CSV 分批导入
