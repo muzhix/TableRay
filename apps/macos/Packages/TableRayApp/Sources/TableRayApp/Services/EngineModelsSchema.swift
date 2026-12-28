@@ -292,7 +292,7 @@ public struct AppTableSchemaSnapshot: Sendable, Equatable {
     public var tableMetaCompactSummary: String? {
         switch tableMeta {
         case let .mysql(engine, charset, collation, _, _):
-            let parts = [engine, collation ?? charset].compactMap { $0 }.filter { !$0.isEmpty }
+            let parts = [engine, collation ?? charset].compactMap(\.self).filter { !$0.isEmpty }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         case let .postgres(tablespace, _, hasRls, isPartitioned):
             var parts: [String] = []

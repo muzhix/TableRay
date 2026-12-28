@@ -141,56 +141,62 @@ extension EngineSchemaBridgeMapper {
             dialect: EngineBridgeMapper.toFfiDialect(snapshot.dialect),
             baseSnapshotRevision: snapshot.snapshotRevision,
             baseSchemaDigest: snapshot.schemaDigest,
-            addColumns: draft.addColumns.map { col in
-                FfiDraftAddColumn(
-                    name: col.name,
-                    dataType: col.dataType,
-                    nullable: col.nullable,
-                    defaultValue: toFfiDefault(col.defaultValue),
-                    autoIncrementOrIdentity: col.autoIncrementOrIdentity,
-                    charset: col.charset,
-                    collation: col.collation,
-                    comment: col.comment,
-                    position: toFfiPosition(col.position)
-                )
-            },
-            alterColumns: draft.alterColumns.map { col in
-                FfiDraftAlterColumn(
-                    originalName: col.originalName,
-                    newName: col.newName,
-                    dataType: col.dataType,
-                    nullable: col.nullable,
-                    defaultValue: toFfiDefault(col.defaultValue),
-                    charset: col.charset,
-                    collation: col.collation,
-                    comment: col.comment,
-                    dataTypeChanged: col.dataTypeChanged,
-                    nullableChanged: col.nullableChanged,
-                    defaultChanged: col.defaultChanged,
-                    commentChanged: col.commentChanged,
-                    preserveAutoIncrement: col.preserveAutoIncrement,
-                    preserveOnUpdate: col.preserveOnUpdate,
-                    isGeneratedColumn: col.isGeneratedColumn
-                )
-            },
+            addColumns: draft.addColumns.map(toFfiAddColumn),
+            alterColumns: draft.alterColumns.map(toFfiAlterColumn),
             dropColumns: draft.dropColumns,
-            addIndexes: draft.addIndexes.map { idx in
-                FfiDraftAddIndex(
-                    name: idx.name,
-                    kind: toFfiIndexKind(idx.kind),
-                    method: idx.method,
-                    keyParts: idx.keyParts.map { keyPart in
-                        FfiDraftIndexKeyPart(
-                            columnName: keyPart.columnName,
-                            direction: keyPart.direction == .desc ? .desc : .asc,
-                            prefixLength: keyPart.prefixLength
-                        )
-                    },
-                    comment: idx.comment,
-                    concurrently: idx.concurrently
+            addIndexes: draft.addIndexes.map(toFfiAddIndex),
+            dropIndexes: draft.dropIndexes
+        )
+    }
+
+    private static func toFfiAddColumn(_ col: AppDraftAddColumn) -> FfiDraftAddColumn {
+        FfiDraftAddColumn(
+            name: col.name,
+            dataType: col.dataType,
+            nullable: col.nullable,
+            defaultValue: toFfiDefault(col.defaultValue),
+            autoIncrementOrIdentity: col.autoIncrementOrIdentity,
+            charset: col.charset,
+            collation: col.collation,
+            comment: col.comment,
+            position: toFfiPosition(col.position)
+        )
+    }
+
+    private static func toFfiAlterColumn(_ col: AppDraftAlterColumn) -> FfiDraftAlterColumn {
+        FfiDraftAlterColumn(
+            originalName: col.originalName,
+            newName: col.newName,
+            dataType: col.dataType,
+            nullable: col.nullable,
+            defaultValue: toFfiDefault(col.defaultValue),
+            charset: col.charset,
+            collation: col.collation,
+            comment: col.comment,
+            dataTypeChanged: col.dataTypeChanged,
+            nullableChanged: col.nullableChanged,
+            defaultChanged: col.defaultChanged,
+            commentChanged: col.commentChanged,
+            preserveAutoIncrement: col.preserveAutoIncrement,
+            preserveOnUpdate: col.preserveOnUpdate,
+            isGeneratedColumn: col.isGeneratedColumn
+        )
+    }
+
+    private static func toFfiAddIndex(_ idx: AppDraftAddIndex) -> FfiDraftAddIndex {
+        FfiDraftAddIndex(
+            name: idx.name,
+            kind: toFfiIndexKind(idx.kind),
+            method: idx.method,
+            keyParts: idx.keyParts.map { keyPart in
+                FfiDraftIndexKeyPart(
+                    columnName: keyPart.columnName,
+                    direction: keyPart.direction == .desc ? .desc : .asc,
+                    prefixLength: keyPart.prefixLength
                 )
             },
-            dropIndexes: draft.dropIndexes
+            comment: idx.comment,
+            concurrently: idx.concurrently
         )
     }
 
@@ -222,51 +228,57 @@ extension EngineSchemaBridgeMapper {
     }
 
     static func fromFfiDdlPlan(_ plan: FfiSingleTableDdlPlan) -> AppSingleTableDdlPlan {
-        let eligibility: AppDdlExecutionEligibility = switch plan.eligibility {
-        case .executableWhitelist: .executableAllowed
-        case .planOnlyHighRisk: .planOnlyHighRisk
-        case .blockedByPolicy: .blockedByPolicy
-        }
-        let risk: AppSchemaRiskLevel = switch plan.overallRisk {
-        case .low: .low
-        case .medium: .medium
-        case .high: .high
-        }
-        return AppSingleTableDdlPlan(
+        AppSingleTableDdlPlan(
             planId: plan.planId,
             target: EngineM2BridgeMapper.fromFfiObjectIdentity(plan.target),
             dialect: EngineBridgeMapper.fromFfiDialect(plan.dialect),
             baseSnapshotRevision: plan.baseSnapshotRevision,
             baseSchemaDigest: plan.baseSchemaDigest,
-            eligibility: eligibility,
-            overallRisk: risk,
+            eligibility: fromFfiEligibility(plan.eligibility),
+            overallRisk: fromFfiRisk(plan.overallRisk),
             transactionNotice: plan.transactionNotice,
-            steps: plan.steps.map { step in
-                let stepRisk: AppSchemaRiskLevel = switch step.riskLevel {
-                case .low: .low
-                case .medium: .medium
-                case .high: .high
-                }
-                let targetKind: AppDdlStepTargetKind = switch step.targetKind {
-                case .addColumn: .addColumn
-                case .alterColumn: .alterColumn
-                case .dropColumn: .dropColumn
-                case .addIndex: .addIndex
-                case .dropIndex: .dropIndex
-                }
-                return AppDdlPlanStep(
-                    stepIndex: step.stepIndex,
-                    targetKind: targetKind,
-                    targetName: step.targetName,
-                    summary: step.summary,
-                    sql: step.sql,
-                    riskLevel: stepRisk,
-                    isAllowedExecutable: step.isWhitelistExecutable,
-                    blockReason: step.blockReason
-                )
-            },
+            steps: plan.steps.map(fromFfiDdlStep),
             combinedSql: plan.combinedSql,
             uncoveredWarnings: plan.uncoveredWarnings
+        )
+    }
+
+    private static func fromFfiEligibility(_ val: FfiDdlExecutionEligibility) -> AppDdlExecutionEligibility {
+        switch val {
+        case .executableWhitelist: .executableAllowed
+        case .planOnlyHighRisk: .planOnlyHighRisk
+        case .blockedByPolicy: .blockedByPolicy
+        }
+    }
+
+    private static func fromFfiRisk(_ val: FfiSchemaRiskLevel) -> AppSchemaRiskLevel {
+        switch val {
+        case .low: .low
+        case .medium: .medium
+        case .high: .high
+        }
+    }
+
+    private static func fromFfiStepTargetKind(_ val: FfiDdlStepTargetKind) -> AppDdlStepTargetKind {
+        switch val {
+        case .addColumn: .addColumn
+        case .alterColumn: .alterColumn
+        case .dropColumn: .dropColumn
+        case .addIndex: .addIndex
+        case .dropIndex: .dropIndex
+        }
+    }
+
+    private static func fromFfiDdlStep(_ step: FfiDdlPlanStep) -> AppDdlPlanStep {
+        AppDdlPlanStep(
+            stepIndex: step.stepIndex,
+            targetKind: fromFfiStepTargetKind(step.targetKind),
+            targetName: step.targetName,
+            summary: step.summary,
+            sql: step.sql,
+            riskLevel: fromFfiRisk(step.riskLevel),
+            isAllowedExecutable: step.isWhitelistExecutable,
+            blockReason: step.blockReason
         )
     }
 

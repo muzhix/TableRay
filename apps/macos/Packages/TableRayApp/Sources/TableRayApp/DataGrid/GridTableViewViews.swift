@@ -127,7 +127,10 @@ final class TableRayGridCellView: NSTableCellView {
     let label = NSTextField(labelWithString: "")
     private let topDividerLayer = CALayer()
     private let leftAccentLayer = CALayer()
+    private var pickerChevronView: NSImageView?
+    private var activeComboBox: NSComboBox?
     private(set) var isInlineEditing = false
+    private(set) var isComboBoxEditing = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -156,15 +159,61 @@ final class TableRayGridCellView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        if isInlineEditing {
+        if let comboBox = activeComboBox {
+            comboBox.frame = NSRect(
+                x: 2,
+                y: 1,
+                width: max(0, bounds.width - 4),
+                height: max(0, bounds.height - 2)
+            )
+        } else if isInlineEditing {
             label.frame = NSRect(x: 4, y: 2, width: max(0, bounds.width - 8), height: max(0, bounds.height - 4))
         } else {
+            let showChevron = pickerChevronView?.isHidden == false
+            let rightInset: CGFloat = showChevron ? 24 : 8
             let textHeight = ceil(label.intrinsicContentSize.height)
             let yPos = max(0, floor((bounds.height - textHeight) / 2))
-            label.frame = NSRect(x: 8, y: yPos, width: max(0, bounds.width - 16), height: textHeight)
+            label.frame = NSRect(
+                x: 8,
+                y: yPos,
+                width: max(0, bounds.width - 8 - rightInset),
+                height: textHeight
+            )
+            if let chevron = pickerChevronView, !chevron.isHidden {
+                let chevronSize: CGFloat = 12
+                let chevronY = max(0, floor((bounds.height - chevronSize) / 2))
+                chevron.frame = NSRect(
+                    x: max(0, bounds.width - 18),
+                    y: chevronY,
+                    width: chevronSize,
+                    height: chevronSize
+                )
+            }
         }
         topDividerLayer.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         leftAccentLayer.frame = NSRect(x: 0, y: 0, width: 2.5, height: bounds.height)
+    }
+
+    func setPickerChevronVisible(_ visible: Bool) {
+        if visible {
+            if pickerChevronView == nil {
+                let imageView = NSImageView()
+                let symbol = NSImage(
+                    systemSymbolName: "chevron.up.chevron.down",
+                    accessibilityDescription: nil
+                )?.withSymbolConfiguration(.init(pointSize: 9.5, weight: .regular))
+                imageView.image = symbol
+                imageView.contentTintColor = .tertiaryLabelColor
+                imageView.imageScaling = .scaleProportionallyDown
+                addSubview(imageView)
+                pickerChevronView = imageView
+            }
+            pickerChevronView?.isHidden = isInlineEditing || isComboBoxEditing
+            needsLayout = true
+        } else if let chevron = pickerChevronView, !chevron.isHidden {
+            chevron.isHidden = true
+            needsLayout = true
+        }
     }
 
     func setDisplayText(
@@ -266,6 +315,51 @@ final class TableRayGridCellView: NSTableCellView {
         label.isBezeled = false
         label.drawsBackground = false
         label.placeholderString = nil
+        needsLayout = true
+    }
+
+    @discardableResult
+    func beginComboBoxEdit(
+        initialText: String,
+        presets: [String],
+        placeholder: String,
+        font: NSFont,
+        delegate: NSComboBoxDelegate
+    ) -> NSComboBox {
+        endComboBoxEdit()
+        isComboBoxEditing = true
+        label.isHidden = true
+        pickerChevronView?.isHidden = true
+        let comboBox = NSComboBox()
+        comboBox.isEditable = true
+        comboBox.isBordered = true
+        comboBox.isBezeled = true
+        comboBox.bezelStyle = .squareBezel
+        comboBox.controlSize = .small
+        comboBox.font = font
+        comboBox.placeholderString = placeholder
+        comboBox.usesDataSource = false
+        comboBox.completes = true
+        comboBox.numberOfVisibleItems = 9
+        comboBox.hasVerticalScroller = true
+        comboBox.addItems(withObjectValues: presets)
+        comboBox.stringValue = initialText
+        comboBox.delegate = delegate
+        addSubview(comboBox)
+        activeComboBox = comboBox
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        setFocusedCellHighlight(true)
+        return comboBox
+    }
+
+    func endComboBoxEdit() {
+        guard isComboBoxEditing || activeComboBox != nil else { return }
+        isComboBoxEditing = false
+        activeComboBox?.delegate = nil
+        activeComboBox?.removeFromSuperview()
+        activeComboBox = nil
+        label.isHidden = false
         needsLayout = true
     }
 }
