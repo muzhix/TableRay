@@ -1,0 +1,201 @@
+import AppKit
+
+/// Cell view rendering helpers for `GridTableViewRepresentable.Coordinator` (existing rows + staged insert rows).
+extension GridTableViewRepresentable.Coordinator {
+    func addRowNumberColumnIfNeeded(to tableView: NSTableView, rowCount: Int) {
+        guard parent.showRowNumbers else { return }
+        let rowCol = NSTableColumn(identifier: GridColumnLayoutHelper.rowNumberColumnIdentifier)
+        rowCol.title = "#"
+        rowCol.headerCell.font = SemanticTokens.gridHeaderNSFont
+        rowCol.headerCell.alignment = .center
+        rowCol.width = max(
+            48,
+            GridColumnLayoutHelper.rowNumberColumnWidth(
+                pageOffset: parent.pageOffset,
+                rowCount: max(rowCount, 1)
+            )
+        )
+        rowCol.minWidth = 48
+        rowCol.maxWidth = 72
+        rowCol.resizingMask = []
+        tableView.addTableColumn(rowCol)
+    }
+
+    func addDataColumns(
+        _ filtered: [AppColumnMeta],
+        to tableView: NSTableView,
+        sampleRows: [AppTypedRow]
+    ) {
+        let cellFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
+        let headerFont = SemanticTokens.gridHeaderNSFont
+        for col in filtered {
+            let tableCol = NSTableColumn(
+                identifier: NSUserInterfaceItemIdentifier("col_\(col.ordinal)")
+            )
+            tableCol.title = col.name
+            tableCol.headerCell.font = headerFont
+            tableCol.headerCell.alignment = .center
+            tableCol.width = parent.savedColumnWidths[col.name]
+                ?? GridColumnLayoutHelper.estimateInitialWidth(
+                    column: col,
+                    sampleRows: sampleRows,
+                    cellFont: cellFont,
+                    headerFont: headerFont
+                )
+            tableCol.minWidth = 64
+            tableView.addTableColumn(tableCol)
+        }
+    }
+
+    func makeDataCell(
+        in tableView: NSTableView,
+        gridRow: Int,
+        kind: GridRowKind,
+        ordinalIdx: Int
+    ) -> TableRayGridCellView {
+        let cellId = NSUserInterfaceItemIdentifier("TableRayGridDataCell")
+        let cell = (tableView.makeView(withIdentifier: cellId, owner: nil) as? TableRayGridCellView)
+            ?? {
+                let view = TableRayGridCellView()
+                view.identifier = cellId
+                return view
+            }()
+
+        if activeInlineSession?.cellView === cell {
+            activeInlineSession?.cellView = nil
+        }
+        cell.endInlineEdit()
+
+        configureDataCell(cell, gridRow: gridRow, kind: kind, ordinalIdx: ordinalIdx)
+        return cell
+    }
+
+    func configureDataCell(
+        _ cell: TableRayGridCellView,
+        gridRow: Int,
+        kind: GridRowKind,
+        ordinalIdx: Int
+    ) {
+        switch kind {
+        case let .existing(rowIdx):
+            configureExistingDataCell(cell, gridRow: gridRow, rowIdx: rowIdx, ordinalIdx: ordinalIdx)
+        case let .inserted(insIdx):
+            configureInsertedDataCell(cell, gridRow: gridRow, insIdx: insIdx, ordinalIdx: ordinalIdx)
+        }
+    }
+
+    private func configureExistingDataCell(
+        _ cell: TableRayGridCellView,
+        gridRow: Int,
+        rowIdx: Int,
+        ordinalIdx: Int
+    ) {
+        let rowValues = parent.rows[rowIdx].values
+        let baseValue = ordinalIdx < rowValues.count ? rowValues[ordinalIdx] : .null
+        let value = parent.editDraft?.effectiveValue(
+            rowIndex: rowIdx,
+            columnOrdinal: ordinalIdx,
+            baseline: baseValue
+        ) ?? baseValue
+        let badge = parent.editDraft?.badge(rowIndex: rowIdx, columnOrdinal: ordinalIdx)
+        let display = TypedValueFormatter.gridDisplay(for: value)
+        cell.label.stringValue = badge.map { "\($0.symbolText) \(display.text)" } ?? display.text
+        cell.label.font = display.isSentinel
+            ? SemanticTokens.gridSentinelNSFont(size: max(11, parent.gridFontSize - 0.5))
+            : SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
+        cell.label.textColor = display.isSentinel ? .tertiaryLabelColor : .labelColor
+        cell.label.alignment = display.isNumeric ? .right : .left
+        cell.setTopInsertSeparatorVisible(false)
+        cell.setFocusedCellHighlight(parent.selectedRowIndex == gridRow && parent.selectedColumnIndex == ordinalIdx)
+        cell.applyDraftBadge(badge)
+    }
+
+    private func configureInsertedDataCell(
+        _ cell: TableRayGridCellView,
+        gridRow: Int,
+        insIdx: Int,
+        ordinalIdx: Int
+    ) {
+        guard let insRow = parent.editDraft?.insertedRows[insIdx] else { return }
+        let ordinal = UInt32(ordinalIdx)
+        let isFirstInserted = insIdx == 0 && !parent.rows.isEmpty
+        let isMissingHighlighted = parent.editDraft?.highlightedMissingCell
+            == CellDraftKey(rowIndex: gridRow, columnOrdinal: ordinalIdx)
+
+        if let value = insRow.cells[ordinal] {
+            let display = TypedValueFormatter.gridDisplay(for: value)
+            cell.label.stringValue = display.text
+            cell.label.font = display.isSentinel
+                ? SemanticTokens.gridSentinelNSFont(size: max(11, parent.gridFontSize - 0.5))
+                : SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
+            cell.label.textColor = display.isSentinel ? .tertiaryLabelColor : .labelColor
+            cell.label.alignment = display.isNumeric ? .right : .left
+            let wasEdited = insRow.explicitlyEditedOrdinals.contains(ordinal)
+            cell.applyDraftBadge(wasEdited ? .addedEdited : .added)
+        } else {
+            cell.label.stringValue = "必填"
+            cell.label.font = SemanticTokens.gridSentinelNSFont(size: max(11, parent.gridFontSize - 0.5))
+            cell.label.textColor = .systemOrange
+            cell.label.alignment = .left
+            cell.applyDraftBadge(isMissingHighlighted ? .requiredMissing : .added)
+        }
+
+        cell.setTopInsertSeparatorVisible(isFirstInserted)
+        cell.setFocusedCellHighlight(parent.selectedRowIndex == gridRow && parent.selectedColumnIndex == ordinalIdx)
+    }
+
+    func makeRowNumberCell(
+        in tableView: NSTableView,
+        gridRow: Int,
+        kind: GridRowKind
+    ) -> TableRayGridCellView {
+        let cellId = NSUserInterfaceItemIdentifier("TableRayRowNumberCell")
+        let cell = (tableView.makeView(withIdentifier: cellId, owner: nil) as? TableRayGridCellView)
+            ?? {
+                let view = TableRayGridCellView()
+                view.identifier = cellId
+                view.label.font = SemanticTokens.gridRowNumberNSFont
+                view.label.alignment = .right
+                return view
+            }()
+
+        configureRowNumberCell(cell, gridRow: gridRow, kind: kind)
+        return cell
+    }
+
+    func configureRowNumberCell(
+        _ cell: TableRayGridCellView,
+        gridRow: Int,
+        kind: GridRowKind
+    ) {
+        switch kind {
+        case let .existing(rowIdx):
+            let rowNum = String(parent.pageOffset + UInt64(rowIdx) + 1)
+            let isDeleted = parent.editDraft?.deletedRowIndices.contains(rowIdx) ?? false
+            let isConflict = parent.editDraft?.conflictDeletedRows.contains(rowIdx) ?? false
+            if isConflict {
+                cell.label.stringValue = "! \(rowNum)"
+                cell.label.textColor = .systemOrange
+                cell.applyDraftBadge(.conflict)
+            } else if isDeleted {
+                cell.label.stringValue = "− \(rowNum)"
+                cell.label.textColor = .systemRed
+                cell.applyDraftBadge(.deleted)
+            } else {
+                cell.label.stringValue = rowNum
+                cell.label.textColor = .tertiaryLabelColor
+                cell.applyDraftBadge(nil)
+            }
+            cell.setTopInsertSeparatorVisible(false)
+        case let .inserted(insIdx):
+            cell.label.stringValue = "+\(insIdx + 1)"
+            cell.label.textColor = .systemGreen
+            cell.applyDraftBadge(.addedEdited)
+            cell.setTopInsertSeparatorVisible(insIdx == 0 && !parent.rows.isEmpty)
+        }
+        cell.setFocusedCellHighlight(false)
+        cell.setAccessibilityLabel(
+            kind == .existing(gridRow) ? "第 \(parent.pageOffset + UInt64(gridRow) + 1) 行" : "待新增行"
+        )
+    }
+}

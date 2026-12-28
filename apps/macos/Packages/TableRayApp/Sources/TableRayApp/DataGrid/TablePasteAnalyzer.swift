@@ -29,6 +29,7 @@ public struct PasteGridContext: Sendable {
     public let anchorVisibleCol: Int
     public let visibleColumns: [AppColumnMeta]
     public let rowCount: Int
+    public let existingRowCount: Int
     public let editCapability: AppTableEditCapability
 
     public init(
@@ -36,12 +37,14 @@ public struct PasteGridContext: Sendable {
         anchorVisibleCol: Int,
         visibleColumns: [AppColumnMeta],
         rowCount: Int,
+        existingRowCount: Int? = nil,
         editCapability: AppTableEditCapability
     ) {
         self.anchorRow = anchorRow
         self.anchorVisibleCol = anchorVisibleCol
         self.visibleColumns = visibleColumns
         self.rowCount = rowCount
+        self.existingRowCount = existingRowCount ?? rowCount
         self.editCapability = editCapability
     }
 }
@@ -77,7 +80,8 @@ public enum TablePasteAnalyzer {
                 let colMeta = context.visibleColumns[targetVisCol]
                 guard let colInfo = modeByName[colMeta.name] else { continue }
                 let typed = parseInputText(rawText, for: colInfo)
-                if !isValuePermitted(typed, for: colInfo) {
+                let isInsertRow = targetRow >= context.existingRowCount
+                if !isValuePermitted(typed, for: colInfo, isInsertRow: isInsertRow) {
                     skippedReadOnly += 1
                     skippedCols.insert(colMeta.name)
                     continue
@@ -133,11 +137,21 @@ public enum TablePasteAnalyzer {
         return lines.map { $0.components(separatedBy: "\t") }
     }
 
-    private static func isValuePermitted(_ value: AppTypedValue, for colInfo: AppColumnEditInfo) -> Bool {
+    private static func isValuePermitted(
+        _ value: AppTypedValue,
+        for colInfo: AppColumnEditInfo,
+        isInsertRow: Bool
+    ) -> Bool {
+        if colInfo.isGenerated {
+            return false
+        }
+        if isInsertRow, colInfo.isPrimaryKey {
+            return true
+        }
         switch colInfo.editMode {
-        case .editable: true
-        case .nullOnlyWhenNullable: value == .null && colInfo.meta.nullable
-        case .readOnly: false
+        case .editable: return true
+        case .nullOnlyWhenNullable: return value == .null && colInfo.meta.nullable
+        case .readOnly: return false
         }
     }
 }

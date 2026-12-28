@@ -1,25 +1,43 @@
 import AppKit
 
-/// Coordinator managing `NSTableView` data source, column layout, sorting indicators,
-/// visible-column culling (`ADR-0009`), and context menus for `GridTableViewRepresentable`.
+/// Coordinator managing `NSTableView` data source, unified existing+inserted row rendering,
+/// column layout, sorting indicators, visible-column culling (`ADR-0009`), and inline editing.
 public extension GridTableViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         var parent: GridTableViewRepresentable
         weak var tableView: TableRayGridTableView?
         var lastFocusToken: UInt64 = 0
+        var lastScrollToken: UInt64 = 0
         var currentColumnSignature: [String] = []
-        var currentRowCount: Int = 0
+        var currentTotalRowCount: Int = 0
         var currentPageOffset: UInt64 = 0
         var currentFontSize: CGFloat = 12
         var lastFocusedRow: Int?
         var lastFocusedCol: Int = 0
         var lastEditDraft: TableEditDraft?
         var isSyncingColumns = false
+        var isProgrammaticSelection = false
         var visibleDataColumns: [AppColumnMeta] = []
+        var activeInlineSession: InlineEditSession?
 
         init(parent: GridTableViewRepresentable) {
             self.parent = parent
+        }
+
+        var totalRowCount: Int {
+            parent.rows.count + (parent.editDraft?.insertedRows.count ?? 0)
+        }
+
+        func rowKind(for gridRow: Int) -> GridRowKind? {
+            guard gridRow >= 0 else { return nil }
+            if gridRow < parent.rows.count {
+                return .existing(gridRow)
+            }
+            let insIdx = gridRow - parent.rows.count
+            let insCount = parent.editDraft?.insertedRows.count ?? 0
+            guard insIdx >= 0, insIdx < insCount else { return nil }
+            return .inserted(insIdx)
         }
 
         func bindCallbacks(on tableView: TableRayGridTableView) {
@@ -28,12 +46,48 @@ public extension GridTableViewRepresentable {
             tableView.onCopyShortcut = { [weak self] in self?.triggerCopyCurrentCell() }
             tableView.onPasteShortcut = { [weak self] text in self?.parent.onPasteTsv?(text) }
             tableView.onUndoShortcut = { [weak self] in self?.parent.onUndoDraft?() }
-            tableView.onReturnPressed = parent.onEditCell.map { handler in
-                { [weak self] in
-                    guard let self, let row = parent.selectedRowIndex else { return }
-                    handler(row, parent.selectedColumnIndex)
-                }
+            tableView.onDeleteRowShortcut = { [weak self] in self?.triggerDeleteSelectedRow() }
+            tableView.onTabPressed = { [weak self] reverse in
+                self?.moveColumnFocusFromSelection(delta: reverse ? -1 : 1)
             }
+            tableView.onHorizontalArrow = { [weak self] delta in
+                self?.moveColumnFocusFromSelection(delta: delta)
+            }
+            bindEditCallbacks(on: tableView)
+        }
+
+        private func moveColumnFocusFromSelection(delta: Int) {
+            moveColumnFocus(
+                fromRow: parent.selectedRowIndex ?? 0,
+                fromOrdinal: parent.selectedColumnIndex,
+                delta: delta,
+                beginInlineEdit: false
+            )
+        }
+
+        private func bindEditCallbacks(on tableView: TableRayGridTableView) {
+            tableView.onReturnPressed = parent.onEditCell != nil
+                ? { [weak self] openSheet in
+                    guard let self, let row = parent.selectedRowIndex else { return }
+                    startEditingCell(
+                        gridRow: row,
+                        columnOrdinal: parent.selectedColumnIndex,
+                        forceSheet: openSheet,
+                        initialTypedText: nil
+                    )
+                }
+                : nil
+            tableView.onPrintableCharTyped = parent.onCommitInlineValue != nil
+                ? { [weak self] chars in
+                    guard let self, let row = parent.selectedRowIndex else { return }
+                    startEditingCell(
+                        gridRow: row,
+                        columnOrdinal: parent.selectedColumnIndex,
+                        forceSheet: false,
+                        initialTypedText: chars
+                    )
+                }
+                : nil
             tableView.onCellClicked = { [weak self] row, tableColIdx in
                 self?.handleCellClick(row: row, tableColIdx: tableColIdx)
             }
@@ -41,7 +95,12 @@ public extension GridTableViewRepresentable {
                 guard let self,
                       let ordinal = resolveDataOrdinal(forTableColumnIndex: tableColIdx)
                 else { return }
-                parent.onEditCell?(row, ordinal)
+                startEditingCell(
+                    gridRow: row,
+                    columnOrdinal: ordinal,
+                    forceSheet: false,
+                    initialTypedText: nil
+                )
             }
         }
 
@@ -62,7 +121,7 @@ public extension GridTableViewRepresentable {
             for existing in tableView.tableColumns.reversed() {
                 tableView.removeTableColumn(existing)
             }
-            addRowNumberColumnIfNeeded(to: tableView, rowCount: rows.count)
+            addRowNumberColumnIfNeeded(to: tableView, rowCount: totalRowCount)
             addDataColumns(filtered, to: tableView, sampleRows: rows)
             return true
         }
@@ -82,9 +141,9 @@ public extension GridTableViewRepresentable {
         }
 
         @discardableResult
-        func syncRowState(rows: [AppTypedRow], pageOffset: UInt64) -> Bool {
-            let changed = rows.count != currentRowCount || pageOffset != currentPageOffset
-            currentRowCount = rows.count
+        func syncRowState(totalRowCount: Int, pageOffset: UInt64) -> Bool {
+            let changed = totalRowCount != currentTotalRowCount || pageOffset != currentPageOffset
+            currentTotalRowCount = totalRowCount
             currentPageOffset = pageOffset
             if changed {
                 updateRowNumberWidthIfNeeded()
@@ -114,8 +173,19 @@ public extension GridTableViewRepresentable {
             return changed
         }
 
+        func scrollSelectedCellIntoView() {
+            guard let tableView,
+                  let row = parent.selectedRowIndex,
+                  row >= 0, row < totalRowCount
+            else { return }
+            tableView.scrollRowToVisible(row)
+            if let tableCol = tableColumnIndex(forDataOrdinal: parent.selectedColumnIndex) {
+                tableView.scrollColumnToVisible(tableCol)
+            }
+        }
+
         public func numberOfRows(in _: NSTableView) -> Int {
-            parent.rows.count
+            totalRowCount
         }
 
         public func tableView(
@@ -123,12 +193,12 @@ public extension GridTableViewRepresentable {
             viewFor tableColumn: NSTableColumn?,
             row: Int
         ) -> NSView? {
-            guard let tableColumn, row >= 0, row < parent.rows.count else { return nil }
+            guard let tableColumn, let kind = rowKind(for: row) else { return nil }
             let colIndex = tableView.column(withIdentifier: tableColumn.identifier)
             guard colIndex >= 0 else { return nil }
 
             if tableColumn.identifier == GridColumnLayoutHelper.rowNumberColumnIdentifier {
-                return makeRowNumberCell(in: tableView, row: row)
+                return makeRowNumberCell(in: tableView, gridRow: row, kind: kind)
             }
 
             // ADR-0009 Level-1 optimization: cull off-screen columns outside visibleRect + buffer.
@@ -141,11 +211,12 @@ public extension GridTableViewRepresentable {
             let dataColOffset = parent.showRowNumbers ? colIndex - 1 : colIndex
             guard dataColOffset >= 0, dataColOffset < visibleDataColumns.count else { return nil }
             let ordinalIdx = Int(visibleDataColumns[dataColOffset].ordinal)
-            return makeDataCell(in: tableView, row: row, ordinalIdx: ordinalIdx)
+            return makeDataCell(in: tableView, gridRow: row, kind: kind, ordinalIdx: ordinalIdx)
         }
 
         public func tableView(_: NSTableView, didClick tableColumn: NSTableColumn) {
             guard tableColumn.identifier != GridColumnLayoutHelper.rowNumberColumnIdentifier else { return }
+            finishActiveInlineEdit(commit: true)
             parent.onColumnHeaderClick?(tableColumn.title)
         }
 
@@ -158,9 +229,11 @@ public extension GridTableViewRepresentable {
         }
 
         public func tableViewSelectionDidChange(_ notification: Notification) {
-            guard let tableView = notification.object as? NSTableView else { return }
+            guard !isProgrammaticSelection,
+                  let tableView = notification.object as? NSTableView
+            else { return }
             let row = tableView.selectedRow
-            if row >= 0 {
+            if row >= 0, row < totalRowCount {
                 let col = resolveDataOrdinal(forTableColumnIndex: tableView.clickedColumn)
                     ?? parent.selectedColumnIndex
                 parent.onSelectCell(row, col)
@@ -170,229 +243,99 @@ public extension GridTableViewRepresentable {
 }
 
 extension GridTableViewRepresentable.Coordinator {
-    func buildContextMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.addItem(makeMenuItem("精确复制单元格原值 (⌘C)", action: #selector(contextCopyCell)))
-        menu.addItem(makeMenuItem("复制整行为 JSON", action: #selector(contextCopyRowJson)))
-        menu.addItem(.separator())
-        if parent.onEditCell != nil {
-            menu.addItem(makeMenuItem("编辑单元格 (↵)", action: #selector(contextEditCell)))
-            menu.addItem(makeMenuItem("设为 NULL", action: #selector(contextSetNull)))
-            menu.addItem(makeMenuItem("设为空字符串 \"\"", action: #selector(contextSetEmpty)))
-            menu.addItem(makeMenuItem("撤销此单元格修改", action: #selector(contextRevertCell)))
-            menu.addItem(makeMenuItem("标记 / 取消删除当前行", action: #selector(contextToggleDeleteRow)))
-            menu.addItem(.separator())
+    func reloadVisibleCellsPreservingInlineEditor() {
+        guard let tableView else { return }
+        let visibleRows = tableView.rows(in: tableView.visibleRect)
+        guard visibleRows.length > 0 else { return }
+        let visibleRowRange = visibleRows.location ..< NSMaxRange(visibleRows)
+        let allCols = IndexSet(integersIn: 0 ..< tableView.numberOfColumns)
+
+        guard let session = activeInlineSession,
+              let editingTableCol = tableColumnIndex(forDataOrdinal: session.columnOrdinal)
+        else {
+            tableView.reloadData(forRowIndexes: IndexSet(integersIn: visibleRowRange), columnIndexes: allCols)
+            return
         }
-        menu.addItem(makeMenuItem("在右侧检查器查看整行 (Space)", action: #selector(contextInspectRow)))
-        menu.addItem(makeMenuItem("以此值筛选当前列", action: #selector(contextFilterByCell)))
-        return menu
-    }
 
-    private func addRowNumberColumnIfNeeded(to tableView: NSTableView, rowCount: Int) {
-        guard parent.showRowNumbers else { return }
-        let rowCol = NSTableColumn(identifier: GridColumnLayoutHelper.rowNumberColumnIdentifier)
-        rowCol.title = "#"
-        rowCol.headerCell.font = SemanticTokens.gridHeaderNSFont
-        rowCol.headerCell.alignment = .center
-        rowCol.width = GridColumnLayoutHelper.rowNumberColumnWidth(
-            pageOffset: parent.pageOffset,
-            rowCount: rowCount
-        )
-        rowCol.minWidth = 36
-        rowCol.maxWidth = 68
-        rowCol.resizingMask = []
-        tableView.addTableColumn(rowCol)
-    }
-
-    private func addDataColumns(
-        _ filtered: [AppColumnMeta],
-        to tableView: NSTableView,
-        sampleRows: [AppTypedRow]
-    ) {
-        let cellFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
-        let headerFont = SemanticTokens.gridHeaderNSFont
-        for col in filtered {
-            let tableCol = NSTableColumn(
-                identifier: NSUserInterfaceItemIdentifier("col_\(col.ordinal)")
+        var otherRows = IndexSet(integersIn: visibleRowRange)
+        otherRows.remove(session.gridRow)
+        if !otherRows.isEmpty {
+            tableView.reloadData(forRowIndexes: otherRows, columnIndexes: allCols)
+        }
+        // Never call `reloadData(forRowIndexes:)` on the row hosting the active field editor —
+        // AppKit tears down the row's field editor even when the edited column is excluded.
+        // Update sibling cells on the edited row directly in place instead.
+        if visibleRowRange.contains(session.gridRow), let kind = rowKind(for: session.gridRow) {
+            refreshRowCellsInPlace(
+                in: tableView,
+                gridRow: session.gridRow,
+                kind: kind,
+                excludingTableColumn: editingTableCol
             )
-            tableCol.title = col.name
-            tableCol.headerCell.font = headerFont
-            tableCol.headerCell.alignment = .center
-            tableCol.width = parent.savedColumnWidths[col.name]
-                ?? GridColumnLayoutHelper.estimateInitialWidth(
-                    column: col,
-                    sampleRows: sampleRows,
-                    cellFont: cellFont,
-                    headerFont: headerFont
-                )
-            tableCol.minWidth = 64
-            tableView.addTableColumn(tableCol)
         }
     }
 
-    private func makeDataCell(in tableView: NSTableView, row: Int, ordinalIdx: Int) -> TableRayGridCellView {
-        let cellId = NSUserInterfaceItemIdentifier("TableRayGridDataCell")
-        let cell = (tableView.makeView(withIdentifier: cellId, owner: nil) as? TableRayGridCellView)
-            ?? {
-                let view = TableRayGridCellView()
-                view.identifier = cellId
-                return view
-            }()
-
-        let rowValues = parent.rows[row].values
-        let baseValue = ordinalIdx < rowValues.count ? rowValues[ordinalIdx] : .null
-        let value = parent.editDraft?.effectiveValue(
-            rowIndex: row,
-            columnOrdinal: ordinalIdx,
-            baseline: baseValue
-        ) ?? baseValue
-        let badge = parent.editDraft?.badge(rowIndex: row, columnOrdinal: ordinalIdx)
-        let display = TypedValueFormatter.gridDisplay(for: value)
-        cell.label.stringValue = badge.map { "\($0.symbolText) \(display.text)" } ?? display.text
-        cell.label.font = display.isSentinel
-            ? SemanticTokens.gridSentinelNSFont(size: max(11, parent.gridFontSize - 0.5))
-            : SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
-        cell.label.textColor = display.isSentinel ? .tertiaryLabelColor : .labelColor
-        cell.label.alignment = display.isNumeric ? .right : .left
-        cell.setFocusedCellHighlight(parent.selectedRowIndex == row && parent.selectedColumnIndex == ordinalIdx)
-        cell.applyDraftBadge(badge)
-        return cell
-    }
-
-    private func makeRowNumberCell(in tableView: NSTableView, row: Int) -> TableRayGridCellView {
-        let cellId = NSUserInterfaceItemIdentifier("TableRayRowNumberCell")
-        let cell = (tableView.makeView(withIdentifier: cellId, owner: nil) as? TableRayGridCellView)
-            ?? {
-                let view = TableRayGridCellView()
-                view.identifier = cellId
-                view.label.font = SemanticTokens.gridRowNumberNSFont
-                view.label.textColor = .tertiaryLabelColor
-                view.label.alignment = .right
-                return view
-            }()
-        let rowNum = String(parent.pageOffset + UInt64(row) + 1)
-        let isDeleted = parent.editDraft?.deletedRowIndices.contains(row) ?? false
-        let isConflict = parent.editDraft?.conflictDeletedRows.contains(row) ?? false
-        if isConflict {
-            cell.label.stringValue = "! \(rowNum)"
-            cell.applyDraftBadge(.conflict)
-        } else if isDeleted {
-            cell.label.stringValue = "− \(rowNum)"
-            cell.applyDraftBadge(.deleted)
-        } else {
-            cell.label.stringValue = rowNum
-            cell.applyDraftBadge(nil)
+    private func refreshRowCellsInPlace(
+        in tableView: NSTableView,
+        gridRow: Int,
+        kind: GridRowKind,
+        excludingTableColumn excludedCol: Int
+    ) {
+        for colIdx in 0 ..< tableView.numberOfColumns where colIdx != excludedCol {
+            guard let cell = tableView.view(atColumn: colIdx, row: gridRow, makeIfNecessary: false)
+                as? TableRayGridCellView
+            else { continue }
+            let tableCol = tableView.tableColumns[colIdx]
+            if tableCol.identifier == GridColumnLayoutHelper.rowNumberColumnIdentifier {
+                configureRowNumberCell(cell, gridRow: gridRow, kind: kind)
+            } else if let ordinal = resolveDataOrdinal(forTableColumnIndex: colIdx) {
+                configureDataCell(cell, gridRow: gridRow, kind: kind, ordinalIdx: ordinal)
+            }
         }
-        cell.setFocusedCellHighlight(false)
-        return cell
     }
 
-    private func updateRowNumberWidthIfNeeded() {
+    func updateRowNumberWidthIfNeeded() {
         guard parent.showRowNumbers,
               let tableView,
               let rowCol = tableView.tableColumn(withIdentifier: GridColumnLayoutHelper.rowNumberColumnIdentifier)
         else { return }
-        rowCol.width = GridColumnLayoutHelper.rowNumberColumnWidth(
-            pageOffset: parent.pageOffset,
-            rowCount: parent.rows.count
+        rowCol.width = max(
+            48,
+            GridColumnLayoutHelper.rowNumberColumnWidth(
+                pageOffset: parent.pageOffset,
+                rowCount: max(totalRowCount, 1)
+            )
         )
     }
 
-    private func handleCellClick(row: Int, tableColIdx: Int) {
+    func handleCellClick(row: Int, tableColIdx: Int) {
         guard let ordinal = resolveDataOrdinal(forTableColumnIndex: tableColIdx) else { return }
+        if let session = activeInlineSession, session.gridRow != row || session.columnOrdinal != ordinal {
+            finishActiveInlineEdit(commit: true)
+        }
         parent.onSelectCell(row, ordinal)
     }
 
-    private func resolveDataOrdinal(forTableColumnIndex tableColIdx: Int) -> Int? {
+    func resolveDataOrdinal(forTableColumnIndex tableColIdx: Int) -> Int? {
         guard tableColIdx >= 0 else { return nil }
         let offset = parent.showRowNumbers ? tableColIdx - 1 : tableColIdx
         guard offset >= 0, offset < visibleDataColumns.count else { return nil }
         return Int(visibleDataColumns[offset].ordinal)
     }
 
-    private func targetRowAndOrdinal() -> (Int, Int)? {
+    func tableColumnIndex(forDataOrdinal ordinal: Int) -> Int? {
+        guard let visIdx = visibleDataColumns.firstIndex(where: { Int($0.ordinal) == ordinal }) else {
+            return nil
+        }
+        return parent.showRowNumbers ? visIdx + 1 : visIdx
+    }
+
+    func targetRowAndOrdinal() -> (Int, Int)? {
         guard let tableView else { return nil }
         let row = tableView.clickedRow >= 0 ? tableView.clickedRow : tableView.selectedRow
-        guard row >= 0, row < parent.rows.count else { return nil }
+        guard row >= 0, row < totalRowCount else { return nil }
         let ordinal = resolveDataOrdinal(forTableColumnIndex: tableView.clickedColumn)
             ?? parent.selectedColumnIndex
         return (row, ordinal)
-    }
-
-    private func triggerCopyCurrentCell() {
-        guard let row = parent.selectedRowIndex, row >= 0, row < parent.rows.count else { return }
-        let ordinal = parent.selectedColumnIndex
-        if let onCopyCell = parent.onCopyCell {
-            onCopyCell(row, ordinal)
-        } else if ordinal < parent.rows[row].values.count {
-            let raw = LosslessClipboardFormatter.rawCopyString(for: parent.rows[row].values[ordinal])
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(raw, forType: .string)
-        }
-    }
-
-    private func makeMenuItem(_ title: String, action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        return item
-    }
-
-    @objc private func contextCopyCell() {
-        guard let (row, ordinal) = targetRowAndOrdinal() else { return }
-        if let onCopyCell = parent.onCopyCell {
-            onCopyCell(row, ordinal)
-        } else if ordinal < parent.rows[row].values.count {
-            let raw = LosslessClipboardFormatter.rawCopyString(for: parent.rows[row].values[ordinal])
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(raw, forType: .string)
-        }
-    }
-
-    @objc private func contextCopyRowJson() {
-        guard let (row, _) = targetRowAndOrdinal() else { return }
-        if let onCopyRowAsJson = parent.onCopyRowAsJson {
-            onCopyRowAsJson(row)
-        } else {
-            let json = GridColumnLayoutHelper.rowAsPrettyJson(
-                columns: parent.columns,
-                row: parent.rows[row]
-            )
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(json, forType: .string)
-        }
-    }
-
-    @objc private func contextInspectRow() {
-        guard let (row, ordinal) = targetRowAndOrdinal() else { return }
-        parent.onSelectCell(row, ordinal)
-        parent.onSpacePressed()
-    }
-
-    @objc private func contextFilterByCell() {
-        guard let (row, ordinal) = targetRowAndOrdinal(),
-              let colMeta = parent.columns.first(where: { Int($0.ordinal) == ordinal }),
-              ordinal < parent.rows[row].values.count
-        else { return }
-        parent.onFilterByCellValue?(colMeta.name, parent.rows[row].values[ordinal])
-    }
-
-    @objc private func contextEditCell() {
-        if let (row, ordinal) = targetRowAndOrdinal() { parent.onEditCell?(row, ordinal) }
-    }
-
-    @objc private func contextSetNull() {
-        if let (row, ordinal) = targetRowAndOrdinal() { parent.onSetNullCell?(row, ordinal) }
-    }
-
-    @objc private func contextSetEmpty() {
-        if let (row, ordinal) = targetRowAndOrdinal() { parent.onSetEmptyCell?(row, ordinal) }
-    }
-
-    @objc private func contextRevertCell() {
-        if let (row, ordinal) = targetRowAndOrdinal() { parent.onRevertCell?(row, ordinal) }
-    }
-
-    @objc private func contextToggleDeleteRow() {
-        if let (row, _) = targetRowAndOrdinal() { parent.onToggleDeleteRow?(row) }
     }
 }

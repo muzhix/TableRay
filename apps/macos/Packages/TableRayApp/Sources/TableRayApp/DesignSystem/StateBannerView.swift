@@ -3,10 +3,19 @@ import SwiftUI
 /// Honest state view covering empty table, permission denied, disconnected, and refresh-overlay banners.
 public struct StateBannerView: View {
     public let state: GridDisplayState
+    public let primaryActionTitle: String?
+    public let onPrimaryAction: (() -> Void)?
     public let onRetry: () -> Void
 
-    public init(state: GridDisplayState, onRetry: @escaping () -> Void) {
+    public init(
+        state: GridDisplayState,
+        primaryActionTitle: String? = nil,
+        onPrimaryAction: (() -> Void)? = nil,
+        onRetry: @escaping () -> Void
+    ) {
         self.state = state
+        self.primaryActionTitle = primaryActionTitle
+        self.onPrimaryAction = onPrimaryAction
         self.onRetry = onRetry
     }
 
@@ -78,8 +87,14 @@ public struct StateBannerView: View {
                 .foregroundStyle(SemanticTokens.secondaryText)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
-            Button(actionTitle, action: onRetry)
-                .buttonStyle(.bordered)
+            HStack(spacing: SemanticTokens.spacingSM) {
+                if let primaryActionTitle, let onPrimaryAction, case .empty = state {
+                    Button(primaryActionTitle, action: onPrimaryAction)
+                        .buttonStyle(.borderedProminent)
+                }
+                Button(actionTitle, action: onRetry)
+                    .buttonStyle(.bordered)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(32)

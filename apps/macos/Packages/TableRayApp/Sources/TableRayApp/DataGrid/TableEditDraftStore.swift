@@ -1,5 +1,13 @@
 import Foundation
 
+/// Unified row identity inside `NSTableView` mapping existing DB rows and local staged insert rows.
+public enum GridRowKind: Equatable, Sendable {
+    /// Baseline row loaded from the database (`rows[index]`).
+    case existing(Int)
+    /// Local memory-only staged insert row (`editDraft.insertedRows[index]`).
+    case inserted(Int)
+}
+
 /// Coordinate key for `O(1)` cell-level draft lookup inside `NSTableView` (`ADR-0009`).
 public struct CellDraftKey: Hashable, Sendable {
     public let rowIndex: Int
@@ -14,13 +22,16 @@ public struct CellDraftKey: Hashable, Sendable {
 /// Visual tri-modal badge kind for a grid cell or row (`DESIGN.md §3.1`).
 public enum DraftCellBadgeKind: Sendable, Equatable {
     case added
+    case addedEdited
+    case requiredMissing
     case modified
     case deleted
     case conflict
 
     public var symbolText: String {
         switch self {
-        case .added: "+"
+        case .added, .addedEdited: "+"
+        case .requiredMissing: "!"
         case .modified: "•"
         case .deleted: "−"
         case .conflict: "!"
@@ -28,16 +39,36 @@ public enum DraftCellBadgeKind: Sendable, Equatable {
     }
 }
 
+/// Missing required cell location returned by pre-review validation on staged insert rows.
+public struct MissingRequiredInsertCell: Sendable, Equatable {
+    public let insertedIndex: Int
+    public let clientRowKey: String
+    public let column: AppColumnEditInfo
+}
+
+/// Result of duplicating a row into a staged insert draft.
+public struct DuplicateRowResult: Sendable, Equatable {
+    public let clientRowKey: String
+    public let skippedUnloadedColumns: [String]
+}
+
 /// Local memory-only staged insert row.
+/// Non-null columns without defaults start as `nil` in `cells` (rendered as `必填`) instead of `.emptyString`.
 public struct InsertedRowDraft: Identifiable, Sendable, Equatable {
     public let clientRowKey: String
     public var cells: [UInt32: AppTypedValue]
+    public var explicitlyEditedOrdinals: Set<UInt32>
 
     public var id: String { clientRowKey }
 
-    public init(clientRowKey: String = "ins_\(UUID().uuidString.prefix(8))", cells: [UInt32: AppTypedValue] = [:]) {
+    public init(
+        clientRowKey: String = "ins_\(UUID().uuidString.prefix(8))",
+        cells: [UInt32: AppTypedValue] = [:],
+        explicitlyEditedOrdinals: Set<UInt32> = []
+    ) {
         self.clientRowKey = clientRowKey
         self.cells = cells
+        self.explicitlyEditedOrdinals = explicitlyEditedOrdinals
     }
 }
 
@@ -55,6 +86,7 @@ public struct TableEditDraft: Sendable, Equatable {
     public var insertedRows: [InsertedRowDraft] = []
     public var conflictCells: Set<CellDraftKey> = []
     public var conflictDeletedRows: Set<Int> = []
+    public var highlightedMissingCell: CellDraftKey?
     public private(set) var undoStack: [TableEditDraftSnapshot] = []
 
     public init() {}
@@ -67,13 +99,17 @@ public struct TableEditDraft: Sendable, Equatable {
         Set(updatedCells.keys.map(\.rowIndex)).union(deletedRowIndices)
     }
 
+    public var updatedExistingRowCount: Int {
+        Set(updatedCells.keys.map(\.rowIndex)).subtracting(deletedRowIndices).count
+    }
+
     public var affectedRowCount: Int {
         modifiedExistingRowIndices.count + insertedRows.count
     }
 
     public var changedCellCount: Int {
         updatedCells.count
-            + insertedRows.reduce(0) { $0 + $1.cells.count }
+            + insertedRows.reduce(0) { $0 + $1.explicitlyEditedOrdinals.count }
     }
 
     public var canUndo: Bool {
@@ -81,7 +117,31 @@ public struct TableEditDraft: Sendable, Equatable {
     }
 
     public var summaryText: String {
-        "已修改 \(affectedRowCount) 行（\(changedCellCount) 字段），尚未写入"
+        var parts: [String] = []
+        if !insertedRows.isEmpty {
+            parts.append("新增 \(insertedRows.count) 行")
+        }
+        if updatedExistingRowCount > 0 {
+            parts.append("修改 \(updatedExistingRowCount) 行")
+        }
+        if !deletedRowIndices.isEmpty {
+            parts.append("删除 \(deletedRowIndices.count) 行")
+        }
+        if parts.isEmpty {
+            return "无本地暂存修改"
+        }
+        let detail = changedCellCount > 0 ? "（\(changedCellCount) 字段）" : ""
+        return "已暂存：\(parts.joined(separator: " · "))\(detail)，尚未写入"
+    }
+
+    public func rowKind(forGridRow gridRow: Int, existingRowCount: Int) -> GridRowKind? {
+        guard gridRow >= 0 else { return nil }
+        if gridRow < existingRowCount {
+            return .existing(gridRow)
+        }
+        let insIdx = gridRow - existingRowCount
+        guard insIdx >= 0, insIdx < insertedRows.count else { return nil }
+        return .inserted(insIdx)
     }
 
     public func effectiveValue(
@@ -115,6 +175,7 @@ public struct TableEditDraft: Sendable, Equatable {
         pushUndoSnapshot()
         let key = CellDraftKey(rowIndex: rowIndex, columnOrdinal: columnOrdinal)
         conflictCells.remove(key)
+        highlightedMissingCell = nil
         if newValue == baseline {
             updatedCells.removeValue(forKey: key)
         } else {
@@ -140,40 +201,6 @@ public struct TableEditDraft: Sendable, Equatable {
         }
     }
 
-    @discardableResult
-    public mutating func appendInsertedRow(columns: [AppColumnEditInfo]) -> String {
-        pushUndoSnapshot()
-        var initialCells: [UInt32: AppTypedValue] = [:]
-        for col in columns {
-            if col.isGenerated || col.hasDefault || col.isAutoIncrementOrIdentity {
-                initialCells[col.meta.ordinal] = .dbDefault
-            } else if col.meta.nullable {
-                initialCells[col.meta.ordinal] = .null
-            } else {
-                initialCells[col.meta.ordinal] = .emptyString
-            }
-        }
-        let draft = InsertedRowDraft(cells: initialCells)
-        insertedRows.append(draft)
-        return draft.clientRowKey
-    }
-
-    public mutating func updateInsertedCell(
-        clientRowKey: String,
-        columnOrdinal: UInt32,
-        value: AppTypedValue
-    ) {
-        guard let idx = insertedRows.firstIndex(where: { $0.clientRowKey == clientRowKey }) else { return }
-        pushUndoSnapshot()
-        insertedRows[idx].cells[columnOrdinal] = value
-    }
-
-    public mutating func removeInsertedRow(clientRowKey: String) {
-        guard let idx = insertedRows.firstIndex(where: { $0.clientRowKey == clientRowKey }) else { return }
-        pushUndoSnapshot()
-        insertedRows.remove(at: idx)
-    }
-
     public mutating func undoLast() {
         guard let prev = undoStack.popLast() else { return }
         updatedCells = prev.updatedCells
@@ -181,6 +208,7 @@ public struct TableEditDraft: Sendable, Equatable {
         insertedRows = prev.insertedRows
         conflictCells.removeAll()
         conflictDeletedRows.removeAll()
+        highlightedMissingCell = nil
     }
 
     public mutating func clearAll() {
@@ -189,10 +217,11 @@ public struct TableEditDraft: Sendable, Equatable {
         insertedRows.removeAll()
         conflictCells.removeAll()
         conflictDeletedRows.removeAll()
+        highlightedMissingCell = nil
         undoStack.removeAll()
     }
 
-    private mutating func pushUndoSnapshot() {
+    mutating func pushUndoSnapshot() {
         undoStack.append(
             TableEditDraftSnapshot(
                 updatedCells: updatedCells,
@@ -202,118 +231,6 @@ public struct TableEditDraft: Sendable, Equatable {
         )
         if undoStack.count > 100 {
             undoStack.removeFirst(undoStack.count - 100)
-        }
-    }
-}
-
-public extension TableEditDraft {
-    /// Converts staged memory edits into an `AppEditDraftSubmission` carrying all loaded
-    /// non-generated baseline cells for ADR-0001 whole-row concurrency verification.
-    func buildSubmission(
-        target: AppObjectIdentity,
-        capability: AppTableEditCapability,
-        columns: [AppColumnMeta],
-        rows: [AppTypedRow],
-        loadedFullValues: [String: AppTypedValue]
-    ) -> AppEditDraftSubmission {
-        let ctx = SubmissionContext(
-            target: target,
-            capability: capability,
-            columns: columns,
-            rows: rows,
-            loadedFullValues: loadedFullValues
-        )
-        return AppEditDraftSubmission(
-            target: target,
-            baseSchemaDigest: capability.schemaDigest,
-            inserts: buildInsertDrafts(capability: capability),
-            updates: buildUpdateDrafts(ctx: ctx),
-            deletes: buildDeleteDrafts(ctx: ctx)
-        )
-    }
-
-    private struct SubmissionContext {
-        let target: AppObjectIdentity
-        let capability: AppTableEditCapability
-        let columns: [AppColumnMeta]
-        let rows: [AppTypedRow]
-        let loadedFullValues: [String: AppTypedValue]
-        var generatedSet: Set<String> {
-            Set(capability.columns.filter(\.isGenerated).map(\.meta.name))
-        }
-    }
-
-    private func buildInsertDrafts(capability: AppTableEditCapability) -> [AppRowInsertDraft] {
-        insertedRows.map { row in
-            let named = capability.columns.compactMap { colInfo -> AppNamedTypedValue? in
-                guard !colInfo.isGenerated else { return nil }
-                return AppNamedTypedValue(
-                    columnName: colInfo.meta.name,
-                    value: row.cells[colInfo.meta.ordinal] ?? .dbDefault
-                )
-            }
-            return AppRowInsertDraft(clientRowKey: row.clientRowKey, cells: named)
-        }
-    }
-
-    private func buildUpdateDrafts(ctx: SubmissionContext) -> [AppRowUpdateDraft] {
-        let colByOrdinal = Dictionary(uniqueKeysWithValues: ctx.columns.map { (Int($0.ordinal), $0) })
-        let updatedRowIndices = Set(updatedCells.keys.map(\.rowIndex))
-            .subtracting(deletedRowIndices)
-            .sorted()
-        return updatedRowIndices.compactMap { rowIdx in
-            guard rowIdx >= 0, rowIdx < ctx.rows.count,
-                  let rowId = buildRowIdentity(ctx: ctx, row: ctx.rows[rowIdx])
-            else { return nil }
-            let baselines = collectLoadedBaselineCells(ctx: ctx, rowIndex: rowIdx)
-            let changed: [AppNamedTypedValue] = updatedCells
-                .filter { $0.key.rowIndex == rowIdx }
-                .sorted { $0.key.columnOrdinal < $1.key.columnOrdinal }
-                .compactMap { entry in
-                    guard let col = colByOrdinal[entry.key.columnOrdinal] else { return nil }
-                    return AppNamedTypedValue(columnName: col.name, value: entry.value)
-                }
-            return AppRowUpdateDraft(
-                rowIdentity: rowId,
-                loadedOriginalCells: baselines,
-                changedCells: changed
-            )
-        }
-    }
-
-    private func buildDeleteDrafts(ctx: SubmissionContext) -> [AppRowDeleteDraft] {
-        deletedRowIndices.sorted().compactMap { rowIdx in
-            guard rowIdx >= 0, rowIdx < ctx.rows.count,
-                  let rowId = buildRowIdentity(ctx: ctx, row: ctx.rows[rowIdx])
-            else { return nil }
-            return AppRowDeleteDraft(
-                rowIdentity: rowId,
-                loadedOriginalCells: collectLoadedBaselineCells(ctx: ctx, rowIndex: rowIdx)
-            )
-        }
-    }
-
-    private func buildRowIdentity(ctx: SubmissionContext, row: AppTypedRow) -> AppRowIdentity? {
-        guard !ctx.capability.primaryKeyColumns.isEmpty else { return nil }
-        var pkValues: [AppNamedTypedValue] = []
-        for pkName in ctx.capability.primaryKeyColumns {
-            guard let col = ctx.columns.first(where: { $0.name == pkName }),
-                  Int(col.ordinal) < row.values.count
-            else { return nil }
-            pkValues.append(AppNamedTypedValue(columnName: pkName, value: row.values[Int(col.ordinal)]))
-        }
-        return AppRowIdentity(target: ctx.target, pkValues: pkValues)
-    }
-
-    private func collectLoadedBaselineCells(ctx: SubmissionContext, rowIndex: Int) -> [AppNamedTypedValue] {
-        let generated = ctx.generatedSet
-        let row = ctx.rows[rowIndex]
-        return ctx.columns.compactMap { col in
-            guard !generated.contains(col.name) else { return nil }
-            let cacheKey = "\(rowIndex):\(col.ordinal)"
-            let raw = ctx.loadedFullValues[cacheKey]
-                ?? (Int(col.ordinal) < row.values.count ? row.values[Int(col.ordinal)] : .null)
-            return AppNamedTypedValue(columnName: col.name, value: raw)
         }
     }
 }

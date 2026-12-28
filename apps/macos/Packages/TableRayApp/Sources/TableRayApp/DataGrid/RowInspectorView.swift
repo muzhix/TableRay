@@ -5,33 +5,42 @@ import SwiftUI
 /// Supports both live connected tables/SQL results and the offline synthetic demo store.
 public struct GenericRowInspectorView: View {
     public let rowNumber: UInt64?
+    public let customRowBadge: String?
     public let columns: [AppColumnMeta]
     public let row: AppTypedRow?
+    public let missingRequiredOrdinals: Set<UInt32>
     public let loadedFullValues: [String: AppTypedValue]
     public let rowCachePrefix: String
     public let loadingFullCellKey: String?
     public let onLoadFullValue: (AppColumnMeta) async -> AppTypedValue?
+    public let onEditColumn: ((AppColumnMeta) -> Void)?
     public let onDismiss: () -> Void
 
     @State private var searchText = ""
 
     public init(
         rowNumber: UInt64?,
+        customRowBadge: String? = nil,
         columns: [AppColumnMeta],
         row: AppTypedRow?,
+        missingRequiredOrdinals: Set<UInt32> = [],
         loadedFullValues: [String: AppTypedValue] = [:],
         rowCachePrefix: String = "0",
         loadingFullCellKey: String? = nil,
         onLoadFullValue: @escaping (AppColumnMeta) async -> AppTypedValue?,
+        onEditColumn: ((AppColumnMeta) -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.rowNumber = rowNumber
+        self.customRowBadge = customRowBadge
         self.columns = columns
         self.row = row
+        self.missingRequiredOrdinals = missingRequiredOrdinals
         self.loadedFullValues = loadedFullValues
         self.rowCachePrefix = rowCachePrefix
         self.loadingFullCellKey = loadingFullCellKey
         self.onLoadFullValue = onLoadFullValue
+        self.onEditColumn = onEditColumn
         self.onDismiss = onDismiss
     }
 
@@ -52,7 +61,11 @@ public struct GenericRowInspectorView: View {
             Text("整行检查器")
                 .font(.system(size: 12.5, weight: .semibold))
             Spacer()
-            if let rowNumber {
+            if let customRowBadge {
+                Text(verbatim: customRowBadge)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(SemanticTokens.successAccent)
+            } else if let rowNumber {
                 Text(verbatim: "第 \(String(rowNumber)) 行")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(SemanticTokens.secondaryText)
@@ -147,6 +160,13 @@ public struct GenericRowInspectorView: View {
                     .foregroundStyle(SemanticTokens.tertiaryText)
                     .lineLimit(1)
                 Spacer()
+                if let onEditColumn {
+                    Button("编辑") {
+                        onEditColumn(column)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                }
                 Button("复制") {
                     Task {
                         let valueToCopy = await onLoadFullValue(column) ?? resolvedValue
@@ -187,6 +207,14 @@ public struct GenericRowInspectorView: View {
                 .disabled(isLoading)
                 .controlSize(.small)
             }
+        } else if missingRequiredOrdinals.contains(column.ordinal) {
+            Text("必填（尚未填写）")
+                .font(.caption.italic())
+                .foregroundStyle(SemanticTokens.warningAccent)
+        } else if resolvedValue == .dbDefault {
+            Text("DEFAULT")
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(SemanticTokens.tertiaryText)
         } else if resolvedValue == .null {
             Text("NULL")
                 .font(.system(size: 11.5, design: .monospaced))
@@ -245,27 +273,75 @@ struct ConnectedRowInspectorView: View {
         switch controller.activeTab {
         case let .table(state):
             let rowIdx = state.selectedRowIndex
-            let selectedRow: AppTypedRow? = if let idx = rowIdx, idx < state.rows.count {
-                state.rows[idx]
-            } else {
-                nil
+            let kind = rowIdx.flatMap { state.editDraft.rowKind(forGridRow: $0, existingRowCount: state.rows.count) }
+            switch kind {
+            case let .existing(existingIdx):
+                GenericRowInspectorView(
+                    rowNumber: state.pageOffset + UInt64(existingIdx + 1),
+                    columns: state.columns,
+                    row: state.rows[existingIdx],
+                    loadedFullValues: state.loadedFullValues,
+                    rowCachePrefix: String(existingIdx),
+                    onLoadFullValue: { col in
+                        await controller.fetchFullCellValue(
+                            tabId: "table:\(state.id)",
+                            rowIndex: existingIdx,
+                            column: col
+                        )
+                    },
+                    onEditColumn: state.editCapability?.editable == true
+                        ? { col in
+                            Task {
+                                await controller.openCellEditor(
+                                    tabId: "table:\(state.id)",
+                                    rowIndex: existingIdx,
+                                    columnOrdinal: Int(col.ordinal)
+                                )
+                            }
+                        }
+                        : nil,
+                    onDismiss: { controller.isInspectorOpen = false }
+                )
+            case let .inserted(insIdx):
+                let insRow = state.editDraft.insertedRows[insIdx]
+                let missingOrds = Set(
+                    state.columns.map(\.ordinal).filter { insRow.cells[$0] == nil }
+                )
+                let syntheticRow = AppTypedRow(
+                    values: state.columns.map { col in
+                        insRow.cells[col.ordinal] ?? .dbDefault
+                    }
+                )
+                let gridRow = state.rows.count + insIdx
+                GenericRowInspectorView(
+                    rowNumber: nil,
+                    customRowBadge: "待新增行 +\(insIdx + 1)（未写入）",
+                    columns: state.columns,
+                    row: syntheticRow,
+                    missingRequiredOrdinals: missingOrds,
+                    onLoadFullValue: { _ in nil },
+                    onEditColumn: state.editCapability?.editable == true
+                        ? { col in
+                            Task {
+                                await controller.openCellEditor(
+                                    tabId: "table:\(state.id)",
+                                    rowIndex: gridRow,
+                                    columnOrdinal: Int(col.ordinal)
+                                )
+                            }
+                        }
+                        : nil,
+                    onDismiss: { controller.isInspectorOpen = false }
+                )
+            case nil:
+                GenericRowInspectorView(
+                    rowNumber: nil,
+                    columns: state.columns,
+                    row: nil,
+                    onLoadFullValue: { _ in nil },
+                    onDismiss: { controller.isInspectorOpen = false }
+                )
             }
-            GenericRowInspectorView(
-                rowNumber: rowIdx.map { state.pageOffset + UInt64($0 + 1) },
-                columns: state.columns,
-                row: selectedRow,
-                loadedFullValues: state.loadedFullValues,
-                rowCachePrefix: rowIdx.map(String.init) ?? "0",
-                onLoadFullValue: { col in
-                    guard let idx = rowIdx else { return nil }
-                    return await controller.fetchFullCellValue(
-                        tabId: "table:\(state.id)",
-                        rowIndex: idx,
-                        column: col
-                    )
-                },
-                onDismiss: { controller.isInspectorOpen = false }
-            )
         case let .sql(state):
             let activeSet = state.lastReport?.resultSets.first { $0.resultSetIndex == state.activeResultSetIndex }
                 ?? state.lastReport?.resultSets.first

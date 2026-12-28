@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Progressive M3 draft banners and staged insert-row tray rendered inside `PaginatedTableTabView`.
+/// Progressive M3 draft banners rendered inside `PaginatedTableTabView`.
+/// Staged insert rows now render natively inside the main data grid (`docs/inline-insert-row-design.md`).
 struct TableCommittedReadbackFailedBanner: View {
     let detail: String
     let onRetryRefresh: () -> Void
@@ -24,6 +25,7 @@ struct TableCommittedReadbackFailedBanner: View {
 struct TableStagedEditDraftBanner: View {
     let state: TableTabDocumentState
     let onAppendInsertRow: () -> Void
+    let onLocateInsertedRow: (() -> Void)?
     let onUndo: () -> Void
     let onDiscardAll: () -> Void
     let onOpenReview: () -> Void
@@ -35,6 +37,10 @@ struct TableStagedEditDraftBanner: View {
             Text(state.editDraft.summaryText)
                 .font(.caption.weight(.semibold))
             Spacer()
+            if !state.editDraft.insertedRows.isEmpty, let onLocateInsertedRow {
+                Button("定位新行", action: onLocateInsertedRow)
+                    .controlSize(.small)
+            }
             if state.editCapability?.editable == true {
                 Button("+ 新增行", action: onAppendInsertRow)
                     .controlSize(.small)
@@ -51,63 +57,5 @@ struct TableStagedEditDraftBanner: View {
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 6)
         .background(SemanticTokens.environmentDev.opacity(0.10))
-    }
-}
-
-struct TableStagedInsertedRowsTray: View {
-    let state: TableTabDocumentState
-    let onEditInsertedCell: (String, AppColumnEditInfo, AppTypedValue) -> Void
-    let onRemoveInsertedRow: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("+ 待新增行（\(state.editDraft.insertedRows.count) 行 · 点击字段编辑）")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(SemanticTokens.successAccent)
-            ForEach(state.editDraft.insertedRows) { insRow in
-                insertedRowLine(insRow)
-            }
-        }
-        .padding(.horizontal, SemanticTokens.spacingMD)
-        .padding(.vertical, 6)
-        .background(SemanticTokens.successAccent.opacity(0.08))
-    }
-
-    private func insertedRowLine(_ insRow: InsertedRowDraft) -> some View {
-        HStack(spacing: 6) {
-            Text(verbatim: insRow.clientRowKey)
-                .font(.caption2.monospaced())
-                .foregroundStyle(SemanticTokens.tertiaryText)
-            if let colInfos = state.editCapability?.columns {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(colInfos.filter { !$0.isGenerated }) { colInfo in
-                            let val = insRow.cells[colInfo.meta.ordinal] ?? .dbDefault
-                            let display = TypedValueFormatter.gridDisplay(for: val).text
-                            Button {
-                                onEditInsertedCell(insRow.clientRowKey, colInfo, val)
-                            } label: {
-                                Text(verbatim: "\(colInfo.meta.name)=\(display)")
-                                    .font(.caption2.monospaced())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        SemanticTokens.controlBackground,
-                                        in: RoundedRectangle(cornerRadius: 4)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-            Button {
-                onRemoveInsertedRow(insRow.clientRowKey)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(SemanticTokens.tertiaryText)
-            }
-            .buttonStyle(.plain)
-        }
     }
 }

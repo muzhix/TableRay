@@ -88,6 +88,12 @@ public struct TableBottomFooterView: View {
             .font(SemanticTokens.footerMetricFont)
             .foregroundStyle(SemanticTokens.primaryText)
 
+            if !state.editDraft.insertedRows.isEmpty {
+                Text(verbatim: "+\(state.editDraft.insertedRows.count) 待新增")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(SemanticTokens.successAccent)
+            }
+
             if !state.pkColumns.isEmpty {
                 Text(verbatim: "主键: \(state.pkColumns.joined(separator: ", "))")
                     .font(SemanticTokens.footerLabelFont)
