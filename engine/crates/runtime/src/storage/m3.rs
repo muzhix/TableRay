@@ -1,9 +1,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use tableray_domain::{
     AttentionSummary, ConnectionId, EngineError, ErrorCategory, ExecutionPhase,
-    ExecutionReceiptRecord, KnownEffect, RowChangePlan, TaskJobRecord, TaskKind, TaskProgress,
-    TaskStatus, VerificationExpectedSummary, VerificationItem, VerificationScope,
-    VerificationSourceKind,
+    ExecutionReceiptRecord, KnownEffect, RowChangePlan, SingleTableDdlPlan, TaskJobRecord,
+    TaskKind, TaskProgress, TaskStatus, VerificationExpectedSummary, VerificationItem,
+    VerificationScope, VerificationSourceKind,
 };
 
 use super::{LocalStore, map_verification_row, storage_err, utc_rfc3339_now};
@@ -88,6 +88,75 @@ impl LocalStore {
             )
             .map_err(|e| storage_err(ExecutionPhase::Execute, e.to_string()))?;
             Ok(())
+        })
+    }
+
+    pub fn save_ddl_plan(&self, plan: &SingleTableDdlPlan) -> Result<(), EngineError> {
+        let plan_id = plan.plan_id.clone();
+        let target_json = serde_json::to_string(&plan.target)
+            .map_err(|e| storage_err(ExecutionPhase::Prepare, e.to_string()))?;
+        let risk_summary = serde_json::json!({
+            "schema_v": 1,
+            "base_schema_digest": plan.base_schema_digest,
+            "eligibility": plan.eligibility,
+            "overall_risk": plan.overall_risk,
+            "step_count": plan.steps.len(),
+        });
+        let risk_json = serde_json::to_string(&risk_summary)
+            .map_err(|e| storage_err(ExecutionPhase::Prepare, e.to_string()))?;
+        let steps_json = serde_json::to_string(plan)
+            .map_err(|e| storage_err(ExecutionPhase::Prepare, e.to_string()))?;
+        let base_rev = plan.base_snapshot_revision as i64;
+        let created_at = utc_rfc3339_now();
+
+        self.exec_sync(move |conn| {
+            conn.execute(
+                "INSERT INTO change_plans (
+                    plan_id, plan_kind, target_identity_json, base_snapshot_revision,
+                    plan_status, risk_summary_json, steps_json, created_at
+                 ) VALUES (?1, 'ddl', ?2, ?3, 'prepared', ?4, ?5, ?6)",
+                params![
+                    plan_id,
+                    target_json,
+                    base_rev,
+                    risk_json,
+                    steps_json,
+                    created_at
+                ],
+            )
+            .map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Prepare,
+                    format!("Failed to persist single-table DDL plan: {err}"),
+                )
+            })?;
+            Ok(())
+        })
+    }
+
+    pub fn get_ddl_plan(
+        &self,
+        plan_id: &str,
+    ) -> Result<Option<(SingleTableDdlPlan, String)>, EngineError> {
+        let id = plan_id.to_owned();
+        self.exec_sync(move |conn| {
+            conn.query_row(
+                "SELECT steps_json, plan_status FROM change_plans WHERE plan_id = ?1 AND plan_kind = 'ddl'",
+                params![id],
+                |row| {
+                    let json: String = row.get(0)?;
+                    let status: String = row.get(1)?;
+                    Ok((json, status))
+                },
+            )
+            .optional()
+            .map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?
+            .map(|(json, status)| {
+                let plan: SingleTableDdlPlan = serde_json::from_str(&json)
+                    .map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?;
+                Ok((plan, status))
+            })
+            .transpose()
         })
     }
 

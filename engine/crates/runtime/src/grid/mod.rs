@@ -174,6 +174,27 @@ mod tests {
             let cap = sample_capability(t);
             Box::pin(async move { Ok(cap) })
         }
+        fn capture_table_schema_snapshot<'a>(
+            &'a mut self,
+            _t: &'a ObjectIdentity,
+        ) -> BoxFuture<'a, Result<tableray_domain::TableSchemaSnapshot, EngineError>> {
+            Box::pin(async {
+                Err(EngineError::new(
+                    ErrorCategory::Internal,
+                    ExecutionPhase::Execute,
+                    KnownEffect::None,
+                    false,
+                    "mock schema snapshot not implemented",
+                    "n/a",
+                ))
+            })
+        }
+        fn execute_ddl_step<'a>(
+            &'a mut self,
+            _sql: &'a str,
+        ) -> BoxFuture<'a, Result<(), EngineError>> {
+            Box::pin(async { Ok(()) })
+        }
         fn browse_table<'a>(
             &'a mut self,
             _s: &'a BrowseSpec,

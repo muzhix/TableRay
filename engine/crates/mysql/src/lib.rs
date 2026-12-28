@@ -5,6 +5,7 @@
 pub(crate) mod apply;
 pub(crate) mod decode;
 pub(crate) mod metadata;
+pub(crate) mod schema;
 pub(crate) mod session;
 
 use std::sync::Arc;

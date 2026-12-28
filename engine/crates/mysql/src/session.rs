@@ -11,8 +11,8 @@ use tableray_domain::{
     EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
     NamedTypedValue, ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile,
     SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
-    SqlStatementSpan, StreamFinishSummary, TableEditCapability, TableKeyInfo, TlsPolicy,
-    TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
+    SqlStatementSpan, StreamFinishSummary, TableEditCapability, TableKeyInfo, TableSchemaSnapshot,
+    TlsPolicy, TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
 };
 use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
 
@@ -519,6 +519,19 @@ impl DriverSession for MySqlSession {
             )
             .await
         })
+    }
+
+    fn capture_table_schema_snapshot<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<TableSchemaSnapshot, EngineError>> {
+        Box::pin(async move {
+            crate::schema::capture_table_schema_snapshot(&mut self.conn, target).await
+        })
+    }
+
+    fn execute_ddl_step<'a>(&'a mut self, sql: &'a str) -> BoxFuture<'a, Result<(), EngineError>> {
+        Box::pin(async move { crate::schema::execute_ddl_step(&mut self.conn, sql).await })
     }
 
     fn browse_table<'a>(

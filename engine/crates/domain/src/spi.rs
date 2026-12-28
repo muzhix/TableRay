@@ -9,7 +9,8 @@ use crate::{
     DatabaseEntry, Dialect, DriverDescriptor, EngineError, EphemeralCredential, ErrorCategory,
     ExecutionPhase, KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary,
     SafetyProfile, SchemaNamespaceEntry, SessionGeneration, SessionPurpose, SqlStatementSpan,
-    TableEditCapability, TableKeyInfo, TlsPolicy, TransactionState, TypedBatch, TypedValue,
+    TableEditCapability, TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState,
+    TypedBatch, TypedValue,
 };
 
 /// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
@@ -156,6 +157,17 @@ pub trait DriverSession: Send {
         &'a mut self,
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableEditCapability, EngineError>>;
+
+    /// Captures a complete single-table `TableSchemaSnapshot` (exact dialect DDL types, indexes,
+    /// foreign keys, check constraints, triggers, and raw DDL; `blueprint.md §7.1`).
+    fn capture_table_schema_snapshot<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<TableSchemaSnapshot, EngineError>>;
+
+    /// Executes a single approved whitelist DDL statement on an `Apply` session.
+    /// Transport disconnect before explicit acknowledgement MUST return `ErrorCategory::UnknownCommit`.
+    fn execute_ddl_step<'a>(&'a mut self, sql: &'a str) -> BoxFuture<'a, Result<(), EngineError>>;
 
     /// Executes a parameterized, stable-key paginated table browse query (`BrowseSpec`).
     fn browse_table<'a>(

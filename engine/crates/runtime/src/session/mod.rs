@@ -95,6 +95,10 @@ enum SessionCommand {
         target: ObjectIdentity,
         reply: oneshot::Sender<Result<TableEditCapability, EngineError>>,
     },
+    CaptureTableSchemaSnapshot {
+        target: ObjectIdentity,
+        reply: oneshot::Sender<Result<tableray_domain::TableSchemaSnapshot, EngineError>>,
+    },
     BrowseTable {
         spec: BrowseSpec,
         reply: oneshot::Sender<Result<BrowsePageResult, EngineError>>,
@@ -533,6 +537,23 @@ impl SessionRegistry {
         reply_rx.await.map_err(|_| dropped_reply_err())?
     }
 
+    pub async fn capture_table_schema_snapshot(
+        &self,
+        session_id: u64,
+        target: ObjectIdentity,
+    ) -> Result<tableray_domain::TableSchemaSnapshot, EngineError> {
+        let slot = self.require_slot(session_id)?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        slot.cmd_tx
+            .send(SessionCommand::CaptureTableSchemaSnapshot {
+                target,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| closed_session_err())?;
+        reply_rx.await.map_err(|_| dropped_reply_err())?
+    }
+
     pub async fn browse_table(
         &self,
         session_id: u64,
@@ -938,6 +959,22 @@ async fn run_session_actor(
                 .await
                 {
                     Ok(sess) => sess.describe_table_edit_capability(&target).await,
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(res);
+            }
+            SessionCommand::CaptureTableSchemaSnapshot { target, reply } => {
+                let res = match ensure_connected_for_database(
+                    &driver,
+                    &mut connect_template,
+                    &mut physical,
+                    &current_gen,
+                    disconnected_tx_lost,
+                    &target.database,
+                )
+                .await
+                {
+                    Ok(sess) => sess.capture_table_schema_snapshot(&target).await,
                     Err(err) => Err(err),
                 };
                 let _ = reply.send(res);
@@ -1540,6 +1577,29 @@ mod tests {
                     columns: vec![col],
                 })
             })
+        }
+
+        fn capture_table_schema_snapshot<'a>(
+            &'a mut self,
+            _target: &'a ObjectIdentity,
+        ) -> BoxFuture<'a, Result<tableray_domain::TableSchemaSnapshot, EngineError>> {
+            Box::pin(async {
+                Err(EngineError::new(
+                    ErrorCategory::Internal,
+                    ExecutionPhase::Execute,
+                    KnownEffect::None,
+                    false,
+                    "mock schema snapshot not implemented",
+                    "n/a",
+                ))
+            })
+        }
+
+        fn execute_ddl_step<'a>(
+            &'a mut self,
+            _sql: &'a str,
+        ) -> BoxFuture<'a, Result<(), EngineError>> {
+            Box::pin(async { Ok(()) })
         }
 
         fn browse_table<'a>(

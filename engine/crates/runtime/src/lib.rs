@@ -6,6 +6,7 @@
 pub(crate) mod connection;
 pub(crate) mod grid;
 pub(crate) mod query;
+pub(crate) mod schema;
 pub(crate) mod session;
 pub(crate) mod storage;
 pub(crate) mod synthetic_stream;
@@ -21,13 +22,14 @@ use std::time::Duration;
 use tableray_domain::{
     AttentionSummary, BatchLimits, BrowsePageResult, BrowseSpec, CapabilityMatrix, ConnectionId,
     ConnectionProfile, ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver,
-    DatabaseEntry, Dialect, DriverDescriptor, EditDraftSubmission, EngineError,
+    DatabaseEntry, DdlApplyOutcome, Dialect, DriverDescriptor, EditDraftSubmission, EngineError,
     EphemeralCredential, ErrorCategory, ExecScope, ExecutionPhase, ExecutionReceiptRecord,
     ExportFormat, ExportOutcome, ExportPreviewSample, ExportSpec, KnownEffect,
     MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowApplyOutcome, RowChangePlan,
-    RowIdentity, RunEvent, SchemaNamespaceEntry, SessionConnectRequest, TableEditCapability,
-    TableKeyInfo, TaskJobRecord, TransactionState, TypedBatch, TypedValue, VerificationItem,
-    VerificationProbeResult, WriteApproval, split_sql_statements,
+    RowIdentity, RunEvent, SchemaNamespaceEntry, SessionConnectRequest, SingleTableDdlPlan,
+    TableEditCapability, TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot, TaskJobRecord,
+    TransactionState, TypedBatch, TypedValue, VerificationItem, VerificationProbeResult,
+    WriteApproval, split_sql_statements,
 };
 
 use crate::query::RunRegistry;
@@ -428,6 +430,98 @@ impl CoreEngineFacade {
         self.sessions
             .describe_table_edit_capability(session_id, target)
             .await
+    }
+
+    // --- Schema Snapshot, Index Inspection & Controlled Single-Table DDL (T04) ---
+
+    pub async fn capture_table_schema_snapshot(
+        &self,
+        session_id: u64,
+        target: ObjectIdentity,
+    ) -> Result<TableSchemaSnapshot, EngineError> {
+        self.sessions
+            .capture_table_schema_snapshot(session_id, target)
+            .await
+    }
+
+    /// Statelessly previews a `SingleTableDdlPlan` (SQL, risk, whitelist eligibility) without persisting.
+    pub fn preview_single_table_ddl_plan(
+        &self,
+        draft: &TableSchemaDraft,
+    ) -> Result<SingleTableDdlPlan, EngineError> {
+        let safety_profile = self
+            .store
+            .get_profile(&draft.target.connection_id.0)?
+            .map(|p| p.safety_profile)
+            .unwrap_or(tableray_domain::SafetyProfile::Standard);
+        schema::plan::build_single_table_ddl_plan(draft, safety_profile)
+    }
+
+    /// Freezes and persists an immutable `SingleTableDdlPlan` in local SQLite (`change_plans`).
+    pub fn prepare_single_table_ddl_plan(
+        &self,
+        draft: &TableSchemaDraft,
+    ) -> Result<SingleTableDdlPlan, EngineError> {
+        let plan = self.preview_single_table_ddl_plan(draft)?;
+        self.store.save_ddl_plan(&plan)?;
+        Ok(plan)
+    }
+
+    /// Applies an approved 1.0 whitelist `SingleTableDdlPlan` with drift re-check and `VerificationItem` gates.
+    pub async fn apply_single_table_ddl_plan(
+        &self,
+        plan_id: &str,
+        approval: WriteApproval,
+        credential: EphemeralCredential,
+    ) -> Result<DdlApplyOutcome, EngineError> {
+        let (plan, plan_status) = self.store.get_ddl_plan(plan_id)?.ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("未找到 DDL 计划 {plan_id}。"),
+                "请重新预览并生成结构变更计划。",
+            )
+        })?;
+        let profile = self
+            .store
+            .get_profile(&plan.target.connection_id.0)?
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!("未找到连接配置 {}。", plan.target.connection_id.0),
+                    "请刷新连接列表后重试。",
+                )
+            })?;
+        let driver = self
+            .sessions
+            .drivers_map()
+            .get(&profile.dialect)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Connect,
+                    KnownEffect::None,
+                    false,
+                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
+                    "请检查核心引擎初始化。",
+                )
+            })?;
+        schema::apply::apply_single_table_ddl_plan_inner(
+            &self.store,
+            driver.as_ref(),
+            &profile,
+            &plan,
+            &plan_status,
+            &approval,
+            credential,
+        )
+        .await
     }
 
     // --- M3 Controlled Row Editing (ADR-0001) & Verification / Task Center (ADR-0002) ---

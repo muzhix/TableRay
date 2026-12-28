@@ -10,6 +10,7 @@ pub(crate) mod error;
 pub(crate) mod export;
 pub(crate) mod identity;
 pub(crate) mod metadata;
+pub(crate) mod schema;
 pub(crate) mod session;
 pub(crate) mod spi;
 pub(crate) mod sql_lexer;
@@ -41,6 +42,14 @@ pub use metadata::{
     BrowsePageResult, BrowseSpec, DatabaseEntry, FilterCondition, FilterOperator,
     MultiResultExecutionReport, ObjectSummary, PaginationStability, ResultSetSummary,
     SchemaNamespaceEntry, ServerWarning, SortSpec, TableKeyInfo,
+};
+pub use schema::{
+    CheckConstraintSpec, ColumnDefaultKind, ColumnPosition, ColumnSchemaSpec, DdlApplyOutcome,
+    DdlExecutionEligibility, DdlPlanStep, DdlStepTargetKind, DialectColumnMeta, DialectIndexMeta,
+    DialectTableMeta, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftIndexKeyPart,
+    ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec, IndexSortDirection, SchemaRiskLevel,
+    SingleTableDdlPlan, TableSchemaDraft, TableSchemaSnapshot, TriggerSummary, UncoveredSchemaItem,
+    compute_schema_snapshot_digest,
 };
 pub use session::{DriverDescriptor, RunEvent, RunState, SessionPurpose, TransactionState};
 pub use spi::{
