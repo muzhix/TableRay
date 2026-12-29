@@ -9,7 +9,6 @@ public struct TableDdlPopoverView: View {
     public let isLoading: Bool
     public let loadError: String?
     public let onRefresh: () -> Void
-    public let onOpenInSqlTab: (String) -> Void
     public let onDismiss: () -> Void
 
     @State private var wordWrap = false
@@ -20,14 +19,12 @@ public struct TableDdlPopoverView: View {
         isLoading: Bool,
         loadError: String?,
         onRefresh: @escaping () -> Void,
-        onOpenInSqlTab: @escaping (String) -> Void,
         onDismiss: @escaping () -> Void
     ) {
         self.snapshot = snapshot
         self.isLoading = isLoading
         self.loadError = loadError
         self.onRefresh = onRefresh
-        self.onOpenInSqlTab = onOpenInSqlTab
         self.onDismiss = onDismiss
     }
 
@@ -119,25 +116,6 @@ public struct TableDdlPopoverView: View {
             .buttonStyle(.plain)
             .disabled(snapshot == nil)
             .help("复制建表 DDL")
-
-            Button {
-                guard let ddl = snapshot?.rawDdl, !ddl.isEmpty else { return }
-                onDismiss()
-                onOpenInSqlTab(ddl)
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.up.forward.square")
-                        .font(.system(size: 10.5))
-                    Text("在 SQL 标签打开")
-                        .font(.system(size: 11))
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 20)
-                .foregroundStyle(SemanticTokens.secondaryText)
-            }
-            .buttonStyle(.plain)
-            .disabled(snapshot == nil)
-            .help("发送到新 SQL 标签页（不自动执行）")
 
             Button {
                 wordWrap.toggle()

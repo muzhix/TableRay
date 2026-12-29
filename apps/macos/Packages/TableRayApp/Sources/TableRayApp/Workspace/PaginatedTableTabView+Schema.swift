@@ -4,26 +4,21 @@ import SwiftUI
 /// extracted from `PaginatedTableTabView` (`docs/schema-views-unification-redesign.md`).
 extension PaginatedTableTabView {
     @ViewBuilder
-    func schemaSubViewContent(
-        state: TableTabDocumentState,
-        maxDrawerHeight: CGFloat
-    ) -> some View {
+    func schemaSubViewContent(state: TableTabDocumentState) -> some View {
         let canEdit = controller.profile.safetyProfile != .readOnlyGuard
         switch state.subViewMode {
         case .structure:
-            structureSubViewContent(state: state, canEdit: canEdit, maxDrawerHeight: maxDrawerHeight)
+            structureSubViewContent(state: state, canEdit: canEdit)
         case .indexes:
-            indexSubViewContent(state: state, canEdit: canEdit, maxDrawerHeight: maxDrawerHeight)
+            indexSubViewContent(state: state, canEdit: canEdit)
         case .data:
             EmptyView()
         }
     }
 
-    @ViewBuilder
     private func structureSubViewContent(
         state: TableTabDocumentState,
-        canEdit: Bool,
-        maxDrawerHeight: CGFloat
+        canEdit: Bool
     ) -> some View {
         TableStructureGridView(
             state: state,
@@ -54,16 +49,11 @@ extension PaginatedTableTabView {
             }
         )
         .frame(minHeight: 80, maxHeight: .infinity)
-        if state.isDdlPreviewDrawerOpen, state.schemaDraft.hasChanges {
-            ddlPreviewDrawer(state: state, maxDrawerHeight: maxDrawerHeight)
-        }
     }
 
-    @ViewBuilder
     private func indexSubViewContent(
         state: TableTabDocumentState,
-        canEdit: Bool,
-        maxDrawerHeight: CGFloat
+        canEdit: Bool
     ) -> some View {
         TableIndexGridView(
             state: state,
@@ -91,9 +81,6 @@ extension PaginatedTableTabView {
             onAddIndex: { appendSchemaIndex(state: state) }
         )
         .frame(minHeight: 80, maxHeight: .infinity)
-        if state.isDdlPreviewDrawerOpen, state.schemaDraft.hasChanges {
-            ddlPreviewDrawer(state: state, maxDrawerHeight: maxDrawerHeight)
-        }
     }
 
     func structureFilterBinding(state: TableTabDocumentState) -> Binding<String> {
@@ -314,41 +301,32 @@ extension PaginatedTableTabView {
         focusToken &+= 1
     }
 
-    func toggleDdlPreviewDrawer() {
-        controller.tabRegistry.updateTableTab(id: tabId) { $0.isDdlPreviewDrawerOpen.toggle() }
-        controller.refreshDdlPreview(tabId: tabId)
-    }
-
-    func handleSchemaReturnShortcut(state: TableTabDocumentState) {
-        let canDirect = state.ddlPreviewPlan?.eligibility == .executableAllowed
-            && controller.profile.safetyProfile == .standard
-        if canDirect {
-            Task { await controller.applySingleTableDdl(tabId: tabId) }
-        } else {
-            controller.tabRegistry.updateTableTab(id: tabId) { $0.isDdlPreviewDrawerOpen = true }
+    func setDdlPreviewPopoverOpen(_ open: Bool) {
+        controller.tabRegistry.updateTableTab(id: tabId) { $0.isDdlPreviewPopoverOpen = open }
+        if open {
             controller.refreshDdlPreview(tabId: tabId)
         }
     }
 
-    func ddlPreviewDrawer(
-        state: TableTabDocumentState,
-        maxDrawerHeight: CGFloat
-    ) -> some View {
-        TableDdlPreviewDrawer(
-            state: state,
-            profile: controller.profile,
-            drawerHeight: $ddlDrawerHeight,
-            maxDrawerHeight: maxDrawerHeight,
-            onClose: {
-                controller.tabRegistry.updateTableTab(id: tabId) { $0.isDdlPreviewDrawerOpen = false }
-            },
-            onCopySql: { copyPreviewSql($0) },
-            onOpenInSqlTab: { openPreviewSqlInNewTab($0, state: state) },
-            onApplyAllowed: { confirmText in
+    func handleSchemaReturnShortcut(state: TableTabDocumentState) {
+        let canDirect = state.ddlPreviewPlan?.eligibility == .directLowRisk
+            && controller.profile.safetyProfile == .standard
+        if canDirect {
+            Task { await controller.applySingleTableDdl(tabId: tabId) }
+        } else {
+            setDdlPreviewPopoverOpen(true)
+        }
+    }
+
+    func makeDdlPreviewActions(state: TableTabDocumentState) -> SchemaDdlPreviewActions {
+        SchemaDdlPreviewActions(
+            onSetOpen: { open in setDdlPreviewPopoverOpen(open) },
+            onApply: { confirmText, riskConfirmed in
                 Task {
                     await controller.applySingleTableDdl(
                         tabId: tabId,
-                        protectedConfirmationText: confirmText
+                        protectedConfirmationText: confirmText,
+                        riskConfirmed: riskConfirmed
                     )
                 }
             },
@@ -359,6 +337,29 @@ extension PaginatedTableTabView {
                 }
             }
         )
+    }
+
+    func externalSchemaNoticeBanner(notice: String, state _: TableTabDocumentState) -> some View {
+        HStack(spacing: SemanticTokens.spacingSM) {
+            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                .foregroundStyle(SemanticTokens.warningAccent)
+            Text(notice)
+                .font(.system(size: 11.5))
+                .foregroundStyle(SemanticTokens.primaryText)
+            Spacer()
+            Button("放弃草稿并刷新") {
+                controller.discardSchemaDraft(tabId: tabId)
+                Task { await controller.loadTableSchemaSnapshot(tabId: tabId, forceRefresh: true) }
+            }
+            .controlSize(.small)
+            Button("忽略") {
+                controller.tabRegistry.updateTableTab(id: tabId) { $0.externalSchemaNotice = nil }
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, SemanticTokens.spacingMD)
+        .padding(.vertical, 6)
+        .background(SemanticTokens.warningAccent.opacity(0.08))
     }
 
     private func filteredStructureColumns(in state: TableTabDocumentState) -> [AppColumnSchemaSpec] {

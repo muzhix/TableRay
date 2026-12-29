@@ -1,18 +1,17 @@
 import SwiftUI
 
-/// Unified single-row bottom footer for table document tabs across `数据 / 结构 / 索引`
-/// plus click-outside-to-dismiss `DDL` popover (`docs/schema-views-unification-redesign.md §4, §5.2`).
+/// Unified single-row bottom footer for table document tabs across `数据 / 结构 / 索引`,
+/// anchoring both read-only `DDL` and interactive `DDL 预览` popovers
+/// (`docs/schema-apply-and-ddl-preview-redesign.md §4`).
 public struct TableBottomFooterView: View {
     public let state: TableTabDocumentState
-    public let environmentName: String
-    public let safetyProfile: AppSafetyProfile
+    public let profile: AppConnectionProfile
     public let isApplying: Bool
     public let canDeleteSchemaSelection: Bool
     public let deleteSchemaHelpText: String
     public let onSelectSubView: (TableSubViewMode) -> Void
     public let onSetDdlPopoverOpen: (Bool) -> Void
     public let onRefreshSchemaForDdl: () -> Void
-    public let onOpenRawDdlInSqlTab: (String) -> Void
     public let onToggleFilter: () -> Void
     public let onToggleColumnVisibility: (String, Bool) -> Void
     public let onShowAllColumns: () -> Void
@@ -32,14 +31,21 @@ public struct TableBottomFooterView: View {
     public let onLocateFirstSchemaChange: (() -> Void)?
     public let onUndoSchemaDraft: (() -> Void)?
     public let onDiscardSchemaDraft: (() -> Void)?
-    public let onToggleDdlPreview: (() -> Void)?
-    public let onSubmitAllowedDdl: (() -> Void)?
-    public let onOpenDdlInSqlTab: (() -> Void)?
+    public let onSubmitDirectDdl: (() -> Void)?
+    public let ddlPreviewActions: SchemaDdlPreviewActions?
     public let onEditTableProperties: (() -> Void)?
 
     @State var isColumnPopoverPresented = false
     @State var columnSearchText = ""
     @State var footerWidth: CGFloat = 1000
+
+    private var environmentName: String {
+        profile.environmentTag.name
+    }
+
+    private var safetyProfile: AppSafetyProfile {
+        profile.safetyProfile
+    }
 
     var isCompactLayout: Bool {
         footerWidth > 0 && footerWidth < 900
@@ -97,8 +103,7 @@ public struct TableBottomFooterView: View {
         } else {
             TableSchemaFooterActions(
                 state: state,
-                environmentName: environmentName,
-                safetyProfile: safetyProfile,
+                profile: profile,
                 isCompact: isCompactLayout,
                 canDeleteSelected: canDeleteSchemaSelection,
                 deleteHelpText: deleteSchemaHelpText,
@@ -107,9 +112,8 @@ public struct TableBottomFooterView: View {
                 onDeleteSelected: { onDeleteSchemaSelection?() },
                 onUndoSchemaDraft: { onUndoSchemaDraft?() },
                 onDiscardSchemaDraft: { onDiscardSchemaDraft?() },
-                onToggleDdlPreview: { onToggleDdlPreview?() },
-                onSubmitAllowedDdl: { onSubmitAllowedDdl?() },
-                onOpenDdlInSqlTab: { onOpenDdlInSqlTab?() }
+                onSubmitDirectDdl: { onSubmitDirectDdl?() },
+                ddlPreviewActions: ddlPreviewActions
             )
             Divider().frame(height: 14)
             schemaFilterAndRefreshButtons
@@ -165,7 +169,6 @@ public struct TableBottomFooterView: View {
                     isLoading: state.isLoadingSchema,
                     loadError: state.schemaLoadError,
                     onRefresh: onRefreshSchemaForDdl,
-                    onOpenInSqlTab: onOpenRawDdlInSqlTab,
                     onDismiss: { onSetDdlPopoverOpen(false) }
                 )
             }

@@ -114,8 +114,8 @@ public enum TableSubViewMode: String, Sendable, CaseIterable, Identifiable {
 
 /// State of a single unique table document tab within a connection workspace window (`blueprint.md §9.1`).
 public struct TableTabDocumentState: Sendable, Identifiable {
-    public let id: String
-    public let target: AppObjectIdentity
+    public var id: String
+    public var target: AppObjectIdentity
     public var subViewMode: TableSubViewMode = .data
     public var isFilterBarVisible: Bool = false
     public var columns: [AppColumnMeta] = []
@@ -152,8 +152,9 @@ public struct TableTabDocumentState: Sendable, Identifiable {
     public var schemaUndoStack: [TableSchemaDraftState] = []
     public var ddlPreviewPlan: AppSingleTableDdlPlan?
     public var ddlPreviewError: String?
-    public var isDdlPreviewDrawerOpen: Bool = false
+    public var isDdlPreviewPopoverOpen: Bool = false
     public var isDdlPopoverOpen: Bool = false
+    public var externalSchemaNotice: String?
     public var isStructureFilterVisible: Bool = false
     public var structureFilterText: String = ""
     public var isIndexFilterVisible: Bool = false
@@ -287,6 +288,22 @@ public struct UniqueTabRegistry: Sendable {
             mutate(&state)
             tabs[idx] = .table(state)
         }
+    }
+
+    /// Updates an open table tab's identity in place after a table rename DDL succeeds.
+    @discardableResult
+    public mutating func renameTableTab(oldTabId: String, newTarget: AppObjectIdentity) -> String {
+        let newTabId = "table:\(newTarget.id)"
+        guard let idx = tabs.firstIndex(where: { $0.id == oldTabId }) else { return newTabId }
+        if case var .table(state) = tabs[idx] {
+            state.id = newTarget.id
+            state.target = newTarget
+            tabs[idx] = .table(state)
+            if activeTabId == oldTabId {
+                activeTabId = newTabId
+            }
+        }
+        return newTabId
     }
 
     public mutating func updateSqlTab(id: String, _ mutate: (inout SqlTabDocumentState) -> Void) {

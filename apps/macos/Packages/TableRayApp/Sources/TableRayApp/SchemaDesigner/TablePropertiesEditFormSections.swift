@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Form sections and DDL preview panels extracted from `TablePropertiesEditSheet`.
@@ -52,7 +53,7 @@ extension TablePropertiesEditSheet {
                         .toggleStyle(.checkbox)
                         .font(.system(size: 11.5))
                         .disabled(!canEdit)
-                    Text("默认仅修改表级 DEFAULT CHARACTER SET（影响后续新列）；勾选 CONVERT TO 会重建已有字符串列数据，将降级为 SQL 标签人工执行。")
+                    Text("默认仅修改表级 DEFAULT CHARACTER SET（影响后续新列）；勾选 CONVERT TO 会重建已有字符串列数据，需勾选高风险确认后原位执行。")
                         .font(.system(size: 10.5))
                         .foregroundStyle(SemanticTokens.tertiaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -111,17 +112,39 @@ extension TablePropertiesEditSheet {
                 sectionTitle("实时 DDL 预览")
                 if let plan = previewPlan {
                     riskBadge(plan.overallRisk)
-                    if plan.eligibility == .planOnlyHighRisk {
-                        Text("高风险 · 仅计划（需在 SQL 标签执行）")
+                    if plan.eligibility == .confirmRequired {
+                        Text("需核对风险后原位执行")
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(SemanticTokens.warningAccent)
-                    } else if plan.eligibility == .executableAllowed {
-                        Text("1.0 白名单 · 可直接应用")
+                            .foregroundStyle(
+                                plan.overallRisk == .high ? SemanticTokens.dangerAccent : SemanticTokens.warningAccent
+                            )
+                    } else if plan.eligibility == .directLowRisk {
+                        Text("低风险 · 可直接应用")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(SemanticTokens.successAccent)
                     }
                 }
                 Spacer()
+                if let sql = previewPlan?.combinedSql, !sql.isEmpty {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(sql, forType: .string)
+                        didCopyDdl = true
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(1.5))
+                            didCopyDdl = false
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: didCopyDdl ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10))
+                            Text(didCopyDdl ? "已复制" : "复制 DDL")
+                                .font(.system(size: 10.5))
+                        }
+                        .foregroundStyle(didCopyDdl ? SemanticTokens.successAccent : SemanticTokens.secondaryText)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             if let plan = previewPlan {
                 ReadOnlySqlCodeView(text: plan.combinedSql, dialect: snapshot.dialect, wordWrap: true)
@@ -134,13 +157,33 @@ extension TablePropertiesEditSheet {
                 Text(plan.transactionNotice)
                     .font(.system(size: 10.5))
                     .foregroundStyle(SemanticTokens.tertiaryText)
-                if plan.eligibility == .executableAllowed, profile.safetyProfile == .protected {
+                if plan.eligibility == .confirmRequired {
+                    riskConfirmationRow(plan: plan)
+                }
+                if plan.eligibility != .blockedByPolicy, profile.safetyProfile == .protected {
                     protectedConfirmationRow
                 }
             } else if let previewError {
                 errorBanner(previewError)
             }
         }
+    }
+
+    private func riskConfirmationRow(plan: AppSingleTableDdlPlan) -> some View {
+        let tint: Color = plan.overallRisk == .high ? SemanticTokens.dangerAccent : SemanticTokens.warningAccent
+        return Toggle(isOn: $riskConfirmed) {
+            Text(
+                plan.overallRisk == .high
+                    ? "我已核对上述 DDL，知晓潜在锁表、表重建或引用失效风险"
+                    : "我已核对上述 DDL，确认原位执行"
+            )
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(tint)
+        }
+        .toggleStyle(.checkbox)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
     }
 
     private var protectedConfirmationRow: some View {

@@ -1,16 +1,15 @@
 import SwiftUI
 
 /// Independent macOS sheet for editing table-level properties (`表名 / 表注释 / 存储引擎 / 默认字符集 / 默认排序规则 /
-/// CONVERT TO / 行格式 / AUTO_INCREMENT`), launched from the left sidebar context menu, table footer summary,
-/// or schema inspector (`docs/structure-grid-and-table-properties-design.md §5.3`).
+/// CONVERT TO / 行格式 / AUTO_INCREMENT`) with in-place risk-tiered confirmation and zero SQL-tab handoff
+/// (`docs/schema-apply-and-ddl-preview-redesign.md §4`).
 public struct TablePropertiesEditSheet: View {
     public let snapshot: AppTableSchemaSnapshot
     public let profile: AppConnectionProfile
     public let isApplying: Bool
     public let applyError: String?
     public let onPreviewPlan: (AppDraftAlterTable) -> Result<AppSingleTableDdlPlan, Error>
-    public let onApplyAllowed: (AppDraftAlterTable, String?) -> Void
-    public let onOpenInSqlTab: (String) -> Void
+    public let onApply: (AppDraftAlterTable, String?, Bool) -> Void
     public let onClose: () -> Void
 
     @State var tableName: String
@@ -21,7 +20,9 @@ public struct TablePropertiesEditSheet: View {
     @State var convertExistingColumns: Bool = false
     @State var rowFormat: String
     @State var autoIncrementText: String
+    @State var riskConfirmed: Bool = false
     @State var protectedConfirmInput: String = ""
+    @State var didCopyDdl: Bool = false
     @State var previewPlan: AppSingleTableDdlPlan?
     @State var previewError: String?
 
@@ -31,8 +32,7 @@ public struct TablePropertiesEditSheet: View {
         isApplying: Bool,
         applyError: String?,
         onPreviewPlan: @escaping (AppDraftAlterTable) -> Result<AppSingleTableDdlPlan, Error>,
-        onApplyAllowed: @escaping (AppDraftAlterTable, String?) -> Void,
-        onOpenInSqlTab: @escaping (String) -> Void,
+        onApply: @escaping (AppDraftAlterTable, String?, Bool) -> Void,
         onClose: @escaping () -> Void
     ) {
         self.snapshot = snapshot
@@ -40,8 +40,7 @@ public struct TablePropertiesEditSheet: View {
         self.isApplying = isApplying
         self.applyError = applyError
         self.onPreviewPlan = onPreviewPlan
-        self.onApplyAllowed = onApplyAllowed
-        self.onOpenInSqlTab = onOpenInSqlTab
+        self.onApply = onApply
         self.onClose = onClose
         _tableName = State(initialValue: snapshot.identity.objectName)
         _tableComment = State(initialValue: snapshot.comment ?? "")
@@ -109,9 +108,10 @@ public struct TablePropertiesEditSheet: View {
             Divider()
             footerBar
         }
-        .frame(width: 560, height: snapshot.dialect == .mysql84 ? 610 : 450)
+        .frame(width: 580, height: snapshot.dialect == .mysql84 ? 630 : 470)
         .background(SemanticTokens.windowBackground)
         .onChange(of: currentAlterDraft, initial: true) { _, newDraft in
+            riskConfirmed = false
             refreshPreview(for: newDraft)
         }
     }
@@ -161,39 +161,33 @@ public struct TablePropertiesEditSheet: View {
 
     private var footerBar: some View {
         let draft = currentAlterDraft
-        let isAllowed = previewPlan?.eligibility == .executableAllowed && canEdit
-        let needsConfirm = profile.safetyProfile == .protected
-        let confirmOk = !needsConfirm || protectedConfirmInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            == snapshot.identity.database
+        let canExecutePlan = previewPlan != nil && previewPlan?.eligibility != .blockedByPolicy && canEdit
+        let needsRiskCheck = previewPlan?.eligibility == .confirmRequired
+        let needsProtected = profile.safetyProfile == .protected
+        let riskOk = !needsRiskCheck || riskConfirmed
+        let protectedOk = !needsProtected
+            || protectedConfirmInput.trimmingCharacters(in: .whitespacesAndNewlines) == snapshot.identity.database
+        let buttonTitle = needsRiskCheck
+            ? "确认执行到「\(profile.environmentTag.name)」"
+            : "应用到「\(profile.environmentTag.name)」"
 
         return HStack(spacing: 8) {
             Button("取消", action: onClose)
                 .keyboardShortcut(.escape, modifiers: [])
             Spacer()
-            if let sql = previewPlan?.combinedSql, !sql.isEmpty {
-                Button("在 SQL 标签打开") {
-                    onOpenInSqlTab(sql)
-                }
-                .disabled(isApplying)
-            }
-            if isAllowed, let draft {
+            if canExecutePlan, let draft {
                 Button {
-                    onApplyAllowed(draft, needsConfirm ? protectedConfirmInput : nil)
+                    onApply(draft, needsProtected ? protectedConfirmInput : nil, riskConfirmed)
                 } label: {
                     if isApplying {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text("应用到「\(profile.environmentTag.name)」")
+                        Text(buttonTitle)
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isApplying || !confirmOk)
-            } else if let sql = previewPlan?.combinedSql, !sql.isEmpty {
-                Button("在 SQL 标签打开 DDL") {
-                    onOpenInSqlTab(sql)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isApplying)
+                .tint(previewPlan?.overallRisk == .high ? SemanticTokens.dangerAccent : nil)
+                .disabled(isApplying || !riskOk || !protectedOk)
             }
         }
         .padding(.horizontal, 16)

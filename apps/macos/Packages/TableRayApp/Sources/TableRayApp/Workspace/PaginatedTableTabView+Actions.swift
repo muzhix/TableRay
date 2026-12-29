@@ -272,8 +272,8 @@ extension PaginatedTableTabView {
             focusToken &+= 1
         } else if state.subViewMode == .data, state.isChangePreviewDrawerOpen {
             closeSqlPreviewDrawer()
-        } else if state.subViewMode != .data, state.isDdlPreviewDrawerOpen {
-            controller.tabRegistry.updateTableTab(id: tabId) { $0.isDdlPreviewDrawerOpen = false }
+        } else if state.subViewMode != .data, state.isDdlPreviewPopoverOpen {
+            controller.tabRegistry.updateTableTab(id: tabId) { $0.isDdlPreviewPopoverOpen = false }
             focusToken &+= 1
         } else if state.subViewMode == .data, state.isFilterBarVisible {
             toggleFilterBar(forceOpen: false)

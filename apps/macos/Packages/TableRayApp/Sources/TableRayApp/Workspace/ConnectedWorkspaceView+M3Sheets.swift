@@ -121,18 +121,15 @@ struct WorkspaceM3TransferSheetsModifier: ViewModifier {
             onPreviewPlan: { alterTable in
                 controller.previewTablePropertiesDdl(snapshot: presentation.snapshot, alterTable: alterTable)
             },
-            onApplyAllowed: { alterTable, confirmText in
+            onApply: { alterTable, confirmText, riskConfirmed in
                 Task {
                     await controller.applyTablePropertiesAlter(
                         snapshot: presentation.snapshot,
                         alterTable: alterTable,
-                        protectedConfirmationText: confirmText
+                        protectedConfirmationText: confirmText,
+                        riskConfirmed: riskConfirmed
                     )
                 }
-            },
-            onOpenInSqlTab: { sql in
-                controller.activeTablePropertiesPresentation = nil
-                Task { await controller.openSqlScriptInNewTab(sql, target: presentation.snapshot.identity) }
             },
             onClose: {
                 controller.activeTablePropertiesPresentation = nil
@@ -332,7 +329,7 @@ extension ConnectedWorkspaceView {
                         if tab.subViewMode == .data {
                             tab.subViewMode = .structure
                         }
-                        tab.isDdlPreviewDrawerOpen = true
+                        tab.isDdlPreviewPopoverOpen = true
                     }
                     controller.refreshDdlPreview(tabId: tabId)
                 }

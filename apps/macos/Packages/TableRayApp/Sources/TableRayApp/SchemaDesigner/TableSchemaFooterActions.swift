@@ -1,12 +1,11 @@
 import SwiftUI
 
 /// Unified flat semantic bottom footer action cluster for `结构` and `索引` subviews,
-/// 100% aligned visually and structurally with `TableBottomFooterEditActions`
-/// (`docs/schema-views-unification-redesign.md §5.2`).
+/// anchoring `TableDdlPreviewPopoverView` on the `{} DDL 预览` button with in-place tiered apply
+/// (`docs/schema-apply-and-ddl-preview-redesign.md §4`).
 public struct TableSchemaFooterActions: View {
     public let state: TableTabDocumentState
-    public let environmentName: String
-    public let safetyProfile: AppSafetyProfile
+    public let profile: AppConnectionProfile
     public let isCompact: Bool
     public let canDeleteSelected: Bool
     public let deleteHelpText: String
@@ -15,9 +14,23 @@ public struct TableSchemaFooterActions: View {
     public let onDeleteSelected: () -> Void
     public let onUndoSchemaDraft: () -> Void
     public let onDiscardSchemaDraft: () -> Void
-    public let onToggleDdlPreview: () -> Void
-    public let onSubmitAllowedDdl: () -> Void
-    public let onOpenDdlInSqlTab: () -> Void
+    public let onSubmitDirectDdl: () -> Void
+    public let ddlPreviewActions: SchemaDdlPreviewActions?
+
+    private var environmentName: String {
+        profile.environmentTag.name
+    }
+
+    private var safetyProfile: AppSafetyProfile {
+        profile.safetyProfile
+    }
+
+    private var ddlPreviewPopoverBinding: Binding<Bool> {
+        Binding(
+            get: { state.isDdlPreviewPopoverOpen && state.schemaDraft.hasChanges },
+            set: { ddlPreviewActions?.onSetOpen($0) }
+        )
+    }
 
     public var body: some View {
         HStack(spacing: 5) {
@@ -84,17 +97,28 @@ public struct TableSchemaFooterActions: View {
         TableFooterPreviewButton(
             title: "DDL 预览",
             iconName: "curlybraces",
-            isOpen: state.isDdlPreviewDrawerOpen,
-            helpText: "展开/收起底部非模态 DDL 预览与变更明细抽屉 (⌘⇧P)",
-            action: onToggleDdlPreview
-        )
+            isOpen: state.isDdlPreviewPopoverOpen,
+            helpText: "查看变更 DDL 预览气泡（点击外部或按 Esc 即关闭，⌘⇧P）"
+        ) {
+            ddlPreviewActions?.onSetOpen(!state.isDdlPreviewPopoverOpen)
+        }
+        .popover(isPresented: ddlPreviewPopoverBinding, arrowEdge: .top) {
+            if let ddlPreviewActions {
+                TableDdlPreviewPopoverView(
+                    state: state,
+                    profile: profile,
+                    actions: ddlPreviewActions
+                )
+            }
+        }
     }
 
     @ViewBuilder
     private var primaryActionButton: some View {
-        let eligibility = state.ddlPreviewPlan?.eligibility ?? .planOnlyHighRisk
+        let eligibility = state.ddlPreviewPlan?.eligibility ?? .confirmRequired
+        let isHighRisk = state.ddlPreviewPlan?.overallRisk == .high
         switch eligibility {
-        case .executableAllowed:
+        case .directLowRisk:
             if safetyProfile == .protected {
                 TableFooterPrimaryActionButton(
                     title: isCompact ? "审查提交" : "审查并提交",
@@ -102,9 +126,10 @@ public struct TableSchemaFooterActions: View {
                     tint: SemanticTokens.warningAccent,
                     isBusy: state.isApplyingDdl,
                     busyTitle: "执行中…",
-                    helpText: "受保护环境「\(environmentName)」：在抽屉内核对目标库名后执行白名单 DDL (⌘↵)",
-                    action: onToggleDdlPreview
-                )
+                    helpText: "受保护环境「\(environmentName)」：在 DDL 预览气泡内核对库名后执行 (⌘↵)"
+                ) {
+                    ddlPreviewActions?.onSetOpen(true)
+                }
             } else {
                 TableFooterPrimaryActionButton(
                     title: isCompact ? "提交" : "提交修改",
@@ -112,20 +137,21 @@ public struct TableSchemaFooterActions: View {
                     tint: SemanticTokens.successAccent,
                     isBusy: state.isApplyingDdl,
                     busyTitle: "执行中…",
-                    helpText: "执行白名单结构变更到「\(environmentName)」 (⌘↵)",
-                    action: onSubmitAllowedDdl
+                    helpText: "直接原位执行低风险结构变更到「\(environmentName)」 (⌘↵)",
+                    action: onSubmitDirectDdl
                 )
             }
-        case .planOnlyHighRisk:
+        case .confirmRequired:
             TableFooterPrimaryActionButton(
-                title: isCompact ? "发 SQL" : "在 SQL 标签打开",
-                iconName: "arrow.up.forward.square",
-                tint: SemanticTokens.warningAccent,
-                isBusy: false,
-                busyTitle: "",
-                helpText: "高风险结构变更：发送到独立 SQL 标签由人工审查执行",
-                action: onOpenDdlInSqlTab
-            )
+                title: isCompact ? "审查提交" : "审查并提交",
+                iconName: "shield.lefthalf.filled",
+                tint: isHighRisk ? SemanticTokens.dangerAccent : SemanticTokens.warningAccent,
+                isBusy: state.isApplyingDdl,
+                busyTitle: "执行中…",
+                helpText: "包含中/高风险结构变更：展开 DDL 预览气泡核对并勾选确认后原位执行 (⌘↵)"
+            ) {
+                ddlPreviewActions?.onSetOpen(true)
+            }
         case .blockedByPolicy:
             EmptyView()
         }

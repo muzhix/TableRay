@@ -12,7 +12,8 @@ public struct ActiveTablePropertiesPresentation: Identifiable, Sendable {
 }
 
 /// Single-table schema snapshot loading, local `SchemaDraft` management, real-time DDL preview,
-/// table-properties sheet actions, and whitelist DDL execution (`docs/schema-designer-design.md`).
+/// table-properties sheet actions, and in-place risk-tiered DDL execution
+/// (`docs/schema-apply-and-ddl-preview-redesign.md`).
 public extension ConnectedWorkspaceController {
     func openTableInStructureMode(_ summary: AppObjectSummary) async {
         let (tabId, alreadyOpen) = tabRegistry.openOrFocusTable(summary.identity)
@@ -60,8 +61,15 @@ public extension ConnectedWorkspaceController {
     func applyTablePropertiesAlter(
         snapshot: AppTableSchemaSnapshot,
         alterTable: AppDraftAlterTable,
-        protectedConfirmationText: String? = nil
+        protectedConfirmationText: String? = nil,
+        riskConfirmed: Bool = false
     ) async {
+        let existingTabId = "table:\(snapshot.identity.id)"
+        if hasPendingRowDraft(tabId: existingTabId) {
+            tablePropertiesApplyError = "当前表「数据」视图存在未提交的行编辑草稿，请先提交或放弃数据草稿后再修改表属性。"
+            return
+        }
+
         isApplyingTableProperties = true
         tablePropertiesApplyError = nil
         var draft = TableSchemaDraftState()
@@ -71,7 +79,8 @@ public extension ConnectedWorkspaceController {
             let approval = AppWriteApproval(
                 expectedConfigRevision: profile.configRevision,
                 protectedConfirmationText: protectedConfirmationText,
-                acknowledgedDbVerifications: []
+                acknowledgedDbVerifications: [],
+                riskConfirmed: riskConfirmed
             )
             let outcome = try await engine.applySingleTableDdlPlan(
                 planId: frozenPlan.planId,
@@ -92,10 +101,27 @@ public extension ConnectedWorkspaceController {
         case let .succeeded(_, _, refreshedSnapshot):
             activeTablePropertiesPresentation = nil
             tablePropertiesApplyError = nil
-            if tabRegistry.tabs.contains(where: { $0.id == existingTabId }) {
-                tabRegistry.updateTableTab(id: existingTabId) { $0.schemaSnapshot = refreshedSnapshot }
+            let renamed = refreshedSnapshot.identity != target
+            var resolvedTabId = existingTabId
+            if renamed, tabRegistry.tabs.contains(where: { $0.id == existingTabId }) {
+                resolvedTabId = tabRegistry.renameTableTab(
+                    oldTabId: existingTabId,
+                    newTarget: refreshedSnapshot.identity
+                )
             }
-            statusMessage = "表「\(target.objectName)」属性已更新并完成快照核验。"
+            if tabRegistry.tabs.contains(where: { $0.id == resolvedTabId }) {
+                tabRegistry.updateTableTab(id: resolvedTabId) {
+                    $0.schemaSnapshot = refreshedSnapshot
+                    $0.externalSchemaNotice = nil
+                }
+                Task { await reloadTableTab(id: resolvedTabId) }
+            }
+            if renamed {
+                statusMessage = "表已重命名为「\(refreshedSnapshot.identity.objectName)」并完成快照核验。"
+                Task { await loadLazyRootTree() }
+            } else {
+                statusMessage = "表「\(target.objectName)」属性已更新并完成快照核验。"
+            }
             refreshTasksAndAttention()
         case let .drifted(latestSnapshot, reason):
             activeTablePropertiesPresentation = ActiveTablePropertiesPresentation(snapshot: latestSnapshot)
@@ -111,13 +137,6 @@ public extension ConnectedWorkspaceController {
             statusMessage = "连接已断开，表属性变更待核实（\(verificationId)）：\(summary)"
             refreshVerificationsAndMenuBar()
             refreshTasksAndAttention()
-        }
-    }
-
-    func openSqlScriptInNewTab(_ sql: String, target: AppObjectIdentity) async {
-        await openNewSqlTab(database: target.database, schema: target.schema)
-        if let activeId = tabRegistry.activeTabId {
-            tabRegistry.updateSqlTab(id: activeId) { $0.sqlText = sql }
         }
     }
 
@@ -142,6 +161,7 @@ public extension ConnectedWorkspaceController {
                 tab.schemaSnapshot = snap
                 tab.isLoadingSchema = false
                 tab.schemaLoadError = nil
+                tab.externalSchemaNotice = nil
             }
             refreshDdlPreview(tabId: tabId)
         } catch {
@@ -159,6 +179,7 @@ public extension ConnectedWorkspaceController {
                 tab.schemaUndoStack.removeFirst()
             }
             mutate(&tab.schemaDraft)
+            tab.ddlApplyMessage = nil
         }
         refreshDdlPreview(tabId: tabId)
     }
@@ -167,10 +188,11 @@ public extension ConnectedWorkspaceController {
         tabRegistry.updateTableTab(id: tabId) { tab in
             guard let prev = tab.schemaUndoStack.popLast() else { return }
             tab.schemaDraft = prev
+            tab.ddlApplyMessage = nil
             if !tab.schemaDraft.hasChanges {
                 tab.ddlPreviewPlan = nil
                 tab.ddlPreviewError = nil
-                tab.isDdlPreviewDrawerOpen = false
+                tab.isDdlPreviewPopoverOpen = false
             }
         }
         refreshDdlPreview(tabId: tabId)
@@ -182,7 +204,8 @@ public extension ConnectedWorkspaceController {
             tab.schemaUndoStack.removeAll()
             tab.ddlPreviewPlan = nil
             tab.ddlPreviewError = nil
-            tab.isDdlPreviewDrawerOpen = false
+            tab.ddlApplyMessage = nil
+            tab.isDdlPreviewPopoverOpen = false
         }
     }
 
@@ -196,6 +219,7 @@ public extension ConnectedWorkspaceController {
             tabRegistry.updateTableTab(id: tabId) { tab in
                 tab.ddlPreviewPlan = nil
                 tab.ddlPreviewError = nil
+                tab.isDdlPreviewPopoverOpen = false
             }
             return
         }
@@ -214,15 +238,16 @@ public extension ConnectedWorkspaceController {
         }
     }
 
-    /// Executes an approved 1.0 whitelist DDL plan with all 4 hard guardrails:
+    /// Executes an approved single-table DDL plan in place with all 4 hard guardrails:
     /// 1. Data-draft mutex (refuses DDL while the same table has uncommitted `EditDraft`),
-    /// 2. `SafetyProfile` & `Protected` confirmation text,
+    /// 2. `SafetyProfile`, risk confirmation (`riskConfirmed`), & `Protected` DB-name verification,
     /// 3. `VerificationItem` gates,
     /// 4. Engine-side `schema_digest` drift re-check & post-apply snapshot refresh.
     func applySingleTableDdl(
         tabId: String,
         protectedConfirmationText: String? = nil,
-        acknowledgedDbVerifications: [String] = []
+        acknowledgedDbVerifications: [String] = [],
+        riskConfirmed: Bool = false
     ) async {
         guard let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
               case let .table(state) = item,
@@ -233,6 +258,7 @@ public extension ConnectedWorkspaceController {
         if state.editDraft.hasChanges {
             tabRegistry.updateTableTab(id: tabId) { tab in
                 tab.ddlApplyMessage = "当前表「数据」视图存在未提交的行编辑草稿，请先提交或放弃数据草稿后再执行结构变更。"
+                tab.isDdlPreviewPopoverOpen = true
             }
             return
         }
@@ -250,44 +276,59 @@ public extension ConnectedWorkspaceController {
             let approval = AppWriteApproval(
                 expectedConfigRevision: profile.configRevision,
                 protectedConfirmationText: protectedConfirmationText,
-                acknowledgedDbVerifications: acknowledgedDbVerifications
+                acknowledgedDbVerifications: acknowledgedDbVerifications,
+                riskConfirmed: riskConfirmed
             )
             let outcome = try await engine.applySingleTableDdlPlan(
                 planId: frozenPlan.planId,
                 approval: approval,
                 password: password
             )
-            handleDdlApplyOutcome(tabId: tabId, outcome: outcome)
+            handleDdlApplyOutcome(tabId: tabId, originalTarget: state.target, outcome: outcome)
         } catch {
             tabRegistry.updateTableTab(id: tabId) { tab in
                 tab.isApplyingDdl = false
                 tab.ddlApplyMessage = error.localizedDescription
+                tab.isDdlPreviewPopoverOpen = true
             }
         }
     }
 
-    private func handleDdlApplyOutcome(tabId: String, outcome: AppDdlApplyOutcome) {
+    private func handleDdlApplyOutcome(
+        tabId: String,
+        originalTarget: AppObjectIdentity,
+        outcome: AppDdlApplyOutcome
+    ) {
         switch outcome {
         case let .succeeded(_, _, refreshedSnapshot):
-            tabRegistry.updateTableTab(id: tabId) { tab in
+            let renamed = refreshedSnapshot.identity != originalTarget
+            let resolvedTabId = renamed
+                ? tabRegistry.renameTableTab(oldTabId: tabId, newTarget: refreshedSnapshot.identity)
+                : tabId
+            tabRegistry.updateTableTab(id: resolvedTabId) { tab in
                 tab.isApplyingDdl = false
                 tab.schemaSnapshot = refreshedSnapshot
                 tab.schemaDraft.clear()
                 tab.schemaUndoStack.removeAll()
                 tab.ddlPreviewPlan = nil
                 tab.ddlPreviewError = nil
-                tab.isDdlPreviewDrawerOpen = false
+                tab.isDdlPreviewPopoverOpen = false
                 tab.ddlApplyMessage = nil
+                tab.externalSchemaNotice = nil
             }
             statusMessage = "结构变更已提交并完成快照核验。"
             refreshTasksAndAttention()
-            Task { await reloadTableTab(id: tabId) }
+            Task { await reloadTableTab(id: resolvedTabId) }
+            if renamed {
+                Task { await loadLazyRootTree() }
+            }
 
         case let .drifted(latestSnapshot, reason):
             tabRegistry.updateTableTab(id: tabId) { tab in
                 tab.isApplyingDdl = false
                 tab.schemaSnapshot = latestSnapshot
                 tab.ddlApplyMessage = reason
+                tab.isDdlPreviewPopoverOpen = true
             }
             refreshDdlPreview(tabId: tabId)
 
@@ -295,6 +336,7 @@ public extension ConnectedWorkspaceController {
             tabRegistry.updateTableTab(id: tabId) { tab in
                 tab.isApplyingDdl = false
                 tab.ddlApplyMessage = "第 \(stepIdx + 1) 步 DDL 执行失败：\(errorSummary)"
+                tab.isDdlPreviewPopoverOpen = true
             }
             refreshTasksAndAttention()
 
@@ -306,5 +348,12 @@ public extension ConnectedWorkspaceController {
             refreshVerificationsAndMenuBar()
             refreshTasksAndAttention()
         }
+    }
+
+    private func hasPendingRowDraft(tabId: String) -> Bool {
+        guard let item = tabRegistry.tabs.first(where: { $0.id == tabId }),
+              case let .table(state) = item
+        else { return false }
+        return state.editDraft.hasChanges
     }
 }

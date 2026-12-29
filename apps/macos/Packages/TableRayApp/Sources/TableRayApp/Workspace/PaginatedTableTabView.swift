@@ -32,7 +32,6 @@ public struct PaginatedTableTabView: View {
     @State var pendingDraftGuardAction: PendingDraftNavigationAction?
     @State var previewDrawerHeight: CGFloat = 200
     @State var previewRefreshTask: Task<Void, Never>?
-    @State var ddlDrawerHeight: CGFloat = 220
 
     public init(controller: ConnectedWorkspaceController, tabId: String) {
         self.controller = controller
@@ -73,14 +72,13 @@ public struct PaginatedTableTabView: View {
                             )
                         }
                     case .structure, .indexes:
-                        schemaSubViewContent(state: state, maxDrawerHeight: maxDrawerHeight)
+                        schemaSubViewContent(state: state)
                     }
 
                     Divider()
                     TableBottomFooterView(
                         state: state,
-                        environmentName: controller.profile.environmentTag.name,
-                        safetyProfile: controller.profile.safetyProfile,
+                        profile: controller.profile,
                         isApplying: controller.isApplyingRowPlan,
                         canDeleteSchemaSelection: canDeleteSelectedSchemaItem(state: state),
                         deleteSchemaHelpText: deleteSchemaItemHelpText(state: state),
@@ -92,7 +90,6 @@ public struct PaginatedTableTabView: View {
                         },
                         onSetDdlPopoverOpen: { open in setDdlPopoverOpen(open, state: state) },
                         onRefreshSchemaForDdl: { requestSchemaRefresh(state: state) },
-                        onOpenRawDdlInSqlTab: { openPreviewSqlInNewTab($0, state: state) },
                         onToggleFilter: { toggleFilterBar(forceOpen: nil) },
                         onToggleColumnVisibility: { colName, show in
                             toggleColumnVisibility(columnName: colName, show: show)
@@ -126,15 +123,10 @@ public struct PaginatedTableTabView: View {
                         onLocateFirstSchemaChange: { locateFirstSchemaChange(state: state) },
                         onUndoSchemaDraft: { controller.undoSchemaDraft(tabId: tabId) },
                         onDiscardSchemaDraft: { controller.discardSchemaDraft(tabId: tabId) },
-                        onToggleDdlPreview: { toggleDdlPreviewDrawer() },
-                        onSubmitAllowedDdl: {
+                        onSubmitDirectDdl: {
                             Task { await controller.applySingleTableDdl(tabId: tabId) }
                         },
-                        onOpenDdlInSqlTab: {
-                            if let sql = state.ddlPreviewPlan?.combinedSql {
-                                openPreviewSqlInNewTab(sql, state: state)
-                            }
-                        },
+                        ddlPreviewActions: makeDdlPreviewActions(state: state),
                         onEditTableProperties: {
                             Task { await controller.openTablePropertiesSheet(for: state.target) }
                         }
@@ -192,6 +184,11 @@ private extension PaginatedTableTabView {
             }
             Divider()
         }
+
+        if state.subViewMode != .data, let notice = state.externalSchemaNotice {
+            externalSchemaNoticeBanner(notice: notice, state: state)
+            Divider()
+        }
     }
 
     private var hiddenShortcutButtons: some View {
@@ -203,7 +200,7 @@ private extension PaginatedTableTabView {
                 if state.subViewMode == .data, state.editDraft.hasChanges {
                     toggleSqlPreviewDrawer(state: state)
                 } else if state.subViewMode != .data, state.schemaDraft.hasChanges {
-                    toggleDdlPreviewDrawer()
+                    setDdlPreviewPopoverOpen(!state.isDdlPreviewPopoverOpen)
                 }
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])

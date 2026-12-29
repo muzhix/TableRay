@@ -121,6 +121,10 @@ public extension ConnectedWorkspaceController {
             }
             refreshVerificationsAndMenuBar()
             refreshQueryHistory()
+            if report.errorMessage == nil, !report.disconnectedUnknown, report.transactionState == .autoCommit {
+                let targetDb = report.currentDatabase ?? state.databaseName
+                await refreshOpenTableSchemasAfterSqlDdl(databaseName: targetDb, executedSql: state.sqlText)
+            }
         } catch {
             tabRegistry.updateSqlTab(id: tabId) { tab in
                 tab.isRunning = false
@@ -317,4 +321,49 @@ public extension ConnectedWorkspaceController {
         }
         return .currentStatement(cursorByte: startByte)
     }
+
+    /// Background read-only refresh triggered after a hand-written SQL tab finishes executing DDL.
+    func refreshOpenTableSchemasAfterSqlDdl(databaseName: String, executedSql: String) async {
+        guard SqlDdlChangeDetector.containsSchemaMutation(executedSql) else { return }
+        if SqlDdlChangeDetector.containsTableCatalogMutation(executedSql) {
+            await loadLazyRootTree()
+        }
+        guard let metaId = metadataSessionId ?? browseSessionId else { return }
+        let matchingTabs = tabRegistry.tabs.compactMap { item -> OpenTableRefreshCandidate? in
+            guard case let .table(tab) = item,
+                  databaseName.isEmpty || tab.target.database == databaseName
+            else { return nil }
+            return OpenTableRefreshCandidate(
+                tabId: "table:\(tab.id)",
+                target: tab.target,
+                oldDigest: tab.schemaSnapshot?.schemaDigest,
+                hasDraft: tab.schemaDraft.hasChanges
+            )
+        }
+        for entry in matchingTabs {
+            guard let snap = try? await engine.captureTableSchema(sessionId: metaId, target: entry.target) else {
+                continue
+            }
+            if entry.oldDigest != nil, snap.schemaDigest == entry.oldDigest {
+                continue
+            }
+            if entry.hasDraft {
+                tabRegistry.updateTableTab(id: entry.tabId) {
+                    $0.externalSchemaNotice = "检测到表「\(entry.target.objectName)」结构已在 SQL 标签更新，建议放弃本地草稿并刷新最新结构。"
+                }
+            } else {
+                tabRegistry.updateTableTab(id: entry.tabId) {
+                    $0.schemaSnapshot = snap
+                    $0.externalSchemaNotice = nil
+                }
+            }
+        }
+    }
+}
+
+private struct OpenTableRefreshCandidate {
+    let tabId: String
+    let target: AppObjectIdentity
+    let oldDigest: String?
+    let hasDraft: Bool
 }

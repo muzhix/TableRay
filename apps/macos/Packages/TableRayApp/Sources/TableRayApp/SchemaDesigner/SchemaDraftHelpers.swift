@@ -134,3 +134,39 @@ public enum SchemaDraftHelpers {
         return replacement.id
     }
 }
+
+/// Lightweight read-only cache-invalidation detector for hand-written DDL in SQL tabs.
+/// Strictly used to refresh open table schema snapshots after successful SQL execution—NEVER for
+/// permission or safety enforcement (`blueprint.md §4.2`).
+public enum SqlDdlChangeDetector {
+    public static func containsSchemaMutation(_ sql: String) -> Bool {
+        let normalized = sql
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+            .uppercased()
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        let keywords = [
+            "ALTER TABLE ",
+            "CREATE TABLE ",
+            "DROP TABLE ",
+            "RENAME TABLE ",
+            "CREATE INDEX ",
+            "CREATE UNIQUE INDEX ",
+            "DROP INDEX ",
+            "COMMENT ON ",
+        ]
+        return keywords.contains { normalized.contains($0) }
+    }
+
+    public static func containsTableCatalogMutation(_ sql: String) -> Bool {
+        let normalized = sql
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+            .uppercased()
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        let keywords = ["CREATE TABLE ", "DROP TABLE ", "RENAME TABLE ", " RENAME TO "]
+        return keywords.contains { normalized.contains($0) }
+    }
+}

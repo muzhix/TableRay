@@ -246,3 +246,51 @@ final class SchemaDraftHelpersTests: XCTestCase {
         XCTAssertEqual(changed?.autoIncrement, 500)
     }
 }
+
+final class SchemaRenameAndDdlDetectorTests: XCTestCase {
+    func testUniqueTabRegistryRenameTableTabUpdatesIdTargetAndActiveTab() {
+        var registry = UniqueTabRegistry()
+        let oldTarget = AppObjectIdentity(
+            connectionId: "conn_1",
+            configRevision: 1,
+            accountContext: "dev",
+            database: "sales_dev",
+            schema: nil,
+            objectType: .table,
+            objectName: "orders"
+        )
+        let (oldTabId, _) = registry.openOrFocusTable(oldTarget)
+        XCTAssertEqual(registry.activeTabId, oldTabId)
+
+        let newTarget = AppObjectIdentity(
+            connectionId: "conn_1",
+            configRevision: 1,
+            accountContext: "dev",
+            database: "sales_dev",
+            schema: nil,
+            objectType: .table,
+            objectName: "orders_v2"
+        )
+        let newTabId = registry.renameTableTab(oldTabId: oldTabId, newTarget: newTarget)
+        XCTAssertEqual(newTabId, "table:\(newTarget.id)")
+        XCTAssertEqual(registry.activeTabId, newTabId)
+        XCTAssertEqual(registry.tabs.count, 1)
+        if case let .table(state) = registry.tabs[0] {
+            XCTAssertEqual(state.target.objectName, "orders_v2")
+            XCTAssertEqual(state.tabTitle, "orders_v2")
+        } else {
+            XCTFail("Expected table tab")
+        }
+    }
+
+    func testSqlDdlChangeDetectorRecognizesSchemaMutationsOnly() {
+        XCTAssertTrue(SqlDdlChangeDetector.containsSchemaMutation("ALTER TABLE `orders` ADD COLUMN note text;"))
+        XCTAssertTrue(SqlDdlChangeDetector.containsSchemaMutation("create\n  unique\tindex idx_a on orders(a);"))
+        XCTAssertTrue(SqlDdlChangeDetector.containsSchemaMutation("COMMENT ON COLUMN public.orders.id IS 'pk';"))
+        XCTAssertFalse(SqlDdlChangeDetector.containsSchemaMutation("SELECT * FROM orders WHERE id = 1;"))
+        XCTAssertFalse(SqlDdlChangeDetector.containsSchemaMutation("UPDATE orders SET status = 'paid';"))
+        XCTAssertTrue(SqlDdlChangeDetector.containsTableCatalogMutation("RENAME TABLE orders TO orders_v2;"))
+        XCTAssertTrue(SqlDdlChangeDetector.containsTableCatalogMutation("ALTER TABLE orders RENAME TO orders_v2;"))
+        XCTAssertFalse(SqlDdlChangeDetector.containsTableCatalogMutation("ALTER TABLE orders ADD COLUMN x int;"))
+    }
+}
