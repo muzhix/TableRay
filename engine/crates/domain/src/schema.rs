@@ -30,6 +30,7 @@ pub enum DialectTableMeta {
         charset: Option<String>,
         collation: Option<String>,
         row_format: Option<String>,
+        auto_increment: Option<u64>,
         is_partitioned: bool,
     },
     Postgres {
@@ -233,6 +234,33 @@ pub struct DraftAddIndex {
     pub concurrently: bool,
 }
 
+/// Draft specification for altering table-level properties (`MySQL 8.4` & `PostgreSQL 17`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftAlterTable {
+    pub new_name: Option<String>,
+    pub comment_changed: bool,
+    pub comment: Option<String>,
+    pub engine: Option<String>,
+    pub charset: Option<String>,
+    pub collation: Option<String>,
+    pub convert_existing_columns: bool,
+    pub row_format: Option<String>,
+    pub auto_increment: Option<u64>,
+}
+
+impl DraftAlterTable {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.new_name.is_none()
+            && !self.comment_changed
+            && self.engine.is_none()
+            && self.charset.is_none()
+            && self.collation.is_none()
+            && self.row_format.is_none()
+            && self.auto_increment.is_none()
+    }
+}
+
 /// Local memory-only single-table schema draft shared across `结构` & `索引` subviews.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableSchemaDraft {
@@ -240,6 +268,7 @@ pub struct TableSchemaDraft {
     pub dialect: Dialect,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
+    pub alter_table: Option<DraftAlterTable>,
     pub add_columns: Vec<DraftAddColumn>,
     pub alter_columns: Vec<DraftAlterColumn>,
     pub drop_columns: Vec<String>,
@@ -266,6 +295,7 @@ pub enum DdlExecutionEligibility {
 /// Target operation category for a single DDL plan step (enables UI locate & single-step revert).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DdlStepTargetKind {
+    AlterTable,
     AddColumn,
     AlterColumn,
     DropColumn,
@@ -329,7 +359,8 @@ pub enum DdlApplyOutcome {
 }
 
 /// Computes a deterministic 32-hex-character digest of a table's structural skeleton
-/// (columns, indexes, foreign keys, check constraints, and table comment/meta) for drift checks.
+/// (columns, indexes, foreign keys, check constraints, table comment, and structural table meta)
+/// for drift checks. Intentionally ignores runtime `auto_increment` counters (`blueprint.md §7.2`).
 #[must_use]
 pub fn compute_schema_snapshot_digest(
     identity: &ObjectIdentity,
@@ -338,6 +369,7 @@ pub fn compute_schema_snapshot_digest(
     foreign_keys: &[ForeignKeySpec],
     check_constraints: &[CheckConstraintSpec],
     comment: Option<&str>,
+    table_meta: &DialectTableMeta,
 ) -> String {
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
     let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
@@ -359,6 +391,42 @@ pub fn compute_schema_snapshot_digest(
     feed(identity.object_name.as_bytes());
     if let Some(c) = comment {
         feed(c.as_bytes());
+    }
+    match table_meta {
+        DialectTableMeta::MySql {
+            engine,
+            charset,
+            collation,
+            row_format,
+            ..
+        } => {
+            feed(b"META:MYSQL");
+            if let Some(v) = engine {
+                feed(v.as_bytes());
+            }
+            if let Some(v) = charset {
+                feed(v.as_bytes());
+            }
+            if let Some(v) = collation {
+                feed(v.as_bytes());
+            }
+            if let Some(v) = row_format {
+                feed(v.as_bytes());
+            }
+        }
+        DialectTableMeta::Postgres {
+            tablespace,
+            relkind,
+            has_rls,
+            is_partitioned,
+        } => {
+            feed(b"META:PG");
+            if let Some(v) = tablespace {
+                feed(v.as_bytes());
+            }
+            feed(relkind.as_bytes());
+            feed(&[u8::from(*has_rls), u8::from(*is_partitioned)]);
+        }
     }
 
     for col in columns {
@@ -457,6 +525,14 @@ mod tests {
                 extra_raw: "auto_increment".to_owned(),
             },
         };
+        let meta = DialectTableMeta::MySql {
+            engine: Some("InnoDB".to_owned()),
+            charset: Some("utf8mb4".to_owned()),
+            collation: Some("utf8mb4_0900_ai_ci".to_owned()),
+            row_format: Some("Dynamic".to_owned()),
+            auto_increment: Some(1),
+            is_partitioned: false,
+        };
         let d1 = compute_schema_snapshot_digest(
             &identity,
             std::slice::from_ref(&col),
@@ -464,6 +540,7 @@ mod tests {
             &[],
             &[],
             None,
+            &meta,
         );
         let idx = IndexSchemaSpec {
             name: "idx_orders_id".to_owned(),
@@ -481,7 +558,7 @@ mod tests {
             comment: None,
             dialect_meta: DialectIndexMeta::MySql { is_visible: true },
         };
-        let d2 = compute_schema_snapshot_digest(&identity, &[col], &[idx], &[], &[], None);
+        let d2 = compute_schema_snapshot_digest(&identity, &[col], &[idx], &[], &[], None, &meta);
         assert_ne!(d1, d2);
         assert_eq!(d1.len(), 32);
     }

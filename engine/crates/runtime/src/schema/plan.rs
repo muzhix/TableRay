@@ -1,8 +1,8 @@
 use tableray_domain::{
     ColumnDefaultKind, ColumnPosition, DdlExecutionEligibility, DdlPlanStep, DdlStepTargetKind,
-    Dialect, DraftAddColumn, DraftAddIndex, DraftAlterColumn, EngineError, ErrorCategory,
-    ExecutionPhase, IndexKind, IndexSortDirection, KnownEffect, SafetyProfile, SchemaRiskLevel,
-    SingleTableDdlPlan, TableSchemaDraft, validate_sql_identifier,
+    Dialect, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftAlterTable, EngineError,
+    ErrorCategory, ExecutionPhase, IndexKind, IndexSortDirection, KnownEffect, SafetyProfile,
+    SchemaRiskLevel, SingleTableDdlPlan, TableSchemaDraft, validate_sql_identifier,
 };
 
 /// Deterministically compiles a local `TableSchemaDraft` into an immutable `SingleTableDdlPlan`
@@ -20,6 +20,17 @@ pub fn build_single_table_ddl_plan(
     let mut steps: Vec<DdlPlanStep> = Vec::new();
     let mut uncovered_warnings: Vec<String> = Vec::new();
     let mut step_index: u32 = 0;
+
+    // 0. Non-rename table-level metadata changes (comment / charset / engine / row_format / auto_increment)
+    if let Some(alter_tbl) = &draft.alter_table {
+        append_table_property_steps(
+            draft,
+            alter_tbl,
+            &mut steps,
+            &mut uncovered_warnings,
+            &mut step_index,
+        )?;
+    }
 
     // 1. Add columns (1.0 whitelist executable)
     for col in &draft.add_columns {
@@ -217,6 +228,31 @@ pub fn build_single_table_ddl_plan(
             ),
         });
         step_index += 1;
+    }
+
+    // 6. Table rename MUST execute last so prior column/index statements still reference the old name.
+    if let Some(alter_tbl) = &draft.alter_table
+        && let Some(new_name) = alter_tbl
+            .new_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != draft.target.object_name)
+    {
+        validate_sql_identifier(new_name, "table")?;
+        let sql = emit_rename_table_sql(draft, new_name);
+        steps.push(DdlPlanStep {
+            step_index,
+            target_kind: DdlStepTargetKind::AlterTable,
+            target_name: new_name.to_owned(),
+            summary: format!("重命名表 {} → {new_name}", draft.target.object_name),
+            sql,
+            risk_level: SchemaRiskLevel::High,
+            is_whitelist_executable: false,
+            block_reason: Some(
+                "1.0 重命名表属于高风险变更（可能影响视图、外键或应用引用），请核对后通过 SQL 标签执行。"
+                    .to_owned(),
+            ),
+        });
     }
 
     if steps.is_empty() {
@@ -632,6 +668,234 @@ fn emit_drop_index_sql(draft: &TableSchemaDraft, idx_name: &str) -> String {
         Dialect::Postgres17 => {
             let schema = draft.target.schema.as_deref().unwrap_or("public");
             format!("DROP INDEX {}.{}", quote_pg(schema), quote_pg(idx_name))
+        }
+    }
+}
+
+fn validate_mysql_token(value: &str, field: &str) -> Result<String, EngineError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    {
+        return Err(EngineError::new(
+            ErrorCategory::Syntax,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!("无效的 {field} 参数值：`{value}`。"),
+            "仅允许使用字母、数字与下划线组成的合法方言关键字。",
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn append_table_property_steps(
+    draft: &TableSchemaDraft,
+    alter: &DraftAlterTable,
+    steps: &mut Vec<DdlPlanStep>,
+    uncovered_warnings: &mut Vec<String>,
+    step_index: &mut u32,
+) -> Result<(), EngineError> {
+    let tbl = qualified_table(draft);
+    let tbl_name = draft.target.object_name.clone();
+
+    if alter.comment_changed {
+        let (sql, summary) = match draft.dialect {
+            Dialect::MySql84 => {
+                let text = alter.comment.as_deref().unwrap_or("");
+                (
+                    format!("ALTER TABLE {tbl} COMMENT = {}", quote_sql_string(text)),
+                    if text.is_empty() {
+                        "清空表注释".to_owned()
+                    } else {
+                        "修改表注释".to_owned()
+                    },
+                )
+            }
+            Dialect::Postgres17 => match alter.comment.as_deref().filter(|c| !c.is_empty()) {
+                Some(text) => (
+                    format!("COMMENT ON TABLE {tbl} IS {}", quote_sql_string(text)),
+                    "修改表注释".to_owned(),
+                ),
+                None => (
+                    format!("COMMENT ON TABLE {tbl} IS NULL"),
+                    "清空表注释".to_owned(),
+                ),
+            },
+        };
+        steps.push(DdlPlanStep {
+            step_index: *step_index,
+            target_kind: DdlStepTargetKind::AlterTable,
+            target_name: tbl_name.clone(),
+            summary,
+            sql,
+            risk_level: SchemaRiskLevel::Low,
+            is_whitelist_executable: true,
+            block_reason: None,
+        });
+        *step_index += 1;
+    }
+
+    if draft.dialect != Dialect::MySql84 {
+        return Ok(());
+    }
+
+    let charset = alter
+        .charset
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let collation = alter
+        .collation
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if charset.is_some() || collation.is_some() {
+        let cs = match charset {
+            Some(v) => Some(validate_mysql_token(v, "charset")?),
+            None => None,
+        };
+        let co = match collation {
+            Some(v) => Some(validate_mysql_token(v, "collation")?),
+            None => None,
+        };
+        if alter.convert_existing_columns {
+            let cs_name = cs.clone().ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Syntax,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    "勾选「转换已有字符串列字符集」时必须指定目标字符集。".to_owned(),
+                    "请先选择目标默认字符集。",
+                )
+            })?;
+            let mut sql = format!("ALTER TABLE {tbl} CONVERT TO CHARACTER SET {cs_name}");
+            if let Some(co_name) = &co {
+                sql.push_str(&format!(" COLLATE {co_name}"));
+            }
+            uncovered_warnings.push(
+                "CONVERT TO CHARACTER SET 会重建并转换已有字符串列数据，可能产生锁表与字符截断风险。"
+                    .to_owned(),
+            );
+            steps.push(DdlPlanStep {
+                step_index: *step_index,
+                target_kind: DdlStepTargetKind::AlterTable,
+                target_name: tbl_name.clone(),
+                summary: format!("转换表与已有列字符集 ({cs_name})"),
+                sql,
+                risk_level: SchemaRiskLevel::High,
+                is_whitelist_executable: false,
+                block_reason: Some(
+                    "CONVERT TO CHARACTER SET 属于全表重建高风险变更，请核对后通过 SQL 标签执行。"
+                        .to_owned(),
+                ),
+            });
+            *step_index += 1;
+        } else {
+            let mut clauses = Vec::new();
+            if let Some(cs_name) = &cs {
+                clauses.push(format!("DEFAULT CHARACTER SET {cs_name}"));
+            }
+            if let Some(co_name) = &co {
+                clauses.push(format!("DEFAULT COLLATE {co_name}"));
+            }
+            let label = match (&cs, &co) {
+                (Some(c), Some(l)) => format!("{c} / {l}"),
+                (Some(c), None) => c.clone(),
+                (None, Some(l)) => l.clone(),
+                (None, None) => String::new(),
+            };
+            steps.push(DdlPlanStep {
+                step_index: *step_index,
+                target_kind: DdlStepTargetKind::AlterTable,
+                target_name: tbl_name.clone(),
+                summary: format!("修改表默认字符集与排序规则 ({label})"),
+                sql: format!("ALTER TABLE {tbl} {}", clauses.join(" ")),
+                risk_level: SchemaRiskLevel::Low,
+                is_whitelist_executable: true,
+                block_reason: None,
+            });
+            *step_index += 1;
+        }
+    }
+
+    if let Some(raw_engine) = alter
+        .engine
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let engine = validate_mysql_token(raw_engine, "engine")?;
+        steps.push(DdlPlanStep {
+            step_index: *step_index,
+            target_kind: DdlStepTargetKind::AlterTable,
+            target_name: tbl_name.clone(),
+            summary: format!("修改表存储引擎 ({engine})"),
+            sql: format!("ALTER TABLE {tbl} ENGINE = {engine}"),
+            risk_level: SchemaRiskLevel::High,
+            is_whitelist_executable: false,
+            block_reason: Some(
+                "修改存储引擎会重建全表并可能改变事务/外键语义，请核对后通过 SQL 标签执行。"
+                    .to_owned(),
+            ),
+        });
+        *step_index += 1;
+    }
+
+    if let Some(raw_rf) = alter
+        .row_format
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let rf = validate_mysql_token(raw_rf, "row_format")?.to_ascii_uppercase();
+        steps.push(DdlPlanStep {
+            step_index: *step_index,
+            target_kind: DdlStepTargetKind::AlterTable,
+            target_name: tbl_name.clone(),
+            summary: format!("修改表行格式 ({rf})"),
+            sql: format!("ALTER TABLE {tbl} ROW_FORMAT = {rf}"),
+            risk_level: SchemaRiskLevel::High,
+            is_whitelist_executable: false,
+            block_reason: Some(
+                "修改行格式可能触发全表重建，请核对后通过 SQL 标签执行。".to_owned(),
+            ),
+        });
+        *step_index += 1;
+    }
+
+    if let Some(next_auto_inc) = alter.auto_increment {
+        steps.push(DdlPlanStep {
+            step_index: *step_index,
+            target_kind: DdlStepTargetKind::AlterTable,
+            target_name: tbl_name,
+            summary: format!("设置表 AUTO_INCREMENT = {next_auto_inc}"),
+            sql: format!("ALTER TABLE {tbl} AUTO_INCREMENT = {next_auto_inc}"),
+            risk_level: SchemaRiskLevel::Low,
+            is_whitelist_executable: true,
+            block_reason: None,
+        });
+        *step_index += 1;
+    }
+
+    Ok(())
+}
+
+fn emit_rename_table_sql(draft: &TableSchemaDraft, new_name: &str) -> String {
+    match draft.dialect {
+        Dialect::MySql84 => format!(
+            "RENAME TABLE {}.{} TO {}.{}",
+            quote_mysql(&draft.target.database),
+            quote_mysql(&draft.target.object_name),
+            quote_mysql(&draft.target.database),
+            quote_mysql(new_name)
+        ),
+        Dialect::Postgres17 => {
+            let tbl = qualified_table(draft);
+            format!("ALTER TABLE {tbl} RENAME TO {}", quote_pg(new_name))
         }
     }
 }

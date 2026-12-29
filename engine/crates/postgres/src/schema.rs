@@ -448,6 +448,13 @@ pub(crate) async fn capture_table_schema_snapshot(
         comment.as_deref(),
     );
 
+    let table_meta = DialectTableMeta::Postgres {
+        tablespace,
+        relkind,
+        has_rls,
+        is_partitioned,
+    };
+
     let schema_digest = compute_schema_snapshot_digest(
         target,
         &columns,
@@ -455,6 +462,7 @@ pub(crate) async fn capture_table_schema_snapshot(
         &foreign_keys,
         &check_constraints,
         comment.as_deref(),
+        &table_meta,
     );
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -474,12 +482,7 @@ pub(crate) async fn capture_table_schema_snapshot(
         foreign_keys,
         check_constraints,
         triggers,
-        table_meta: DialectTableMeta::Postgres {
-            tablespace,
-            relkind,
-            has_rls,
-            is_partitioned,
-        },
+        table_meta,
         raw_ddl,
         uncovered_items,
     })

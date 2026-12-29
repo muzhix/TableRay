@@ -1,9 +1,10 @@
 use tableray_domain::{
     CheckConstraintSpec, ColumnDefaultKind, ColumnPosition, ColumnSchemaSpec, DdlApplyOutcome,
     DdlExecutionEligibility, DdlPlanStep, DdlStepTargetKind, DialectColumnMeta, DialectIndexMeta,
-    DialectTableMeta, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftIndexKeyPart,
-    ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec, IndexSortDirection, SchemaRiskLevel,
-    SingleTableDdlPlan, TableSchemaDraft, TableSchemaSnapshot, TriggerSummary, UncoveredSchemaItem,
+    DialectTableMeta, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftAlterTable,
+    DraftIndexKeyPart, ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec,
+    IndexSortDirection, SchemaRiskLevel, SingleTableDdlPlan, TableSchemaDraft, TableSchemaSnapshot,
+    TriggerSummary, UncoveredSchemaItem,
 };
 
 use crate::m3_types::{FfiExecutionReceiptRecord, FfiTaskJobRecord};
@@ -16,6 +17,7 @@ pub enum FfiDialectTableMeta {
         charset: Option<String>,
         collation: Option<String>,
         row_format: Option<String>,
+        auto_increment: Option<u64>,
         is_partitioned: bool,
     },
     Postgres {
@@ -220,11 +222,25 @@ pub struct FfiDraftAddIndex {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiDraftAlterTable {
+    pub new_name: Option<String>,
+    pub comment_changed: bool,
+    pub comment: Option<String>,
+    pub engine: Option<String>,
+    pub charset: Option<String>,
+    pub collation: Option<String>,
+    pub convert_existing_columns: bool,
+    pub row_format: Option<String>,
+    pub auto_increment: Option<u64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiTableSchemaDraft {
     pub target: FfiObjectIdentity,
     pub dialect: FfiDialect,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
+    pub alter_table: Option<FfiDraftAlterTable>,
     pub add_columns: Vec<FfiDraftAddColumn>,
     pub alter_columns: Vec<FfiDraftAlterColumn>,
     pub drop_columns: Vec<String>,
@@ -248,6 +264,7 @@ pub enum FfiDdlExecutionEligibility {
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum FfiDdlStepTargetKind {
+    AlterTable,
     AddColumn,
     AlterColumn,
     DropColumn,
@@ -317,12 +334,14 @@ impl From<DialectTableMeta> for FfiDialectTableMeta {
                 charset,
                 collation,
                 row_format,
+                auto_increment,
                 is_partitioned,
             } => Self::MySql {
                 engine,
                 charset,
                 collation,
                 row_format,
+                auto_increment,
                 is_partitioned,
             },
             DialectTableMeta::Postgres {
@@ -634,6 +653,22 @@ impl From<FfiDraftAddIndex> for DraftAddIndex {
     }
 }
 
+impl From<FfiDraftAlterTable> for DraftAlterTable {
+    fn from(v: FfiDraftAlterTable) -> Self {
+        Self {
+            new_name: v.new_name,
+            comment_changed: v.comment_changed,
+            comment: v.comment,
+            engine: v.engine,
+            charset: v.charset,
+            collation: v.collation,
+            convert_existing_columns: v.convert_existing_columns,
+            row_format: v.row_format,
+            auto_increment: v.auto_increment,
+        }
+    }
+}
+
 impl From<FfiTableSchemaDraft> for TableSchemaDraft {
     fn from(v: FfiTableSchemaDraft) -> Self {
         Self {
@@ -641,6 +676,7 @@ impl From<FfiTableSchemaDraft> for TableSchemaDraft {
             dialect: v.dialect.into(),
             base_snapshot_revision: v.base_snapshot_revision,
             base_schema_digest: v.base_schema_digest,
+            alter_table: v.alter_table.map(Into::into),
             add_columns: v.add_columns.into_iter().map(Into::into).collect(),
             alter_columns: v.alter_columns.into_iter().map(Into::into).collect(),
             drop_columns: v.drop_columns,
@@ -673,6 +709,7 @@ impl From<DdlExecutionEligibility> for FfiDdlExecutionEligibility {
 impl From<DdlStepTargetKind> for FfiDdlStepTargetKind {
     fn from(v: DdlStepTargetKind) -> Self {
         match v {
+            DdlStepTargetKind::AlterTable => Self::AlterTable,
             DdlStepTargetKind::AddColumn => Self::AddColumn,
             DdlStepTargetKind::AlterColumn => Self::AlterColumn,
             DdlStepTargetKind::DropColumn => Self::DropColumn,

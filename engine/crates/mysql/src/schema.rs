@@ -37,11 +37,12 @@ pub(crate) async fn capture_table_schema_snapshot(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<u64>,
     );
     let table_row: Option<TableMetaRow> = conn
         .exec_first(
             "SELECT t.ENGINE, c.CHARACTER_SET_NAME, t.TABLE_COLLATION, t.ROW_FORMAT,
-                    t.TABLE_COMMENT, t.CREATE_OPTIONS
+                    t.TABLE_COMMENT, t.CREATE_OPTIONS, t.AUTO_INCREMENT
              FROM information_schema.TABLES t
              LEFT JOIN information_schema.COLLATION_CHARACTER_SET_APPLICABILITY c
                ON c.COLLATION_NAME = t.TABLE_COLLATION
@@ -52,8 +53,15 @@ pub(crate) async fn capture_table_schema_snapshot(
         .await
         .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
 
-    let Some((engine, table_charset, table_collation, row_format, table_comment, create_options)) =
-        table_row
+    let Some((
+        engine,
+        table_charset,
+        table_collation,
+        row_format,
+        table_comment,
+        create_options,
+        auto_increment,
+    )) = table_row
     else {
         return Err(EngineError::new(
             ErrorCategory::Permission,
@@ -368,6 +376,15 @@ pub(crate) async fn capture_table_schema_snapshot(
         _ => String::new(),
     };
 
+    let table_meta = DialectTableMeta::MySql {
+        engine,
+        charset: table_charset,
+        collation: table_collation,
+        row_format,
+        auto_increment,
+        is_partitioned,
+    };
+
     let schema_digest = compute_schema_snapshot_digest(
         target,
         &columns,
@@ -375,6 +392,7 @@ pub(crate) async fn capture_table_schema_snapshot(
         &foreign_keys,
         &check_constraints,
         comment.as_deref(),
+        &table_meta,
     );
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -394,13 +412,7 @@ pub(crate) async fn capture_table_schema_snapshot(
         foreign_keys,
         check_constraints,
         triggers,
-        table_meta: DialectTableMeta::MySql {
-            engine,
-            charset: table_charset,
-            collation: table_collation,
-            row_format,
-            is_partitioned,
-        },
+        table_meta,
         raw_ddl,
         uncovered_items,
     })

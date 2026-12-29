@@ -40,12 +40,13 @@ enum EngineSchemaBridgeMapper {
 
     private static func fromFfiTableMeta(_ meta: FfiDialectTableMeta) -> AppDialectTableMeta {
         switch meta {
-        case let .mySql(engine, charset, collation, rowFormat, isPartitioned):
+        case let .mySql(engine, charset, collation, rowFormat, autoIncrement, isPartitioned):
             .mysql(
                 engine: engine,
                 charset: charset,
                 collation: collation,
                 rowFormat: rowFormat,
+                autoIncrement: autoIncrement,
                 isPartitioned: isPartitioned
             )
         case let .postgres(tablespace, relkind, hasRls, isPartitioned):
@@ -141,11 +142,26 @@ extension EngineSchemaBridgeMapper {
             dialect: EngineBridgeMapper.toFfiDialect(snapshot.dialect),
             baseSnapshotRevision: snapshot.snapshotRevision,
             baseSchemaDigest: snapshot.schemaDigest,
+            alterTable: draft.alterTable.flatMap { $0.isEmpty ? nil : toFfiAlterTable($0) },
             addColumns: draft.addColumns.map(toFfiAddColumn),
             alterColumns: draft.alterColumns.map(toFfiAlterColumn),
             dropColumns: draft.dropColumns,
             addIndexes: draft.addIndexes.map(toFfiAddIndex),
             dropIndexes: draft.dropIndexes
+        )
+    }
+
+    private static func toFfiAlterTable(_ tbl: AppDraftAlterTable) -> FfiDraftAlterTable {
+        FfiDraftAlterTable(
+            newName: tbl.newName,
+            commentChanged: tbl.commentChanged,
+            comment: tbl.comment,
+            engine: tbl.engine,
+            charset: tbl.charset,
+            collation: tbl.collation,
+            convertExistingColumns: tbl.convertExistingColumns,
+            rowFormat: tbl.rowFormat,
+            autoIncrement: tbl.autoIncrement
         )
     }
 
@@ -261,6 +277,7 @@ extension EngineSchemaBridgeMapper {
 
     private static func fromFfiStepTargetKind(_ val: FfiDdlStepTargetKind) -> AppDdlStepTargetKind {
         switch val {
+        case .alterTable: .alterTable
         case .addColumn: .addColumn
         case .alterColumn: .alterColumn
         case .dropColumn: .dropColumn

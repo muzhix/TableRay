@@ -131,7 +131,14 @@ public struct AppDraftAlterColumn: Sendable, Equatable, Identifiable {
     }
 
     public mutating func recomputeDiffFlags(against original: AppColumnSchemaSpec) {
+        let origCollation: String? = switch original.dialectMeta {
+        case let .mysql(_, collation, _, _, _, _, _): collation
+        case let .postgres(collation, _, _, _): collation
+        }
+        let collationChanged = (collation ?? "") != (origCollation ?? "")
+        let isPostgres = if case .postgres = original.dialectMeta { true } else { false }
         dataTypeChanged = dataType.trimmingCharacters(in: .whitespacesAndNewlines) != original.dataType
+            || (isPostgres && collationChanged)
         nullableChanged = nullable != original.nullable
         defaultChanged = defaultValue != original.defaultValue
         commentChanged = (comment ?? "") != (original.comment ?? "")
@@ -205,7 +212,47 @@ public struct AppDraftAddIndex: Sendable, Equatable, Identifiable {
     }
 }
 
+public struct AppDraftAlterTable: Sendable, Equatable {
+    public var newName: String?
+    public var commentChanged: Bool
+    public var comment: String?
+    public var engine: String?
+    public var charset: String?
+    public var collation: String?
+    public var convertExistingColumns: Bool
+    public var rowFormat: String?
+    public var autoIncrement: UInt64?
+
+    public init(
+        newName: String? = nil,
+        commentChanged: Bool = false,
+        comment: String? = nil,
+        engine: String? = nil,
+        charset: String? = nil,
+        collation: String? = nil,
+        convertExistingColumns: Bool = false,
+        rowFormat: String? = nil,
+        autoIncrement: UInt64? = nil
+    ) {
+        self.newName = newName
+        self.commentChanged = commentChanged
+        self.comment = comment
+        self.engine = engine
+        self.charset = charset
+        self.collation = collation
+        self.convertExistingColumns = convertExistingColumns
+        self.rowFormat = rowFormat
+        self.autoIncrement = autoIncrement
+    }
+
+    public var isEmpty: Bool {
+        newName == nil && !commentChanged && engine == nil && charset == nil
+            && collation == nil && rowFormat == nil && autoIncrement == nil
+    }
+}
+
 public struct TableSchemaDraftState: Sendable, Equatable {
+    public var alterTable: AppDraftAlterTable?
     public var addColumns: [AppDraftAddColumn] = []
     public var alterColumns: [AppDraftAlterColumn] = []
     public var dropColumns: [String] = []
@@ -214,18 +261,23 @@ public struct TableSchemaDraftState: Sendable, Equatable {
 
     public init() {}
 
+    public var hasTableAlter: Bool {
+        alterTable.map { !$0.isEmpty } ?? false
+    }
+
     public var hasChanges: Bool {
-        !addColumns.isEmpty || !alterColumns.isEmpty || !dropColumns.isEmpty
+        hasTableAlter || !addColumns.isEmpty || !alterColumns.isEmpty || !dropColumns.isEmpty
             || !addIndexes.isEmpty || !dropIndexes.isEmpty
     }
 
     public var totalChangeCount: Int {
-        addColumns.count + alterColumns.count + dropColumns.count
+        (hasTableAlter ? 1 : 0) + addColumns.count + alterColumns.count + dropColumns.count
             + addIndexes.count + dropIndexes.count
     }
 
     public var summaryText: String {
         var parts: [String] = []
+        if hasTableAlter { parts.append("~表属性") }
         if !addColumns.isEmpty { parts.append("+\(addColumns.count) 列") }
         if !alterColumns.isEmpty { parts.append("~\(alterColumns.count) 列") }
         if !dropColumns.isEmpty { parts.append("-\(dropColumns.count) 列") }
@@ -235,6 +287,7 @@ public struct TableSchemaDraftState: Sendable, Equatable {
     }
 
     public mutating func clear() {
+        alterTable = nil
         addColumns.removeAll()
         alterColumns.removeAll()
         dropColumns.removeAll()
@@ -253,6 +306,8 @@ public struct TableSchemaDraftState: Sendable, Equatable {
     /// Reverts a single DDL plan step target from this local schema draft.
     public mutating func revertStep(kind: AppDdlStepTargetKind, targetName: String) {
         switch kind {
+        case .alterTable:
+            alterTable = nil
         case .addColumn:
             addColumns.removeAll { $0.name == targetName }
             reconcileIndexesAfterRemovingColumn(named: targetName)
@@ -269,6 +324,7 @@ public struct TableSchemaDraftState: Sendable, Equatable {
 }
 
 public enum AppDdlStepTargetKind: Sendable, Equatable {
+    case alterTable
     case addColumn
     case alterColumn
     case dropColumn

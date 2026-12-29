@@ -4,10 +4,10 @@ pub(crate) mod plan;
 #[cfg(test)]
 mod tests {
     use tableray_domain::{
-        ColumnDefaultKind, ColumnPosition, ConnectionId, DdlExecutionEligibility, Dialect,
-        DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftIndexKeyPart, IndexKind,
-        IndexSortDirection, ObjectIdentity, ObjectType, SafetyProfile, SchemaRiskLevel,
-        TableSchemaDraft,
+        ColumnDefaultKind, ColumnPosition, ConnectionId, DdlExecutionEligibility,
+        DdlStepTargetKind, Dialect, DraftAddColumn, DraftAddIndex, DraftAlterColumn,
+        DraftAlterTable, DraftIndexKeyPart, IndexKind, IndexSortDirection, ObjectIdentity,
+        ObjectType, SafetyProfile, SchemaRiskLevel, TableSchemaDraft,
     };
 
     use super::plan::build_single_table_ddl_plan;
@@ -35,6 +35,7 @@ mod tests {
             dialect: Dialect::MySql84,
             base_snapshot_revision: 1,
             base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: None,
             add_columns: vec![DraftAddColumn {
                 name: "remark".to_owned(),
                 data_type: "varchar(255)".to_owned(),
@@ -92,6 +93,7 @@ mod tests {
             dialect: Dialect::Postgres17,
             base_snapshot_revision: 1,
             base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: None,
             add_columns: Vec::new(),
             alter_columns: vec![DraftAlterColumn {
                 original_name: "status".to_owned(),
@@ -135,6 +137,7 @@ mod tests {
             dialect: Dialect::Postgres17,
             base_snapshot_revision: 1,
             base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: None,
             add_columns: vec![DraftAddColumn {
                 name: "tag".to_owned(),
                 data_type: "text".to_owned(),
@@ -163,6 +166,7 @@ mod tests {
             dialect: Dialect::Postgres17,
             base_snapshot_revision: 1,
             base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: None,
             add_columns: Vec::new(),
             alter_columns: vec![DraftAlterColumn {
                 original_name: "id".to_owned(),
@@ -206,6 +210,7 @@ mod tests {
             dialect: Dialect::MySql84,
             base_snapshot_revision: 1,
             base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: None,
             add_columns: Vec::new(),
             alter_columns: vec![
                 DraftAlterColumn {
@@ -262,5 +267,151 @@ mod tests {
         );
         assert_eq!(plan.uncovered_warnings.len(), 1);
         assert!(plan.uncovered_warnings[0].contains("updated_at"));
+    }
+
+    #[test]
+    fn mysql_alter_table_comment_and_default_charset_is_whitelist() {
+        let draft = TableSchemaDraft {
+            target: sample_target(Dialect::MySql84),
+            dialect: Dialect::MySql84,
+            base_snapshot_revision: 1,
+            base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: Some(DraftAlterTable {
+                new_name: None,
+                comment_changed: true,
+                comment: Some("订单主表".to_owned()),
+                engine: None,
+                charset: Some("utf8mb4".to_owned()),
+                collation: Some("utf8mb4_unicode_ci".to_owned()),
+                convert_existing_columns: false,
+                row_format: None,
+                auto_increment: Some(2000),
+            }),
+            add_columns: Vec::new(),
+            alter_columns: Vec::new(),
+            drop_columns: Vec::new(),
+            add_indexes: Vec::new(),
+            drop_indexes: Vec::new(),
+        };
+
+        let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
+        assert_eq!(
+            plan.eligibility,
+            DdlExecutionEligibility::ExecutableWhitelist
+        );
+        assert_eq!(plan.overall_risk, SchemaRiskLevel::Low);
+        assert_eq!(plan.steps.len(), 3);
+        assert_eq!(plan.steps[0].target_kind, DdlStepTargetKind::AlterTable);
+        assert_eq!(
+            plan.steps[0].sql,
+            "ALTER TABLE `sales_dev`.`orders` COMMENT = '订单主表'"
+        );
+        assert_eq!(
+            plan.steps[1].sql,
+            "ALTER TABLE `sales_dev`.`orders` DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_unicode_ci"
+        );
+        assert_eq!(
+            plan.steps[2].sql,
+            "ALTER TABLE `sales_dev`.`orders` AUTO_INCREMENT = 2000"
+        );
+    }
+
+    #[test]
+    fn mysql_convert_to_and_rename_table_are_plan_only_and_rename_runs_last() {
+        let draft = TableSchemaDraft {
+            target: sample_target(Dialect::MySql84),
+            dialect: Dialect::MySql84,
+            base_snapshot_revision: 1,
+            base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: Some(DraftAlterTable {
+                new_name: Some("orders_v2".to_owned()),
+                comment_changed: true,
+                comment: Some("v2".to_owned()),
+                engine: Some("InnoDB".to_owned()),
+                charset: Some("utf8mb4".to_owned()),
+                collation: Some("utf8mb4_0900_ai_ci".to_owned()),
+                convert_existing_columns: true,
+                row_format: None,
+                auto_increment: None,
+            }),
+            add_columns: vec![DraftAddColumn {
+                name: "tag".to_owned(),
+                data_type: "varchar(32)".to_owned(),
+                nullable: true,
+                default_value: ColumnDefaultKind::None,
+                auto_increment_or_identity: false,
+                charset: None,
+                collation: None,
+                comment: None,
+                position: ColumnPosition::End,
+            }],
+            alter_columns: Vec::new(),
+            drop_columns: Vec::new(),
+            add_indexes: Vec::new(),
+            drop_indexes: Vec::new(),
+        };
+
+        let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::PlanOnlyHighRisk);
+        assert_eq!(plan.overall_risk, SchemaRiskLevel::High);
+        assert!(
+            plan.combined_sql
+                .contains("CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci")
+        );
+        assert!(
+            plan.steps
+                .last()
+                .expect("last step")
+                .sql
+                .contains("RENAME TABLE `sales_dev`.`orders` TO `sales_dev`.`orders_v2`")
+        );
+    }
+
+    #[test]
+    fn postgres_alter_table_comment_is_whitelist_and_rename_is_high_risk() {
+        let draft = TableSchemaDraft {
+            target: sample_target(Dialect::Postgres17),
+            dialect: Dialect::Postgres17,
+            base_snapshot_revision: 1,
+            base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: Some(DraftAlterTable {
+                new_name: None,
+                comment_changed: true,
+                comment: Some("PG 订单表".to_owned()),
+                ..DraftAlterTable::default()
+            }),
+            add_columns: Vec::new(),
+            alter_columns: Vec::new(),
+            drop_columns: Vec::new(),
+            add_indexes: Vec::new(),
+            drop_indexes: Vec::new(),
+        };
+        let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
+        assert_eq!(
+            plan.eligibility,
+            DdlExecutionEligibility::ExecutableWhitelist
+        );
+        assert_eq!(
+            plan.steps[0].sql,
+            "COMMENT ON TABLE \"public\".\"orders\" IS 'PG 订单表'"
+        );
+
+        let rename_draft = TableSchemaDraft {
+            alter_table: Some(DraftAlterTable {
+                new_name: Some("orders_archive".to_owned()),
+                ..DraftAlterTable::default()
+            }),
+            ..draft
+        };
+        let rename_plan =
+            build_single_table_ddl_plan(&rename_draft, SafetyProfile::Standard).expect("plan");
+        assert_eq!(
+            rename_plan.eligibility,
+            DdlExecutionEligibility::PlanOnlyHighRisk
+        );
+        assert_eq!(
+            rename_plan.steps[0].sql,
+            "ALTER TABLE \"public\".\"orders\" RENAME TO \"orders_archive\""
+        );
     }
 }

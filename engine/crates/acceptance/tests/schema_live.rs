@@ -2,9 +2,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tableray_domain::{
     ColumnDefaultKind, ColumnPosition, ConnectionId, DdlApplyOutcome, DdlExecutionEligibility,
-    Dialect, DraftAddColumn, DraftAddIndex, DraftIndexKeyPart, EnvironmentTag, EphemeralCredential,
-    ExecScope, IndexKind, IndexSortDirection, ObjectIdentity, ObjectType, ProfileDraft,
-    SafetyProfile, SessionPurpose, SshPolicy, TableSchemaDraft, TlsPolicy, WriteApproval,
+    Dialect, DraftAddColumn, DraftAddIndex, DraftAlterTable, DraftIndexKeyPart, EnvironmentTag,
+    EphemeralCredential, ExecScope, IndexKind, IndexSortDirection, ObjectIdentity, ObjectType,
+    ProfileDraft, SafetyProfile, SessionPurpose, SshPolicy, TableSchemaDraft, TlsPolicy,
+    WriteApproval,
 };
 use tableray_runtime::{CoreEngineConfig, CoreEngineFacade};
 
@@ -112,6 +113,13 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
         dialect: Dialect::MySql84,
         base_snapshot_revision: snap.snapshot_revision,
         base_schema_digest: snap.schema_digest.clone(),
+        alter_table: Some(DraftAlterTable {
+            comment_changed: true,
+            comment: Some("已更新的表注释".to_owned()),
+            charset: Some("utf8mb4".to_owned()),
+            collation: Some("utf8mb4_unicode_ci".to_owned()),
+            ..DraftAlterTable::default()
+        }),
         add_columns: vec![DraftAddColumn {
             name: "remark".to_owned(),
             data_type: "varchar(128)".to_owned(),
@@ -163,6 +171,10 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
         DdlApplyOutcome::Succeeded {
             refreshed_snapshot, ..
         } => {
+            assert_eq!(
+                refreshed_snapshot.comment.as_deref(),
+                Some("已更新的表注释")
+            );
             assert_eq!(refreshed_snapshot.columns.len(), 6);
             assert!(
                 refreshed_snapshot
@@ -272,6 +284,11 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
         dialect: Dialect::Postgres17,
         base_snapshot_revision: pg_snap.snapshot_revision,
         base_schema_digest: pg_snap.schema_digest.clone(),
+        alter_table: Some(DraftAlterTable {
+            comment_changed: true,
+            comment: Some("PG 已更新表注释".to_owned()),
+            ..DraftAlterTable::default()
+        }),
         add_columns: vec![DraftAddColumn {
             name: "remark".to_owned(),
             data_type: "varchar(128)".to_owned(),
@@ -323,6 +340,10 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
         DdlApplyOutcome::Succeeded {
             refreshed_snapshot, ..
         } => {
+            assert_eq!(
+                refreshed_snapshot.comment.as_deref(),
+                Some("PG 已更新表注释")
+            );
             assert_eq!(refreshed_snapshot.columns.len(), 5);
             assert!(
                 refreshed_snapshot

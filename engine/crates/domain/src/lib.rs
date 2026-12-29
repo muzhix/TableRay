@@ -46,10 +46,10 @@ pub use metadata::{
 pub use schema::{
     CheckConstraintSpec, ColumnDefaultKind, ColumnPosition, ColumnSchemaSpec, DdlApplyOutcome,
     DdlExecutionEligibility, DdlPlanStep, DdlStepTargetKind, DialectColumnMeta, DialectIndexMeta,
-    DialectTableMeta, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftIndexKeyPart,
-    ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec, IndexSortDirection, SchemaRiskLevel,
-    SingleTableDdlPlan, TableSchemaDraft, TableSchemaSnapshot, TriggerSummary, UncoveredSchemaItem,
-    compute_schema_snapshot_digest,
+    DialectTableMeta, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftAlterTable,
+    DraftIndexKeyPart, ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec,
+    IndexSortDirection, SchemaRiskLevel, SingleTableDdlPlan, TableSchemaDraft, TableSchemaSnapshot,
+    TriggerSummary, UncoveredSchemaItem, compute_schema_snapshot_digest,
 };
 pub use session::{DriverDescriptor, RunEvent, RunState, SessionPurpose, TransactionState};
 pub use spi::{

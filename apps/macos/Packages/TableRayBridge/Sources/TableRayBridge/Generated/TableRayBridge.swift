@@ -3495,6 +3495,128 @@ public func FfiConverterTypeFfiDraftAlterColumn_lower(_ value: FfiDraftAlterColu
 }
 
 
+public struct FfiDraftAlterTable {
+    public let newName: String?
+    public let commentChanged: Bool
+    public let comment: String?
+    public let engine: String?
+    public let charset: String?
+    public let collation: String?
+    public let convertExistingColumns: Bool
+    public let rowFormat: String?
+    public let autoIncrement: UInt64?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(newName: String?, commentChanged: Bool, comment: String?, engine: String?, charset: String?, collation: String?, convertExistingColumns: Bool, rowFormat: String?, autoIncrement: UInt64?) {
+        self.newName = newName
+        self.commentChanged = commentChanged
+        self.comment = comment
+        self.engine = engine
+        self.charset = charset
+        self.collation = collation
+        self.convertExistingColumns = convertExistingColumns
+        self.rowFormat = rowFormat
+        self.autoIncrement = autoIncrement
+    }
+}
+
+
+
+extension FfiDraftAlterTable: Equatable, Hashable {
+    public static func ==(lhs: FfiDraftAlterTable, rhs: FfiDraftAlterTable) -> Bool {
+        if lhs.newName != rhs.newName {
+            return false
+        }
+        if lhs.commentChanged != rhs.commentChanged {
+            return false
+        }
+        if lhs.comment != rhs.comment {
+            return false
+        }
+        if lhs.engine != rhs.engine {
+            return false
+        }
+        if lhs.charset != rhs.charset {
+            return false
+        }
+        if lhs.collation != rhs.collation {
+            return false
+        }
+        if lhs.convertExistingColumns != rhs.convertExistingColumns {
+            return false
+        }
+        if lhs.rowFormat != rhs.rowFormat {
+            return false
+        }
+        if lhs.autoIncrement != rhs.autoIncrement {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(newName)
+        hasher.combine(commentChanged)
+        hasher.combine(comment)
+        hasher.combine(engine)
+        hasher.combine(charset)
+        hasher.combine(collation)
+        hasher.combine(convertExistingColumns)
+        hasher.combine(rowFormat)
+        hasher.combine(autoIncrement)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiDraftAlterTable: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDraftAlterTable {
+        return
+            try FfiDraftAlterTable(
+                newName: FfiConverterOptionString.read(from: &buf), 
+                commentChanged: FfiConverterBool.read(from: &buf), 
+                comment: FfiConverterOptionString.read(from: &buf), 
+                engine: FfiConverterOptionString.read(from: &buf), 
+                charset: FfiConverterOptionString.read(from: &buf), 
+                collation: FfiConverterOptionString.read(from: &buf), 
+                convertExistingColumns: FfiConverterBool.read(from: &buf), 
+                rowFormat: FfiConverterOptionString.read(from: &buf), 
+                autoIncrement: FfiConverterOptionUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiDraftAlterTable, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.newName, into: &buf)
+        FfiConverterBool.write(value.commentChanged, into: &buf)
+        FfiConverterOptionString.write(value.comment, into: &buf)
+        FfiConverterOptionString.write(value.engine, into: &buf)
+        FfiConverterOptionString.write(value.charset, into: &buf)
+        FfiConverterOptionString.write(value.collation, into: &buf)
+        FfiConverterBool.write(value.convertExistingColumns, into: &buf)
+        FfiConverterOptionString.write(value.rowFormat, into: &buf)
+        FfiConverterOptionUInt64.write(value.autoIncrement, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDraftAlterTable_lift(_ buf: RustBuffer) throws -> FfiDraftAlterTable {
+    return try FfiConverterTypeFfiDraftAlterTable.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDraftAlterTable_lower(_ value: FfiDraftAlterTable) -> RustBuffer {
+    return FfiConverterTypeFfiDraftAlterTable.lower(value)
+}
+
+
 public struct FfiDraftIndexKeyPart {
     public let columnName: String
     public let direction: FfiIndexSortDirection
@@ -7470,6 +7592,7 @@ public struct FfiTableSchemaDraft {
     public let dialect: FfiDialect
     public let baseSnapshotRevision: UInt64
     public let baseSchemaDigest: String
+    public let alterTable: FfiDraftAlterTable?
     public let addColumns: [FfiDraftAddColumn]
     public let alterColumns: [FfiDraftAlterColumn]
     public let dropColumns: [String]
@@ -7478,11 +7601,12 @@ public struct FfiTableSchemaDraft {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(target: FfiObjectIdentity, dialect: FfiDialect, baseSnapshotRevision: UInt64, baseSchemaDigest: String, addColumns: [FfiDraftAddColumn], alterColumns: [FfiDraftAlterColumn], dropColumns: [String], addIndexes: [FfiDraftAddIndex], dropIndexes: [String]) {
+    public init(target: FfiObjectIdentity, dialect: FfiDialect, baseSnapshotRevision: UInt64, baseSchemaDigest: String, alterTable: FfiDraftAlterTable?, addColumns: [FfiDraftAddColumn], alterColumns: [FfiDraftAlterColumn], dropColumns: [String], addIndexes: [FfiDraftAddIndex], dropIndexes: [String]) {
         self.target = target
         self.dialect = dialect
         self.baseSnapshotRevision = baseSnapshotRevision
         self.baseSchemaDigest = baseSchemaDigest
+        self.alterTable = alterTable
         self.addColumns = addColumns
         self.alterColumns = alterColumns
         self.dropColumns = dropColumns
@@ -7505,6 +7629,9 @@ extension FfiTableSchemaDraft: Equatable, Hashable {
             return false
         }
         if lhs.baseSchemaDigest != rhs.baseSchemaDigest {
+            return false
+        }
+        if lhs.alterTable != rhs.alterTable {
             return false
         }
         if lhs.addColumns != rhs.addColumns {
@@ -7530,6 +7657,7 @@ extension FfiTableSchemaDraft: Equatable, Hashable {
         hasher.combine(dialect)
         hasher.combine(baseSnapshotRevision)
         hasher.combine(baseSchemaDigest)
+        hasher.combine(alterTable)
         hasher.combine(addColumns)
         hasher.combine(alterColumns)
         hasher.combine(dropColumns)
@@ -7550,6 +7678,7 @@ public struct FfiConverterTypeFfiTableSchemaDraft: FfiConverterRustBuffer {
                 dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
                 baseSnapshotRevision: FfiConverterUInt64.read(from: &buf), 
                 baseSchemaDigest: FfiConverterString.read(from: &buf), 
+                alterTable: FfiConverterOptionTypeFfiDraftAlterTable.read(from: &buf), 
                 addColumns: FfiConverterSequenceTypeFfiDraftAddColumn.read(from: &buf), 
                 alterColumns: FfiConverterSequenceTypeFfiDraftAlterColumn.read(from: &buf), 
                 dropColumns: FfiConverterSequenceString.read(from: &buf), 
@@ -7563,6 +7692,7 @@ public struct FfiConverterTypeFfiTableSchemaDraft: FfiConverterRustBuffer {
         FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
         FfiConverterUInt64.write(value.baseSnapshotRevision, into: &buf)
         FfiConverterString.write(value.baseSchemaDigest, into: &buf)
+        FfiConverterOptionTypeFfiDraftAlterTable.write(value.alterTable, into: &buf)
         FfiConverterSequenceTypeFfiDraftAddColumn.write(value.addColumns, into: &buf)
         FfiConverterSequenceTypeFfiDraftAlterColumn.write(value.alterColumns, into: &buf)
         FfiConverterSequenceString.write(value.dropColumns, into: &buf)
@@ -9671,6 +9801,7 @@ extension FfiDdlExecutionEligibility: Equatable, Hashable {}
 
 public enum FfiDdlStepTargetKind {
     
+    case alterTable
     case addColumn
     case alterColumn
     case dropColumn
@@ -9689,15 +9820,17 @@ public struct FfiConverterTypeFfiDdlStepTargetKind: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .addColumn
+        case 1: return .alterTable
         
-        case 2: return .alterColumn
+        case 2: return .addColumn
         
-        case 3: return .dropColumn
+        case 3: return .alterColumn
         
-        case 4: return .addIndex
+        case 4: return .dropColumn
         
-        case 5: return .dropIndex
+        case 5: return .addIndex
+        
+        case 6: return .dropIndex
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -9707,24 +9840,28 @@ public struct FfiConverterTypeFfiDdlStepTargetKind: FfiConverterRustBuffer {
         switch value {
         
         
-        case .addColumn:
+        case .alterTable:
             writeInt(&buf, Int32(1))
         
         
-        case .alterColumn:
+        case .addColumn:
             writeInt(&buf, Int32(2))
         
         
-        case .dropColumn:
+        case .alterColumn:
             writeInt(&buf, Int32(3))
         
         
-        case .addIndex:
+        case .dropColumn:
             writeInt(&buf, Int32(4))
         
         
-        case .dropIndex:
+        case .addIndex:
             writeInt(&buf, Int32(5))
+        
+        
+        case .dropIndex:
+            writeInt(&buf, Int32(6))
         
         }
     }
@@ -9971,7 +10108,7 @@ extension FfiDialectIndexMeta: Equatable, Hashable {}
 
 public enum FfiDialectTableMeta {
     
-    case mySql(engine: String?, charset: String?, collation: String?, rowFormat: String?, isPartitioned: Bool
+    case mySql(engine: String?, charset: String?, collation: String?, rowFormat: String?, autoIncrement: UInt64?, isPartitioned: Bool
     )
     case postgres(tablespace: String?, relkind: String, hasRls: Bool, isPartitioned: Bool
     )
@@ -9988,7 +10125,7 @@ public struct FfiConverterTypeFfiDialectTableMeta: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .mySql(engine: try FfiConverterOptionString.read(from: &buf), charset: try FfiConverterOptionString.read(from: &buf), collation: try FfiConverterOptionString.read(from: &buf), rowFormat: try FfiConverterOptionString.read(from: &buf), isPartitioned: try FfiConverterBool.read(from: &buf)
+        case 1: return .mySql(engine: try FfiConverterOptionString.read(from: &buf), charset: try FfiConverterOptionString.read(from: &buf), collation: try FfiConverterOptionString.read(from: &buf), rowFormat: try FfiConverterOptionString.read(from: &buf), autoIncrement: try FfiConverterOptionUInt64.read(from: &buf), isPartitioned: try FfiConverterBool.read(from: &buf)
         )
         
         case 2: return .postgres(tablespace: try FfiConverterOptionString.read(from: &buf), relkind: try FfiConverterString.read(from: &buf), hasRls: try FfiConverterBool.read(from: &buf), isPartitioned: try FfiConverterBool.read(from: &buf)
@@ -10002,12 +10139,13 @@ public struct FfiConverterTypeFfiDialectTableMeta: FfiConverterRustBuffer {
         switch value {
         
         
-        case let .mySql(engine,charset,collation,rowFormat,isPartitioned):
+        case let .mySql(engine,charset,collation,rowFormat,autoIncrement,isPartitioned):
             writeInt(&buf, Int32(1))
             FfiConverterOptionString.write(engine, into: &buf)
             FfiConverterOptionString.write(charset, into: &buf)
             FfiConverterOptionString.write(collation, into: &buf)
             FfiConverterOptionString.write(rowFormat, into: &buf)
+            FfiConverterOptionUInt64.write(autoIncrement, into: &buf)
             FfiConverterBool.write(isPartitioned, into: &buf)
             
         
@@ -12749,6 +12887,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFfiDraftAlterTable: FfiConverterRustBuffer {
+    typealias SwiftType = FfiDraftAlterTable?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiDraftAlterTable.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiDraftAlterTable.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
