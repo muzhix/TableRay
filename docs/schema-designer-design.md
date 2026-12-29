@@ -121,11 +121,11 @@
 |---|---|---|
 | `⌘F` | `结构` / `索引` | 聚焦顶部列/索引过滤框 |
 | `Space` | `结构` / `索引`（非单元格输入态） | 开关右侧列/索引属性检查器 |
-| `⌘⇧P` | `结构` / `索引` | 开关底部非模态 DDL 预览与变更抽屉 |
-| `⌘↵` | `结构` / `索引`（有白名单草稿时） | 触发提交（受 `SafetyProfile` 与门控约束）；仅 `PlanOnly` 时展开 DDL 抽屉提示发送到 SQL 标签 |
+| `⌘⇧P` | `结构` / `索引` | 开关底栏锚定的轻量 DDL 预览 Popover 气泡（点击外部或 `Esc` 即关） |
+| `⌘↵` | `结构` / `索引`（有未提交草稿时） | 低风险 + `Standard` 原位直执；中/高风险或 `Protected` 自动弹出 DDL 预览 Popover 并聚焦确认区（受 `SafetyProfile` 与门控约束） |
 | `⌘S` | 全视图 | **严禁向数据库提交 DDL**（仅触发本地草稿/SQL 文件保存提示） |
 | `⌘Z` / `⌘⌥Z` | `结构` / `索引` | 撤销上一步草稿 / 放弃全部本地结构草稿 |
-| `Esc` | 当前最内层 | 取消单元格输入 → 关闭索引列选择浮层 → 收起 DDL 抽屉 → 收起右侧检查器 |
+| `Esc` | 当前最内层 | 取消单元格输入 → 关闭索引列选择浮层 → 关闭 DDL 预览 Popover → 收起右侧检查器 |
 
 关闭含未提交 `SchemaDraft` 的表标签或工作窗口时，强制弹出关闭保护（`放弃本地暂存并关闭 / 返回审查 / 取消`，遵循 `DESIGN.md §6.2`）。
 
@@ -289,25 +289,29 @@ pub enum SchemaRiskLevel {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DdlExecutionEligibility {
-    ExecutableWhitelist,                  // 1.0 白名单，允许受控直执
-    PlanOnlyHighRisk,                     // 高风险或复杂变更，仅支持预览/复制/发 SQL 标签
-    BlockedByPolicy,                      // ReadOnlyGuard 或权限不足
+    DirectLowRisk,                        // 低风险变更，Standard 环境允许一键直执
+    ConfirmRequired,                      // 中/高风险变更，须在 Popover/弹窗勾选确认后原位直执
+    BlockedByPolicy,                      // ReadOnlyGuard 或权限不足，仅预览/复制
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DdlPlanStep {
     pub step_index: u32,
+    pub target_kind: DdlStepTargetKind,
+    pub target_name: String,
     pub summary: String,
     pub sql: String,
     pub risk_level: SchemaRiskLevel,
-    pub is_whitelist_executable: bool,
-    pub block_reason: Option<String>,
+    pub requires_confirmation: bool,
+    pub requires_non_tx: bool,            // PG CONCURRENTLY 须在事务外执行
+    pub risk_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SingleTableDdlPlan {
     pub plan_id: String,                  // "plan_<ulid>"
     pub target: ObjectIdentity,
+    pub post_apply_target: ObjectIdentity,// 重命名表后用于自动回读的新对象身份
     pub dialect: Dialect,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
@@ -376,18 +380,17 @@ pub struct SingleTableDdlPlan {
 
 ## 6. 变更安全门控与并发漂移复检状态机
 
-### 6.1 1.0 白名单执行判定矩阵
+### 6.1 单表分层风险直执判定矩阵
 
-对齐 `blueprint.md §7.2`：
+对齐 `blueprint.md §7.2`（不提供「发送到 SQL 标签」分流，全部单表变更均原位执行）：
 
-| 变更操作 | 风险等级 | 1.0 能力级别 | 说明 |
+| 变更操作 | 风险等级 | 执行资格 | 说明 |
 |---|---|---|---|
-| **新建简单表**（常规列 + 主键 + 常规索引） | `Low` | `ExecutableWhitelist` | 受 `SafetyProfile` 与 `VerificationItem` 门控 |
-| **新增常规列**（可空列或带默认值的非空列，含注释） | `Low` / `Medium` | `ExecutableWhitelist` | 新增非空且无默认值列在已有数据时易失败，标注 `Medium` 并提示 |
-| **新增常规索引**（单列或复合 `BTREE` / `UNIQUE` 索引） | `Low` / `Medium` | `ExecutableWhitelist` | 唯一索引标注 `Medium`（存在重复数据会失败）；大表锁表风险在提示条说明 |
-| **修改列类型 / 长度 / 精度 / 可空 / 默认值 / 改名** | `High` | `PlanOnlyHighRisk` | 生成精准 DDL + 风险说明，主动作切为「发送到 SQL 标签」 |
-| **删除列 / 删除索引 / 修改主键 / 改现有索引定义** | `High` | `PlanOnlyHighRisk` | 生成精准 DDL + 风险说明，主动作切为「发送到 SQL 标签」 |
-| **高级索引**（`FULLTEXT` / `SPATIAL` / `GIN` / `GiST` / 部分索引 `WHERE` / 表达式索引 / PG `CONCURRENTLY`） | `Medium` / `High` | `PlanOnlyHighRisk` | 完整只读展示；修改通过「发送到 SQL 标签」执行 |
+| **新建简单表 / 增可空或带默认值列 / 增常规 B-Tree 索引** | `Low` | `DirectLowRisk` | `Standard` 一键直执；`Protected` 须输入库名 |
+| **仅改列注释 / 仅改列默认值 / 改表注释 / MySQL 改表默认字符集（不 `CONVERT`）/ 改 `AUTO_INCREMENT`** | `Low` | `DirectLowRisk` | MySQL 仅改默认值生成无锁 `ALTER COLUMN ... SET/DROP DEFAULT` |
+| **新增非空无默认列 / 新增 `UNIQUE` 或非常规索引（含 PG `CONCURRENTLY`）/ 改列可空性 / 改列字符集与排序规则** | `Medium` | `ConfirmRequired` | 弹出 `DDL 预览` Popover 勾选风险确认后原位直执（PG `CONCURRENTLY` 事务外执行） |
+| **改列类型 / 改列名 / 删列 / 删索引 / 重命名表 / 换引擎 / `CONVERT TO` / 改行格式** | `High` | `ConfirmRequired` | 弹出 `DDL 预览` Popover 或表属性弹窗显式勾选高风险确认（`Protected` 同步核对库名）后原位直执 |
+| **`ReadOnlyGuard` 只读护栏** | 任意 | `BlockedByPolicy` | 仅支持预览与复制 DDL，禁止执行 |
 
 ### 6.2 执行前 4 道硬护栏（`tableray-runtime::schema::apply`）
 
