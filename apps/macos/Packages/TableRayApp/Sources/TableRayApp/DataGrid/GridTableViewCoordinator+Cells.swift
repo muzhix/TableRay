@@ -114,8 +114,14 @@ extension GridTableViewRepresentable.Coordinator {
             alignment: display.isNumeric ? .right : .left,
             strikethrough: badge == .deleted
         )
+        let isEmphasized = tableView?.isGridEmphasized ?? false
+        let isSelectedRow = parent.selectedRowIndex == gridRow
         cell.setTopInsertSeparatorVisible(false)
-        cell.setFocusedCellHighlight(parent.selectedRowIndex == gridRow && parent.selectedColumnIndex == ordinalIdx)
+        cell.setRowNumberGutter(false, isSelected: isSelectedRow, isEmphasized: isEmphasized)
+        cell.setFocusedCellHighlight(
+            isSelectedRow && parent.selectedColumnIndex == ordinalIdx,
+            isEmphasized: isEmphasized
+        )
         cell.applyDraftBadge(badge, showLeftAccent: true)
     }
 
@@ -149,8 +155,14 @@ extension GridTableViewRepresentable.Coordinator {
             cell.applyDraftBadge(isMissingHighlighted ? .requiredMissing : .added)
         }
 
+        let isEmphasized = tableView?.isGridEmphasized ?? false
+        let isSelectedRow = parent.selectedRowIndex == gridRow
         cell.setTopInsertSeparatorVisible(isFirstInserted)
-        cell.setFocusedCellHighlight(parent.selectedRowIndex == gridRow && parent.selectedColumnIndex == ordinalIdx)
+        cell.setRowNumberGutter(false, isSelected: isSelectedRow, isEmphasized: isEmphasized)
+        cell.setFocusedCellHighlight(
+            isSelectedRow && parent.selectedColumnIndex == ordinalIdx,
+            isEmphasized: isEmphasized
+        )
     }
 
     func makeRowNumberCell(
@@ -174,9 +186,11 @@ extension GridTableViewRepresentable.Coordinator {
 
     func configureRowNumberCell(
         _ cell: TableRayGridCellView,
-        gridRow _: Int,
+        gridRow: Int,
         kind: GridRowKind
     ) {
+        let isEmphasized = tableView?.isGridEmphasized ?? false
+        let isSelectedRow = parent.selectedRowIndex == gridRow
         switch kind {
         case let .existing(rowIdx):
             let rowNum = String(parent.pageOffset + UInt64(rowIdx) + 1)
@@ -206,14 +220,16 @@ extension GridTableViewRepresentable.Coordinator {
                 cell.applyDraftBadge(nil)
             }
             cell.setTopInsertSeparatorVisible(false)
-            cell.setFocusedCellHighlight(false)
+            cell.setFocusedCellHighlight(false, isEmphasized: isEmphasized)
+            cell.setRowNumberGutter(true, isSelected: isSelectedRow, isEmphasized: isEmphasized)
             cell.setAccessibilityLabel("第 \(rowNum) 行\(stateNote)")
         case let .inserted(insIdx):
             cell.label.stringValue = "+\(insIdx + 1)"
             cell.label.textColor = .systemGreen
             cell.applyDraftBadge(.addedEdited)
             cell.setTopInsertSeparatorVisible(insIdx == 0 && !parent.rows.isEmpty)
-            cell.setFocusedCellHighlight(false)
+            cell.setFocusedCellHighlight(false, isEmphasized: isEmphasized)
+            cell.setRowNumberGutter(true, isSelected: isSelectedRow, isEmphasized: isEmphasized)
             cell.setAccessibilityLabel("待新增第 \(insIdx + 1) 行")
         }
     }

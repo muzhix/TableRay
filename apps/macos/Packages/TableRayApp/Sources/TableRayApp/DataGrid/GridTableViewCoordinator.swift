@@ -188,6 +188,16 @@ public extension GridTableViewRepresentable {
             totalRowCount
         }
 
+        public func tableView(_ tableView: NSTableView, rowViewForRow _: Int) -> NSTableRowView? {
+            let rowId = NSUserInterfaceItemIdentifier("TableRayGridRowView")
+            if let reused = tableView.makeView(withIdentifier: rowId, owner: nil) as? TableRayGridRowView {
+                return reused
+            }
+            let rowView = TableRayGridRowView()
+            rowView.identifier = rowId
+            return rowView
+        }
+
         public func tableView(
             _ tableView: NSTableView,
             viewFor tableColumn: NSTableColumn?,

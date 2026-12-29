@@ -67,6 +67,10 @@ public enum SemanticTokens {
 
     @MainActor public static let gridHeaderNSFont: NSFont = .systemFont(ofSize: 12, weight: .semibold)
     @MainActor public static let gridRowNumberNSFont: NSFont = .monospacedSystemFont(ofSize: 11, weight: .regular)
+    @MainActor public static let gridRowNumberSelectedNSFont: NSFont = .monospacedSystemFont(
+        ofSize: 11,
+        weight: .medium
+    )
     @MainActor public static let sidebarIdentifierNSFont: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular)
     @MainActor public static let sidebarSectionNSFont: NSFont = .systemFont(ofSize: 11.5, weight: .semibold)
 
@@ -101,8 +105,54 @@ public enum SemanticTokens {
     }
 
     @MainActor public static let sqlGutterBackgroundNSColor: NSColor = .quaternarySystemFill
+
+    @MainActor public static let gridSelectedRowActiveNSColor = NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [
+            .accessibilityHighContrastDarkAqua,
+            .accessibilityHighContrastAqua,
+            .darkAqua,
+            .aqua,
+        ])
+        switch match {
+        case .accessibilityHighContrastDarkAqua:
+            return NSColor.controlAccentColor.withAlphaComponent(0.24)
+        case .accessibilityHighContrastAqua:
+            return NSColor.controlAccentColor.withAlphaComponent(0.18)
+        case .darkAqua:
+            return NSColor.controlAccentColor.withAlphaComponent(0.16)
+        default:
+            return NSColor.controlAccentColor.withAlphaComponent(0.10)
+        }
+    }
+
+    @MainActor public static let gridSelectedRowInactiveNSColor: NSColor =
+        .unemphasizedSelectedContentBackgroundColor.withAlphaComponent(0.55)
+
+    @MainActor public static let gridSelectedCellActiveNSColor = NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [
+            .accessibilityHighContrastDarkAqua,
+            .accessibilityHighContrastAqua,
+            .darkAqua,
+            .aqua,
+        ])
+        switch match {
+        case .accessibilityHighContrastDarkAqua:
+            return NSColor.controlAccentColor.withAlphaComponent(0.32)
+        case .accessibilityHighContrastAqua:
+            return NSColor.controlAccentColor.withAlphaComponent(0.24)
+        case .darkAqua:
+            return NSColor.controlAccentColor.withAlphaComponent(0.24)
+        default:
+            return NSColor.controlAccentColor.withAlphaComponent(0.16)
+        }
+    }
+
+    @MainActor public static let gridSelectedCellInactiveNSColor: NSColor =
+        .unemphasizedSelectedContentBackgroundColor.withAlphaComponent(0.35)
+
     @MainActor public static let gridSelectedCellBorderNSColor: NSColor = .controlAccentColor
-        .withAlphaComponent(0.75)
+    @MainActor public static let gridSelectedCellInactiveBorderNSColor: NSColor =
+        .controlAccentColor.withAlphaComponent(0.40)
 
     @MainActor public static let sqlPlainNSColor: NSColor = .labelColor
     @MainActor public static let sqlKeywordNSColor: NSColor = .systemBlue

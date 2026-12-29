@@ -158,6 +158,16 @@ final class IndexGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         rows.count
     }
 
+    func tableView(_ tableView: NSTableView, rowViewForRow _: Int) -> NSTableRowView? {
+        let rowId = NSUserInterfaceItemIdentifier("TableRayGridRowView")
+        if let reused = tableView.makeView(withIdentifier: rowId, owner: nil) as? TableRayGridRowView {
+            return reused
+        }
+        let rowView = TableRayGridRowView()
+        rowView.identifier = rowId
+        return rowView
+    }
+
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard let tableView = notification.object as? NSTableView else { return }
         let row = tableView.selectedRow
@@ -189,8 +199,11 @@ final class IndexGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
         cell.endComboBoxEdit()
 
         configureIndexCell(cell: cell, column: colId, rowIndex: row, model: rows[row])
-        let isFocused = parent.selectedRowIndex == row && parent.selectedColumnIndex == columnIndex(for: colId)
-        cell.setFocusedCellHighlight(isFocused && colId != .rowNumber)
+        let isEmphasized = (tableView as? TableRayGridTableView)?.isGridEmphasized ?? false
+        let isSelectedRow = parent.selectedRowIndex == row
+        let isFocused = isSelectedRow && parent.selectedColumnIndex == columnIndex(for: colId)
+        cell.setRowNumberGutter(colId == .rowNumber, isSelected: isSelectedRow, isEmphasized: isEmphasized)
+        cell.setFocusedCellHighlight(isFocused && colId != .rowNumber, isEmphasized: isEmphasized)
         return cell
     }
 

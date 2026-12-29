@@ -18,6 +18,13 @@ final class TableRayGridTableView: NSTableView {
     var onCellClickedAtPoint: ((Int, Int, NSPoint) -> Void)?
     var onCellDoubleClicked: ((Int, Int) -> Void)?
 
+    var isGridEmphasized: Bool {
+        guard let window, window.isKeyWindow,
+              let responder = window.firstResponder as? NSView
+        else { return false }
+        return responder === self || responder.isDescendant(of: self)
+    }
+
     override func keyDown(with event: NSEvent) {
         if let editor = currentEditor() as? NSTextView, editor.hasMarkedText() {
             super.keyDown(with: event)
@@ -129,6 +136,49 @@ final class TableRayGridTableView: NSTableView {
     }
 }
 
+/// Soft-tinted `NSTableRowView` shared across Data / Structure / Index grids.
+/// Keeps `interiorBackgroundStyle == .normal` so text never inverts to white, preserving
+/// draft-badge semantics, muted `NULL` sentinels, and crisp focused-cell border contrast.
+@MainActor
+final class TableRayGridRowView: NSTableRowView {
+    override var interiorBackgroundStyle: NSView.BackgroundStyle {
+        .normal
+    }
+
+    override var isEmphasized: Bool {
+        didSet {
+            guard oldValue != isEmphasized else { return }
+            syncCellsSelectionEmphasis()
+            needsDisplay = true
+        }
+    }
+
+    override var isSelected: Bool {
+        didSet {
+            guard oldValue != isSelected else { return }
+            syncCellsSelectionEmphasis()
+            needsDisplay = true
+        }
+    }
+
+    override func drawSelection(in _: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let fillColor = isEmphasized
+            ? SemanticTokens.gridSelectedRowActiveNSColor
+            : SemanticTokens.gridSelectedRowInactiveNSColor
+        fillColor.setFill()
+        bounds.fill()
+    }
+
+    private func syncCellsSelectionEmphasis() {
+        for idx in 0 ..< numberOfColumns {
+            if let cell = view(atColumn: idx) as? TableRayGridCellView {
+                cell.setRowSelectionEmphasis(isSelected: isSelected, isEmphasized: isEmphasized)
+            }
+        }
+    }
+}
+
 /// Lightweight frame-laid-out cell view avoiding AutoLayout churn for `ADR-0009` 200-column scrolling,
 /// with on-demand inline `NSTextField` editing support.
 @MainActor
@@ -142,6 +192,12 @@ final class TableRayGridCellView: NSTableCellView {
     var activeComboBox: NSComboBox?
     var isInlineEditing = false
     var isComboBoxEditing = false
+    var currentDraftBadge: DraftCellBadgeKind?
+    var currentShowLeftAccent = false
+    var isCellFocused = false
+    var isRowNumberGutter = false
+    var isRowSelected = false
+    var isRowEmphasized = true
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -166,6 +222,18 @@ final class TableRayGridCellView: NSTableCellView {
     @available(*, unavailable)
     required init?(coder _: NSCoder) {
         nil
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let rowView = superview as? TableRayGridRowView {
+            setRowSelectionEmphasis(isSelected: rowView.isSelected, isEmphasized: rowView.isEmphasized)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshHighlightAppearance()
     }
 
     override func layout() {

@@ -34,17 +34,53 @@ extension TableRayGridCellView {
         }
     }
 
-    func setFocusedCellHighlight(_ focused: Bool) {
-        layer?.borderWidth = focused ? 1.5 : 0
-        layer?.borderColor = focused ? SemanticTokens.gridSelectedCellBorderNSColor.cgColor : nil
-        layer?.cornerRadius = focused ? 2 : 0
+    func setFocusedCellHighlight(_ focused: Bool, isEmphasized: Bool? = nil) {
+        isCellFocused = focused
+        if let isEmphasized {
+            isRowEmphasized = isEmphasized
+        }
+        refreshHighlightAppearance()
+    }
+
+    func setRowNumberGutter(_ isRowNumber: Bool, isSelected: Bool, isEmphasized: Bool) {
+        isRowNumberGutter = isRowNumber
+        isRowSelected = isSelected
+        isRowEmphasized = isEmphasized
+        refreshHighlightAppearance()
+    }
+
+    func setRowSelectionEmphasis(isSelected: Bool, isEmphasized: Bool) {
+        isRowSelected = isSelected
+        isRowEmphasized = isEmphasized
+        refreshHighlightAppearance()
     }
 
     func applyDraftBadge(_ badge: DraftCellBadgeKind?, showLeftAccent: Bool = false) {
+        currentDraftBadge = badge
+        currentShowLeftAccent = showLeftAccent
+        refreshHighlightAppearance()
+    }
+
+    func refreshHighlightAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            applyBackgroundAndLeftAccent()
+            applyFocusBorder()
+            applyRowNumberHighlightIfNeeded()
+        }
+    }
+
+    private func applyBackgroundAndLeftAccent() {
         leftAccentLayer.isHidden = true
-        switch badge {
+        switch currentDraftBadge {
         case .none:
-            layer?.backgroundColor = nil
+            if isCellFocused {
+                let fill = isRowEmphasized
+                    ? SemanticTokens.gridSelectedCellActiveNSColor
+                    : SemanticTokens.gridSelectedCellInactiveNSColor
+                layer?.backgroundColor = fill.cgColor
+            } else {
+                layer?.backgroundColor = nil
+            }
         case .added:
             layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.08).cgColor
         case .addedEdited:
@@ -53,7 +89,7 @@ extension TableRayGridCellView {
             layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.18).cgColor
         case .modified:
             layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.14).cgColor
-            if showLeftAccent {
+            if currentShowLeftAccent {
                 leftAccentLayer.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.70).cgColor
                 leftAccentLayer.isHidden = false
             }
@@ -61,10 +97,38 @@ extension TableRayGridCellView {
             layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.14).cgColor
         case .conflict:
             layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.22).cgColor
-            if showLeftAccent {
+            if currentShowLeftAccent {
                 leftAccentLayer.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.85).cgColor
                 leftAccentLayer.isHidden = false
             }
+        }
+    }
+
+    private func applyFocusBorder() {
+        if isCellFocused {
+            layer?.borderWidth = isRowEmphasized ? 1.5 : 1.0
+            let borderColor = isRowEmphasized
+                ? SemanticTokens.gridSelectedCellBorderNSColor
+                : SemanticTokens.gridSelectedCellInactiveBorderNSColor
+            layer?.borderColor = borderColor.cgColor
+            layer?.cornerRadius = 2
+        } else {
+            layer?.borderWidth = 0
+            layer?.borderColor = nil
+            layer?.cornerRadius = 0
+        }
+    }
+
+    private func applyRowNumberHighlightIfNeeded() {
+        guard isRowNumberGutter else { return }
+        label.font = isRowSelected
+            ? SemanticTokens.gridRowNumberSelectedNSFont
+            : SemanticTokens.gridRowNumberNSFont
+        guard currentDraftBadge == nil else { return }
+        if isRowSelected {
+            label.textColor = isRowEmphasized ? .controlAccentColor : .secondaryLabelColor
+        } else {
+            label.textColor = .tertiaryLabelColor
         }
     }
 
