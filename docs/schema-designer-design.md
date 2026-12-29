@@ -65,23 +65,23 @@
 - 过滤框改为按需折叠（`⌘F` 或点击底栏「过滤」在表头上方展开单行过滤条，`Esc` 关闭），各视图独立记忆过滤词；
 - 右侧属性检查器统一复用于窗口唯一右侧槽位（顶栏最右检查器按钮或 `Space` 开关）。
 
-### 3.3 `结构 (Structure)` 主网格列规范
+### 3.3 `结构 (Structure)` 主网格列规范（精简 7 列 + 独立表属性弹窗与列属性检查器）
 
-采用 AppKit `NSTableView`（复用 `TableRayApp` 现有表格基础设施与双轨字体规范：`SF Pro Semibold 12pt` 表头 + `SF Mono 12pt` 技术标识与类型）：
+采用 AppKit `NSTableView`（复用 `TableRayApp` 现有表格基础设施与双轨字体规范：`SF Pro Semibold 12pt` 表头 + `SF Mono 12pt` 技术标识与类型），并遵循统一的「两段式聚焦优先 + 右侧 `↕` 热区一步展开」单格编辑规则（详见 [structure-grid-and-table-properties-design.md](structure-grid-and-table-properties-design.md)）：
 
 | 列序 | 列标题 | 建议宽度 | MySQL 8.4 展示内容 | PostgreSQL 17 展示内容 | 编辑交互（本地草稿） |
 |---:|---|---:|---|---|---|
-| 0 | `#`（沟槽） | `44 pt` | 序号 + `+ / • / −` 草稿态符号 | 序号 + `+ / • / −` 草稿态符号 | 只读；沟槽色标对齐 `DESIGN.md §3.1` |
-| 1 | `列名` | `160 pt` | `COLUMN_NAME` + `PK` / `FK` 微徽标 | `attname` + `PK` / `FK` 微徽标 | 双击内联输入；新增列可改，已有列改名自动标为高风险 `PlanOnly` |
-| 2 | `数据类型` | `170 pt` | 精确 `COLUMN_TYPE`（如 `bigint unsigned`、`varchar(64)`、`decimal(20,6)`、`mediumtext`、`datetime(6)`） | 精确 `format_type()`（如 `bigint`、`character varying(64)`、`numeric(20,6)`、`timestamptz(6)`、`jsonb`、`uuid`） | ComboBox（常用方言类型下拉 + 支持自由输入带长度/精度/修饰符） |
-| 3 | `可空` | `76 pt` | `NOT NULL` / `NULL` | `NOT NULL` / `NULL` | 单击/下拉切换（主键列锁定 `NOT NULL`） |
-| 4 | `默认值` | `140 pt` | 明确区分 `NULL`（弱灰）、`''`（空串）、字面量、`CURRENT_TIMESTAMP`（表达式微徽标） | 区分 `NULL`、字面量、`now()` / `gen_random_uuid()` / `nextval(...)` | 支持选择「无默认 / `NULL` / 自定义字面量 / 表达式」 |
-| 5 | `附加属性` | `150 pt` | `auto_increment`、`on update CURRENT_TIMESTAMP`、`VIRTUAL / STORED GENERATED` | `IDENTITY (ALWAYS / BY DEFAULT)`、`GENERATED STORED` | 新增列可勾选 `AUTO_INCREMENT` / `IDENTITY`；生成列只读预览并在检查器看表达式 |
-| 6 | `字符集 / 排序规则` | `180 pt` | `utf8mb4 · utf8mb4_0900_ai_ci`（与表默认一致时弱灰显示，覆写项正常高亮） | `collname`（默认隐藏或仅非默认项高亮，支持列显隐切换） | MySQL 下拉选择常用字符集/排序规则；可设「跟随表默认」 |
-| 7 | `外键` | `140 pt` | `→ users(id)`（悬停展示 `ON DELETE / ON UPDATE` 策略） | `→ public.users(id)` | 1.0 只读展示，点击可快速定位目标表 |
-| 8 | `注释` | `180 pt` | `COLUMN_COMMENT` | `col_description()` | 双击内联编辑 |
+| 0 | `#`（沟槽） | `48 pt` | 序号 + `+ / • / −` 草稿态符号 | 序号 + `+ / • / −` 草稿态符号 | 只读；沟槽色标对齐 `DESIGN.md §3.1` |
+| 1 | `列名` | `176 pt` | `COLUMN_NAME` + `PK` / `FK` 微徽标 | `attname` + `PK` / `FK` 微徽标 | 双击 / `Enter` / 直输内联编辑；已有列改名自动标为高风险 `PlanOnly` |
+| 2 | `数据类型` | `176 pt` | 精确 `COLUMN_TYPE`（如 `bigint unsigned`、`varchar(64)`、`decimal(20,6)`、`mediumtext`、`datetime(6)`） | 精确 `format_type()`（如 `bigint`、`character varying(64)`、`numeric(20,6)`、`timestamptz(6)`、`jsonb`、`uuid`） | 单击右侧 `↕` 热区一步选预设；双击 / `Enter` / 直输进入 `NSComboBox` 自由改长度/精度 |
+| 3 | `非空` | `56 pt` | 居中原生 Checkbox（勾选 = `NOT NULL`，主键行禁用勾选态） | 居中原生 Checkbox（勾选 = `NOT NULL`，主键行禁用勾选态） | 点 Checkbox 本体或聚焦后按 `Space`/`Enter` 切换；点空白区仅选中聚焦 |
+| 4 | `默认值` | `140 pt` | 明确区分 `NULL`（弱灰）、`''`（空串）、字面量、`CURRENT_TIMESTAMP`（表达式） | 区分 `NULL`、字面量、`now()` / `gen_random_uuid()` / `nextval(...)` | 双击 / `Enter` / 直输编辑（空 = 无默认，`NULL` = SQL NULL，函数自动识别为表达式） |
+| 5 | `附加属性` | `140 pt` | `auto_increment`、`on update CURRENT_TIMESTAMP`、`VIRTUAL / STORED GENERATED` | `IDENTITY (ALWAYS / BY DEFAULT)`、`GENERATED STORED` | 新增列点 `↕` 或双击切换 `AUTO_INCREMENT` / `IDENTITY`；已有列在检查器查看详情 |
+| 6 | `注释` | `220 pt` | `COLUMN_COMMENT` | `col_description()` | 双击 / `Enter` / 直输内联编辑 |
 
-> **右侧属性检查器（`Space` 开关）**：选中任意列时，检查器纵向完整展示该列全部属性（含 `CHECK` 约束表达式、生成列定义、MySQL 列插入位置 `末尾 / 首位 / AFTER <列>`、PG 存储策略），以及表级只读折叠区（外键列表、触发器列表、分区/RLS 未覆盖项说明）。
+> **表级属性编辑弹窗 & 右侧列属性检查器**：
+> - **表级属性**：通过左侧对象树表名右键「编辑表属性…」、底栏表元信息摘要（如 `InnoDB · utf8mb4_0900_ai_ci`）或检查器顶栏按钮唤起独立 `TablePropertiesEditSheet` 弹窗，编辑表名、表注释、MySQL 存储引擎、独立二级联动的默认字符集与排序规则、`CONVERT TO` 转换开关、行格式与 `AUTO_INCREMENT` 起始值，并自带实时 `ALTER TABLE` 预览与 1.0 安全门控；
+> - **右侧列属性检查器（`Space` 开关）**：选中任意列时可编辑字段级独立字符集/排序规则覆写（仅字符串列启用，默认显示「继承表默认」）、多行注释与基础属性，下方展示只读外键、`CHECK` 约束、触发器与 1.0 未覆盖项说明。
 
 ### 3.4 `索引 (Index)` 主网格与结构化编辑器
 
@@ -165,6 +165,7 @@ pub enum DialectTableMeta {
         charset: Option<String>,          // 如 "utf8mb4"
         collation: Option<String>,        // 如 "utf8mb4_0900_ai_ci"
         row_format: Option<String>,
+        auto_increment: Option<u64>,
         is_partitioned: bool,
     },
     Postgres {
