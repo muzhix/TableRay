@@ -467,6 +467,29 @@ impl CoreEngineFacade {
         Ok(plan)
     }
 
+    /// Statelessly previews a `CreateTableDraft` as a `SingleTableDdlPlan` (`M4-03`).
+    pub fn preview_create_table_plan(
+        &self,
+        draft: &tableray_domain::CreateTableDraft,
+    ) -> Result<SingleTableDdlPlan, EngineError> {
+        let safety_profile = self
+            .store
+            .get_profile(&draft.target.connection_id.0)?
+            .map(|p| p.safety_profile)
+            .unwrap_or(tableray_domain::SafetyProfile::Standard);
+        schema::plan::build_create_table_ddl_plan(draft, safety_profile)
+    }
+
+    /// Freezes and persists an immutable `CreateTable` plan in local SQLite (`change_plans`).
+    pub fn prepare_create_table_plan(
+        &self,
+        draft: &tableray_domain::CreateTableDraft,
+    ) -> Result<SingleTableDdlPlan, EngineError> {
+        let plan = self.preview_create_table_plan(draft)?;
+        self.store.save_ddl_plan(&plan)?;
+        Ok(plan)
+    }
+
     /// Applies an approved 1.0 whitelist `SingleTableDdlPlan` with drift re-check and `VerificationItem` gates.
     pub async fn apply_single_table_ddl_plan(
         &self,

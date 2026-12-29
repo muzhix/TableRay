@@ -265,6 +265,7 @@ pub enum FfiDdlExecutionEligibility {
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum FfiDdlStepTargetKind {
+    CreateTable,
     AlterTable,
     AddColumn,
     AlterColumn,
@@ -713,6 +714,7 @@ impl From<DdlExecutionEligibility> for FfiDdlExecutionEligibility {
 impl From<DdlStepTargetKind> for FfiDdlStepTargetKind {
     fn from(v: DdlStepTargetKind) -> Self {
         match v {
+            DdlStepTargetKind::CreateTable => Self::CreateTable,
             DdlStepTargetKind::AlterTable => Self::AlterTable,
             DdlStepTargetKind::AddColumn => Self::AddColumn,
             DdlStepTargetKind::AlterColumn => Self::AlterColumn,

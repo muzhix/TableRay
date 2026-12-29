@@ -44,12 +44,13 @@ pub use metadata::{
     SchemaNamespaceEntry, ServerWarning, SortSpec, TableKeyInfo,
 };
 pub use schema::{
-    CheckConstraintSpec, ColumnDefaultKind, ColumnPosition, ColumnSchemaSpec, DdlApplyOutcome,
-    DdlExecutionEligibility, DdlPlanStep, DdlStepTargetKind, DialectColumnMeta, DialectIndexMeta,
-    DialectTableMeta, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftAlterTable,
-    DraftIndexKeyPart, ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec,
-    IndexSortDirection, SchemaRiskLevel, SingleTableDdlPlan, TableSchemaDraft, TableSchemaSnapshot,
-    TriggerSummary, UncoveredSchemaItem, compute_schema_snapshot_digest,
+    CREATE_TABLE_BASE_DIGEST, CheckConstraintSpec, ColumnDefaultKind, ColumnPosition,
+    ColumnSchemaSpec, CreateTableDraft, DdlApplyOutcome, DdlExecutionEligibility, DdlPlanStep,
+    DdlStepTargetKind, DialectColumnMeta, DialectIndexMeta, DialectTableMeta, DraftAddColumn,
+    DraftAddIndex, DraftAlterColumn, DraftAlterTable, DraftCreateColumn, DraftIndexKeyPart,
+    ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec, IndexSortDirection, SchemaRiskLevel,
+    SingleTableDdlPlan, TableSchemaDraft, TableSchemaSnapshot, TriggerSummary, UncoveredSchemaItem,
+    compute_schema_snapshot_digest,
 };
 pub use session::{DriverDescriptor, RunEvent, RunState, SessionPurpose, TransactionState};
 pub use spi::{

@@ -1,8 +1,9 @@
 use tableray_domain::{
-    ColumnDefaultKind, ColumnPosition, DdlExecutionEligibility, DdlPlanStep, DdlStepTargetKind,
-    Dialect, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftAlterTable, EngineError,
-    ErrorCategory, ExecutionPhase, IndexKind, IndexSortDirection, KnownEffect, SafetyProfile,
-    SchemaRiskLevel, SingleTableDdlPlan, TableSchemaDraft, validate_sql_identifier,
+    CREATE_TABLE_BASE_DIGEST, ColumnDefaultKind, ColumnPosition, CreateTableDraft,
+    DdlExecutionEligibility, DdlPlanStep, DdlStepTargetKind, Dialect, DraftAddColumn,
+    DraftAddIndex, DraftAlterColumn, DraftAlterTable, EngineError, ErrorCategory, ExecutionPhase,
+    IndexKind, IndexSortDirection, KnownEffect, SafetyProfile, SchemaRiskLevel, SingleTableDdlPlan,
+    TableSchemaDraft, validate_sql_identifier,
 };
 
 /// Deterministically compiles a local `TableSchemaDraft` into an immutable `SingleTableDdlPlan`
@@ -1064,4 +1065,278 @@ fn emit_rename_table_sql(draft: &TableSchemaDraft, new_name: &str) -> String {
             format!("ALTER TABLE {tbl} RENAME TO {}", quote_pg(new_name))
         }
     }
+}
+
+/// Deterministically compiles a `CreateTableDraft` into an immutable `SingleTableDdlPlan`
+/// (`blueprint.md §7.2`, `M4-03`: low-risk direct execution on `Standard`, DB-name confirmation on `Protected`).
+pub fn build_create_table_ddl_plan(
+    draft: &CreateTableDraft,
+    safety_profile: SafetyProfile,
+) -> Result<SingleTableDdlPlan, EngineError> {
+    validate_sql_identifier(&draft.target.database, "database")?;
+    if let Some(schema) = &draft.target.schema {
+        validate_sql_identifier(schema, "schema")?;
+    }
+    validate_sql_identifier(&draft.target.object_name, "table")?;
+
+    if draft.columns.is_empty() {
+        return Err(EngineError::new(
+            ErrorCategory::Syntax,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            "新建表至少需要包含 1 列定义。",
+            "请至少添加 1 列后再生成建表 DDL。",
+        ));
+    }
+
+    let mut seen_cols = std::collections::HashSet::new();
+    let mut pk_cols: Vec<String> = Vec::new();
+    let mut col_defs: Vec<String> = Vec::with_capacity(draft.columns.len());
+    let mut pg_comment_steps: Vec<(String, String)> = Vec::new();
+
+    let tbl = match draft.dialect {
+        Dialect::MySql84 => format!(
+            "{}.{}",
+            quote_mysql(&draft.target.database),
+            quote_mysql(&draft.target.object_name)
+        ),
+        Dialect::Postgres17 => {
+            let schema = draft.target.schema.as_deref().unwrap_or("public");
+            format!(
+                "{}.{}",
+                quote_pg(schema),
+                quote_pg(&draft.target.object_name)
+            )
+        }
+    };
+
+    for col in &draft.columns {
+        validate_sql_identifier(&col.name, "column")?;
+        if !seen_cols.insert(col.name.to_ascii_lowercase()) {
+            return Err(EngineError::new(
+                ErrorCategory::Syntax,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("新建表存在重复列名 `{}`。", col.name),
+                "请确保所有列名唯一。",
+            ));
+        }
+        let data_type = col.data_type.trim();
+        if data_type.is_empty() {
+            return Err(EngineError::new(
+                ErrorCategory::Syntax,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("列 `{}` 缺少数据类型。", col.name),
+                "请为每一列填写有效的方言数据类型。",
+            ));
+        }
+        if col.is_primary_key {
+            pk_cols.push(col.name.clone());
+        }
+
+        let nullable_clause = if col.nullable && !col.is_primary_key {
+            " NULL"
+        } else {
+            " NOT NULL"
+        };
+
+        match draft.dialect {
+            Dialect::MySql84 => {
+                let def_clause = if col.auto_increment_or_identity {
+                    String::new()
+                } else {
+                    format_default_clause(Dialect::MySql84, data_type, &col.default_value)
+                };
+                let auto_clause = if col.auto_increment_or_identity {
+                    " AUTO_INCREMENT"
+                } else {
+                    ""
+                };
+                let comment_clause = col
+                    .comment
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|c| format!(" COMMENT {}", quote_sql_string(c)))
+                    .unwrap_or_default();
+                col_defs.push(format!(
+                    "  {} {data_type}{nullable_clause}{def_clause}{auto_clause}{comment_clause}",
+                    quote_mysql(&col.name)
+                ));
+            }
+            Dialect::Postgres17 => {
+                let identity_or_def = if col.auto_increment_or_identity {
+                    " GENERATED BY DEFAULT AS IDENTITY".to_owned()
+                } else {
+                    format_default_clause(Dialect::Postgres17, data_type, &col.default_value)
+                };
+                col_defs.push(format!(
+                    "  {} {data_type}{nullable_clause}{identity_or_def}",
+                    quote_pg(&col.name)
+                ));
+                if let Some(c) = col
+                    .comment
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    pg_comment_steps.push((
+                        col.name.clone(),
+                        format!(
+                            "COMMENT ON COLUMN {tbl}.{} IS {}",
+                            quote_pg(&col.name),
+                            quote_sql_string(c)
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    if !pk_cols.is_empty() {
+        let quoted_pks: Vec<String> = pk_cols
+            .iter()
+            .map(|c| match draft.dialect {
+                Dialect::MySql84 => quote_mysql(c),
+                Dialect::Postgres17 => quote_pg(c),
+            })
+            .collect();
+        col_defs.push(format!("  PRIMARY KEY ({})", quoted_pks.join(", ")));
+    }
+
+    let create_sql = match draft.dialect {
+        Dialect::MySql84 => {
+            let engine = match draft
+                .engine
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(raw) => validate_mysql_token(raw, "engine")?,
+                None => "InnoDB".to_owned(),
+            };
+            let charset = match draft
+                .charset
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(raw) => validate_mysql_token(raw, "charset")?,
+                None => "utf8mb4".to_owned(),
+            };
+            let mut tail = format!("ENGINE={engine} DEFAULT CHARSET={charset}");
+            if let Some(raw_col) = draft
+                .collation
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let collation = validate_mysql_token(raw_col, "collation")?;
+                tail.push_str(&format!(" COLLATE={collation}"));
+            }
+            if let Some(c) = draft
+                .comment
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                tail.push_str(&format!(" COMMENT={}", quote_sql_string(c)));
+            }
+            format!("CREATE TABLE {tbl} (\n{}\n) {tail}", col_defs.join(",\n"))
+        }
+        Dialect::Postgres17 => {
+            format!("CREATE TABLE {tbl} (\n{}\n)", col_defs.join(",\n"))
+        }
+    };
+
+    let mut steps = vec![DdlPlanStep {
+        step_index: 0,
+        target_kind: DdlStepTargetKind::CreateTable,
+        target_name: draft.target.object_name.clone(),
+        summary: format!(
+            "新建表 {}（{} 列）",
+            draft.target.object_name,
+            draft.columns.len()
+        ),
+        sql: create_sql,
+        risk_level: SchemaRiskLevel::Low,
+        requires_confirmation: false,
+        requires_non_tx: false,
+        risk_reason: None,
+    }];
+
+    if draft.dialect == Dialect::Postgres17 {
+        let mut idx = 1u32;
+        if let Some(c) = draft
+            .comment
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            steps.push(DdlPlanStep {
+                step_index: idx,
+                target_kind: DdlStepTargetKind::CreateTable,
+                target_name: draft.target.object_name.clone(),
+                summary: format!("设置表 {} 注释", draft.target.object_name),
+                sql: format!("COMMENT ON TABLE {tbl} IS {}", quote_sql_string(c)),
+                risk_level: SchemaRiskLevel::Low,
+                requires_confirmation: false,
+                requires_non_tx: false,
+                risk_reason: None,
+            });
+            idx += 1;
+        }
+        for (col_name, sql) in pg_comment_steps {
+            steps.push(DdlPlanStep {
+                step_index: idx,
+                target_kind: DdlStepTargetKind::CreateTable,
+                target_name: col_name.clone(),
+                summary: format!("设置列 {col_name} 注释"),
+                sql,
+                risk_level: SchemaRiskLevel::Low,
+                requires_confirmation: false,
+                requires_non_tx: false,
+                risk_reason: None,
+            });
+            idx += 1;
+        }
+    }
+
+    let combined_sql = steps
+        .iter()
+        .map(|s| format!("{};", s.sql))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let eligibility = if safety_profile == SafetyProfile::ReadOnlyGuard {
+        DdlExecutionEligibility::BlockedByPolicy
+    } else {
+        DdlExecutionEligibility::DirectLowRisk
+    };
+
+    let transaction_notice = match draft.dialect {
+        Dialect::MySql84 => "MySQL DDL 会触发隐式提交，执行后不可回滚。".to_owned(),
+        Dialect::Postgres17 => {
+            "PostgreSQL 建表与注释将在单个短事务内原子执行，任一步失败将整体回滚。".to_owned()
+        }
+    };
+
+    Ok(SingleTableDdlPlan {
+        plan_id: format!("plan_{}", ulid::Ulid::new()),
+        target: draft.target.clone(),
+        post_apply_target: draft.target.clone(),
+        dialect: draft.dialect,
+        base_snapshot_revision: 0,
+        base_schema_digest: CREATE_TABLE_BASE_DIGEST.to_owned(),
+        overall_risk: SchemaRiskLevel::Low,
+        eligibility,
+        transaction_notice,
+        steps,
+        combined_sql,
+        uncovered_warnings: Vec::new(),
+    })
 }

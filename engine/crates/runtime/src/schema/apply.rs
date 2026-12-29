@@ -1,10 +1,11 @@
 use std::time::Instant;
 
 use tableray_domain::{
-    ConnectionProfile, DatabaseDriver, DdlApplyOutcome, DdlExecutionEligibility, Dialect,
-    EngineError, EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, SafetyProfile,
-    SessionGeneration, SessionPurpose, SingleTableDdlPlan, TaskKind, TaskProgress, TaskStatus,
-    VerificationExpectedSummary, VerificationScope, VerificationSourceKind, WriteApproval,
+    CREATE_TABLE_BASE_DIGEST, ConnectionProfile, DatabaseDriver, DdlApplyOutcome,
+    DdlExecutionEligibility, Dialect, EngineError, EphemeralCredential, ErrorCategory,
+    ExecutionPhase, KnownEffect, SafetyProfile, SessionGeneration, SessionPurpose,
+    SingleTableDdlPlan, TaskKind, TaskProgress, TaskStatus, VerificationExpectedSummary,
+    VerificationScope, VerificationSourceKind, WriteApproval,
 };
 
 use crate::connection::connect_request_from_profile;
@@ -96,24 +97,49 @@ pub async fn apply_single_table_ddl_plan_inner(
     );
     let mut apply_sess = driver.connect(connect_req, SessionGeneration(1)).await?;
 
-    // Guard 4: Re-capture TableSchemaSnapshot & verify schema_digest has not drifted.
-    let pre_snapshot = match apply_sess.capture_table_schema_snapshot(&plan.target).await {
-        Ok(snap) => snap,
-        Err(err) => {
+    // Guard 4: For CreateTable plans, verify table does not already exist;
+    // for AlterTable plans, re-capture TableSchemaSnapshot & verify schema_digest has not drifted.
+    let pre_snapshot = if plan.base_schema_digest == CREATE_TABLE_BASE_DIGEST {
+        if apply_sess
+            .capture_table_schema_snapshot(&plan.target)
+            .await
+            .is_ok()
+        {
+            let _ = store.update_change_plan_status(&plan.plan_id, "conflict");
             let _ = apply_sess.close().await;
-            return Err(err);
+            return Err(EngineError::new(
+                ErrorCategory::Conflict,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!(
+                    "目标表 {}.{} 已存在，无法重复创建。",
+                    plan.target.database, plan.target.object_name
+                ),
+                "请更换新表名或直接打开已有表进行结构修改。",
+            ));
         }
-    };
+        None
+    } else {
+        let snap = match apply_sess.capture_table_schema_snapshot(&plan.target).await {
+            Ok(snap) => snap,
+            Err(err) => {
+                let _ = apply_sess.close().await;
+                return Err(err);
+            }
+        };
 
-    if pre_snapshot.schema_digest != plan.base_schema_digest {
-        let _ = store.update_change_plan_status(&plan.plan_id, "drifted");
-        let _ = apply_sess.close().await;
-        return Ok(DdlApplyOutcome::Drifted {
-            latest_snapshot: pre_snapshot,
-            reason: "审查期间目标表结构已被其他会话修改，旧 DDL 计划已作废并已刷新最新结构。"
-                .to_owned(),
-        });
-    }
+        if snap.schema_digest != plan.base_schema_digest {
+            let _ = store.update_change_plan_status(&plan.plan_id, "drifted");
+            let _ = apply_sess.close().await;
+            return Ok(DdlApplyOutcome::Drifted {
+                latest_snapshot: snap,
+                reason: "审查期间目标表结构已被其他会话修改，旧 DDL 计划已作废并已刷新最新结构。"
+                    .to_owned(),
+            });
+        }
+        Some(snap)
+    };
 
     // Write-before-act: persist task_jobs(running) with unique plan_id guard.
     let task = store.create_task_job(
@@ -235,13 +261,19 @@ pub async fn apply_single_table_ddl_plan_inner(
         }
     }
 
-    // Re-capture snapshot after DDL succeeds using `post_apply_target` (handles table renames).
+    // Re-capture snapshot after DDL succeeds using `post_apply_target` (handles table renames & create table).
     let refreshed_snapshot = match apply_sess
         .capture_table_schema_snapshot(&plan.post_apply_target)
         .await
     {
         Ok(snap) => snap,
-        Err(_) => pre_snapshot,
+        Err(err) => match pre_snapshot {
+            Some(fallback) => fallback,
+            None => {
+                let _ = apply_sess.close().await;
+                return Err(err);
+            }
+        },
     };
     let _ = apply_sess.close().await;
 

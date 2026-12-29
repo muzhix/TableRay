@@ -294,9 +294,37 @@ pub enum DdlExecutionEligibility {
     BlockedByPolicy,
 }
 
+/// Sentinel `base_schema_digest` used by `CreateTable` plans (table must not exist prior to apply).
+pub const CREATE_TABLE_BASE_DIGEST: &str = "__create_table__";
+
+/// Draft column specification for creating a new simple table (`blueprint.md §7.2`, `M4-03`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftCreateColumn {
+    pub name: String,
+    pub data_type: String,
+    pub nullable: bool,
+    pub is_primary_key: bool,
+    pub auto_increment_or_identity: bool,
+    pub default_value: ColumnDefaultKind,
+    pub comment: Option<String>,
+}
+
+/// Draft specification for creating a new simple table (`MySQL 8.4` & `PostgreSQL 17`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateTableDraft {
+    pub target: ObjectIdentity,
+    pub dialect: Dialect,
+    pub comment: Option<String>,
+    pub engine: Option<String>,
+    pub charset: Option<String>,
+    pub collation: Option<String>,
+    pub columns: Vec<DraftCreateColumn>,
+}
+
 /// Target operation category for a single DDL plan step (enables UI locate & single-step revert).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DdlStepTargetKind {
+    CreateTable,
     AlterTable,
     AddColumn,
     AlterColumn,
