@@ -7,8 +7,16 @@ struct ConnectionTlsRows: View {
     @Binding var tlsMode: ConnectionTlsModeSelection
     @Binding var customCaPem: String?
     @Binding var confirmedRemotePlaintext: Bool
+    @Binding var sshPolicy: AppSshPolicy
+    @Binding var sshPasswordInput: String
     let host: String
     let onApplyPolicy: () -> Void
+
+    @State private var sshEnabled = false
+    @State private var sshHost = ""
+    @State private var sshPortInput = "22"
+    @State private var sshUser = ""
+    @State private var sshIdentityFile = ""
 
     var body: some View {
         ConnectionFormRow("TLS 策略") {
@@ -62,31 +70,118 @@ struct ConnectionTlsRows: View {
         }
 
         if tlsMode == .disabled, !ConnectionFormHelper.isLocalHost(host) {
-            VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
+            if sshEnabled {
                 tlsAlertCallout(
-                    "目标地址非本机回环，明文传输可能暴露账号凭据与业务数据。",
-                    symbol: "lock.open.fill",
-                    color: SemanticTokens.dangerAccent
+                    "SSH 隧道加密，隧道内明文：经跳板机加密转发至目标数据库端口，标题栏将标注隧道保护态。",
+                    symbol: "network.badge.shield.half.filled",
+                    color: SemanticTokens.environmentTest
                 )
-                Toggle(isOn: $confirmedRemotePlaintext) {
-                    Text("我已知晓风险，确认向远程主机使用明文传输（标题栏将常驻“明文传输”警示）")
-                        .font(.caption)
+                .padding(.leading, ConnectionFormLayout.controlLeadingInset)
+            } else {
+                VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
+                    tlsAlertCallout(
+                        "目标地址非本机回环，明文传输可能暴露账号凭据与业务数据。",
+                        symbol: "lock.open.fill",
+                        color: SemanticTokens.dangerAccent
+                    )
+                    Toggle(isOn: $confirmedRemotePlaintext) {
+                        Text("我已知晓风险，确认向远程主机使用明文传输（标题栏将常驻“明文传输”警示）")
+                            .font(.caption)
+                    }
+                    .toggleStyle(.checkbox)
                 }
-                .toggleStyle(.checkbox)
+                .padding(.leading, ConnectionFormLayout.controlLeadingInset)
             }
-            .padding(.leading, ConnectionFormLayout.controlLeadingInset)
         }
 
         ConnectionFormRow("SSH 隧道") {
-            HStack(spacing: 6) {
-                Image(systemName: "network.badge.shield.half.filled")
+            HStack(spacing: SemanticTokens.spacingSM) {
+                Toggle("经 OpenSSH 跳板机转发（StrictHostKeyChecking=yes）", isOn: $sshEnabled)
+                    .toggleStyle(.checkbox)
                     .font(.caption)
-                    .foregroundStyle(SemanticTokens.tertiaryText)
-                Text("暂未开放（按架构计划于 M4 完成 S5 尖刺后启用）")
-                    .font(.caption)
-                    .foregroundStyle(SemanticTokens.tertiaryText)
+                    .onChange(of: sshEnabled) { _, _ in syncSshToPolicy() }
                 Spacer(minLength: 0)
             }
+            .onAppear { syncSshFromPolicy() }
+        }
+
+        if sshEnabled {
+            ConnectionFormRow("跳板机地址", isRequired: true) {
+                TextField("bastion.example.com", text: $sshHost)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: sshHost) { _, _ in syncSshToPolicy() }
+                TextField("22", text: $sshPortInput)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 72)
+                    .onChange(of: sshPortInput) { _, _ in syncSshToPolicy() }
+            }
+
+            ConnectionFormRow("SSH 用户名", isRequired: true) {
+                TextField("例如：ops / ubuntu", text: $sshUser)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: sshUser) { _, _ in syncSshToPolicy() }
+            }
+
+            ConnectionFormRow("私钥文件") {
+                HStack(spacing: SemanticTokens.spacingSM) {
+                    TextField("可选（留空使用 ssh-agent）", text: $sshIdentityFile)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: sshIdentityFile) { _, _ in syncSshToPolicy() }
+                    Button("选择…") { pickIdentityFile() }
+                        .controlSize(.small)
+                }
+            }
+
+            ConnectionFormRow("SSH 口令") {
+                SecureField(
+                    sshPolicy.credentialRef != nil
+                        ? "••••••••（留空保持 Keychain 托管口令）"
+                        : "私钥口令或密码（可选，经一次性 SSH_ASKPASS 传递）",
+                    text: $sshPasswordInput
+                )
+                .textFieldStyle(.roundedBorder)
+            }
+        }
+    }
+
+    private func syncSshFromPolicy() {
+        switch sshPolicy {
+        case .none:
+            sshEnabled = false
+        case let .openSsh(bastionHost, bastionPort, bastionUser, identityFile, _):
+            sshEnabled = true
+            sshHost = bastionHost
+            sshPortInput = String(bastionPort)
+            sshUser = bastionUser
+            sshIdentityFile = identityFile ?? ""
+        }
+    }
+
+    private func syncSshToPolicy() {
+        guard sshEnabled else {
+            sshPolicy = .none
+            return
+        }
+        let port = UInt16(sshPortInput.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 22
+        let trimmedIdentity = sshIdentityFile.trimmingCharacters(in: .whitespacesAndNewlines)
+        sshPolicy = .openSsh(
+            bastionHost: sshHost.trimmingCharacters(in: .whitespacesAndNewlines),
+            bastionPort: port,
+            bastionUser: sshUser.trimmingCharacters(in: .whitespacesAndNewlines),
+            identityFile: trimmedIdentity.isEmpty ? nil : trimmedIdentity,
+            credentialRef: sshPolicy.credentialRef
+        )
+    }
+
+    private func pickIdentityFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        if panel.runModal() == .OK, let url = panel.url {
+            sshIdentityFile = url.path
+            syncSshToPolicy()
         }
     }
 

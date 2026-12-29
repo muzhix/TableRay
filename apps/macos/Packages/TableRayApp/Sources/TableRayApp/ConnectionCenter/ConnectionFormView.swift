@@ -6,6 +6,7 @@ import SwiftUI
 public struct ConnectionFormView: View {
     @Binding public var draft: AppProfileDraft
     @Binding public var passwordInput: String
+    @Binding public var sshPasswordInput: String
     public let isCreatingNew: Bool
     public let configRevision: UInt64?
     public let formResetToken: UUID
@@ -27,6 +28,7 @@ public struct ConnectionFormView: View {
     public init(
         draft: Binding<AppProfileDraft>,
         passwordInput: Binding<String>,
+        sshPasswordInput: Binding<String> = .constant(""),
         isCreatingNew: Bool = true,
         configRevision: UInt64? = nil,
         formResetToken: UUID = UUID(),
@@ -40,6 +42,7 @@ public struct ConnectionFormView: View {
     ) {
         _draft = draft
         _passwordInput = passwordInput
+        _sshPasswordInput = sshPasswordInput
         self.isCreatingNew = isCreatingNew
         self.configRevision = configRevision
         self.formResetToken = formResetToken
@@ -231,6 +234,8 @@ private extension ConnectionFormView {
                 tlsMode: $tlsMode,
                 customCaPem: $customCaPem,
                 confirmedRemotePlaintext: $confirmedRemotePlaintext,
+                sshPolicy: $draft.sshPolicy,
+                sshPasswordInput: $sshPasswordInput,
                 host: draft.host,
                 onApplyPolicy: applyTlsSelectionToDraft
             )
@@ -308,7 +313,10 @@ private extension ConnectionFormView {
     }
 
     var remotePlaintextBlocked: Bool {
-        tlsMode == .disabled && !ConnectionFormHelper.isLocalHost(draft.host) && !confirmedRemotePlaintext
+        tlsMode == .disabled
+            && !draft.sshPolicy.isEnabled
+            && !ConnectionFormHelper.isLocalHost(draft.host)
+            && !confirmedRemotePlaintext
     }
 
     var canProbeConnection: Bool {

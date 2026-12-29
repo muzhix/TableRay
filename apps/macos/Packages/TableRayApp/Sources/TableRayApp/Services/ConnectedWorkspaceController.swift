@@ -177,6 +177,8 @@ public final class ConnectedWorkspaceController {
             database: databaseOverride ?? profile.defaultDatabase,
             schema: nil,
             tlsPolicy: profile.tlsPolicy,
+            sshPolicy: profile.sshPolicy,
+            sshPassword: nil,
             safetyProfile: profile.safetyProfile,
             purpose: purpose
         )

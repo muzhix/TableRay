@@ -167,13 +167,25 @@ public enum ConnectionFormHelper {
             defaultDatabase: profile.defaultDatabase,
             timezonePolicy: profile.timezonePolicy,
             tlsPolicy: profile.tlsPolicy,
+            sshPolicy: profile.sshPolicy,
             credentialRef: profile.credentialRef
         )
     }
 
     /// Creates a new unsaved duplicate draft without copying the original Keychain credential reference.
     public static func makeDuplicateDraft(from profile: AppConnectionProfile) -> AppProfileDraft {
-        AppProfileDraft(
+        let strippedSsh: AppSshPolicy = switch profile.sshPolicy {
+        case .none: .none
+        case let .openSsh(host, port, user, identityFile, _):
+            .openSsh(
+                bastionHost: host,
+                bastionPort: port,
+                bastionUser: user,
+                identityFile: identityFile,
+                credentialRef: nil
+            )
+        }
+        return AppProfileDraft(
             connectionId: nil,
             name: "\(profile.name) 副本",
             groupName: profile.groupName,
@@ -186,6 +198,7 @@ public enum ConnectionFormHelper {
             defaultDatabase: profile.defaultDatabase,
             timezonePolicy: profile.timezonePolicy,
             tlsPolicy: profile.tlsPolicy,
+            sshPolicy: strippedSsh,
             credentialRef: nil
         )
     }
@@ -222,7 +235,11 @@ public enum ConnectionFormHelper {
     }
 
     /// Builds a metadata probe request from the current form draft and resolved password.
-    public static func makeProbeRequest(draft: AppProfileDraft, password: String) -> AppSessionConnectRequest {
+    public static func makeProbeRequest(
+        draft: AppProfileDraft,
+        password: String,
+        sshPassword: String? = nil
+    ) -> AppSessionConnectRequest {
         AppSessionConnectRequest(
             connectionId: draft.connectionId ?? "conn_probe",
             configRevision: 1,
@@ -234,6 +251,8 @@ public enum ConnectionFormHelper {
             database: draft.defaultDatabase,
             schema: nil,
             tlsPolicy: draft.tlsPolicy,
+            sshPolicy: draft.sshPolicy,
+            sshPassword: sshPassword,
             safetyProfile: draft.safetyProfile,
             purpose: .metadata
         )
