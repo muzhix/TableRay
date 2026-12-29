@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="tableray-architecture-title tableray-architecture-desc" xml:lang="zh-CN">
+  <title id="tableray-architecture-title">TableRay 架构图</title>
+  <desc id="tableray-architecture-desc">当前仅支持 macOS 桌面 UI，Windows 和 Linux UI 规划中，三个平台通过统一服务契约复用独立的 Rust 无界面引擎，由引擎访问 MySQL、PostgreSQL 并写入本地 SQLite。</desc>
+  <defs>
+    <style>
+      text { font-family: "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #1B365D; text-anchor: middle; }
+      .title { font-size: 46px; font-weight: 700; text-anchor: start; }
+      .subtitle { font-size: 23px; fill: #526175; text-anchor: start; }
+      .layer { font-size: 26px; font-weight: 600; text-anchor: start; }
+      .num { font-family: Menlo, Consolas, monospace; font-size: 17px; font-weight: 500; fill: #7995B7; text-anchor: start; }
+      .platform { font-size: 32px; font-weight: 700; }
+      .name { font-size: 25px; font-weight: 600; }
+      .note { font-size: 21px; fill: #526175; }
+      .key { font-size: 19px; fill: #526175; text-anchor: start; }
+      .future { fill: #F7F9FC; stroke: #7995B7; stroke-width: 1.8; stroke-dasharray: 8 6; }
+      .card { fill: #F4F7FB; stroke: #DCE3EC; stroke-width: 2; }
+      .white { fill: #FFFFFF; }
+      .pale { fill: #C5D7EE; }
+    </style>
+    <marker id="tr-arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 L11 6 L0 12 Z" fill="#1B365D"/>
+    </marker>
+  </defs>
+  <rect width="1600" height="900" fill="#FFFFFF"/>
+  <g id="heading">
+    <!-- Embedded from icon/Mark/TableRay-Mono.svg for standalone use. -->
+    <g id="tableray-mark" transform="translate(72 44) scale(.32)" fill="#000" aria-hidden="true">
+      <path d="M6 0 H149 L95 44 H6 Q0 44 0 38 V6 Q0 0 6 0 Z"/>
+      <path d="M157 0 H169 Q175 0 175 6 V38 Q175 44 169 44 H116 Z"/>
+      <path d="M37 59 H78.5 L35 97 Q31 96.6 31 91 V65 Q31 59 37 59 Z"/>
+      <path d="M102 59 H138 Q144 59 144 65 V91 Q144 97 138 97 H67 Z"/>
+      <path d="M54 112 H138 Q144 112 144 118 V144 Q144 150 138 150 H37 Q31 150 31 144 V138 Z"/>
+    </g>
+    <text class="title" x="144" y="84">TableRay 架构图</text>
+    <text class="subtitle" x="72" y="128">各平台独立实现 UI，共用同一个 Rust 引擎</text>
+    <path d="M1200 96 H1252" stroke="#1B365D" stroke-width="2"/>
+    <path d="M1380 96 H1432" stroke="#1B365D" stroke-width="2" stroke-dasharray="8 6"/>
+    <text class="key" x="1268" y="103">已支持</text>
+    <text class="key" x="1448" y="103">规划中</text>
+  </g>
+  <g id="layer-labels">
+    <text class="layer" x="72" y="247">桌面 UI 层</text>
+    <text class="layer" x="72" y="407">接口边界</text>
+    <text class="layer" x="72" y="585">引擎层</text>
+    <text class="layer" x="72" y="775">数据访问层</text>
+  </g>
+  <g id="connections" stroke="#1B365D" stroke-width="2" fill="none" marker-end="url(#tr-arrow)">
+    <line x1="384" y1="309" x2="384" y2="350"/>
+    <line x1="728" y1="309" x2="728" y2="350" stroke-dasharray="6 5"/>
+    <line x1="1072" y1="309" x2="1072" y2="350" stroke-dasharray="6 5"/>
+    <line x1="728" y1="449" x2="728" y2="490"/>
+    <line x1="470" y1="661" x2="470" y2="702"/>
+    <line x1="986" y1="661" x2="986" y2="702"/>
+  </g>
+  <g id="desktop">
+    <rect x="224" y="168" width="320" height="140" rx="8" fill="#E6EEF8" stroke="#1B365D" stroke-width="2"/>
+    <text class="num" x="244" y="196">01</text>
+    <text class="platform" x="384" y="230">macOS</text>
+    <text class="note" x="384" y="272">已支持 · SwiftUI + AppKit</text>
+    <rect class="future" x="568" y="168" width="320" height="140" rx="8"/>
+    <text class="num" x="588" y="196">02</text>
+    <text class="platform" x="728" y="230">Windows</text>
+    <text class="note" x="728" y="272">规划中</text>
+    <rect class="future" x="912" y="168" width="320" height="140" rx="8"/>
+    <text class="num" x="932" y="196">03</text>
+    <text class="platform" x="1072" y="230">Linux</text>
+    <text class="note" x="1072" y="272">规划中</text>
+  </g>
+  <g id="contract">
+    <rect x="224" y="352" width="1008" height="96" rx="8" fill="#E6EEF8" stroke="#C5D7EE" stroke-width="2"/>
+    <text class="num" x="244" y="380">04</text>
+    <text class="note" x="396" y="408">macOS · 进程内 UniFFI</text>
+    <path d="M556 380 V420 M900 380 V420" stroke="#C5D7EE" stroke-width="2"/>
+    <text class="name" x="728" y="409">统一服务契约</text>
+    <text class="note" x="1060" y="408">句柄 · 数据批次 · 事件流</text>
+  </g>
+  <g id="engine">
+    <rect x="224" y="492" width="1008" height="168" rx="8" fill="#1B365D"/>
+    <text class="num pale" x="244" y="520">05</text>
+    <text class="platform white" x="728" y="548">Rust 无界面引擎</text>
+    <path d="M272 574 H1184 M476 598 V628 M728 598 V628 M980 598 V628" fill="none" stroke="#C5D7EE" stroke-opacity="0.38" stroke-width="1.5"/>
+    <text class="name white" x="350" y="621">会话与查询</text>
+    <text class="name white" x="602" y="621">浏览与编辑</text>
+    <text class="name white" x="854" y="621">结构快照</text>
+    <text class="name white" x="1106" y="621">导入与导出</text>
+  </g>
+  <g id="access">
+    <rect class="card" x="224" y="704" width="492" height="124" rx="8"/>
+    <text class="num" x="244" y="732">06</text>
+    <text class="name" x="470" y="756">数据库驱动</text>
+    <text class="note" x="470" y="796">MySQL 8.4 · PostgreSQL 17</text>
+    <rect class="card" x="740" y="704" width="492" height="124" rx="8"/>
+    <text class="num" x="760" y="732">07</text>
+    <text class="name" x="986" y="756">本地状态库</text>
+    <text class="note" x="986" y="796">SQLite · 仅引擎写入</text>
+  </g>
+  <g id="safety">
+    <rect class="card" x="1264" y="168" width="264" height="660" rx="8"/>
+    <text class="num" x="1284" y="196">08</text>
+    <text class="name" x="1396" y="240">安全护栏</text>
+    <path d="M1296 272 H1496 M1296 408 H1496 M1296 544 H1496 M1296 680 H1496" fill="none" stroke="#DCE3EC" stroke-width="2"/>
+    <text class="name" x="1396" y="330">目标身份</text>
+    <text class="note" x="1396" y="368">校验修订号</text>
+    <text class="name" x="1396" y="466">类型化值</text>
+    <text class="note" x="1396" y="504">保留原始精度</text>
+    <text class="name" x="1396" y="602">行变更计划</text>
+    <text class="note" x="1396" y="640">提交前锁定复核</text>
+    <text class="name" x="1396" y="738">待核实项</text>
+    <text class="note" x="1396" y="776">未知结果不自动重放</text>
+  </g>
+</svg>

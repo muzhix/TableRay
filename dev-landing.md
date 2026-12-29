@@ -273,6 +273,7 @@ TableRay/
 │   ├── test-dbs.sh                       # 运行真实 MySQL 8.4 + PostgreSQL 17 集成与故障注入测试（支持 --mysql / --pg）
 │   └── bench-results.sh                  # 宽表/百万行导出性能与内存采样基准
 └── docs/
+    ├── architecture/                     # 桌面 UI 与核心引擎架构图、白皮书版及生图提示词
     ├── adr/                              # 架构决策记录（0001+, M0 S1–S6 结论均落此）
     ├── acceptance/                       # 按 T01–T06 留存的评审记录、截图索引与实测数据
     ├── agents/                           # 细分领域 Agent 指南（由 AGENTS.md 指向）
