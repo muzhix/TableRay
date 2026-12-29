@@ -167,9 +167,7 @@ public struct TablePropertiesEditSheet: View {
         let riskOk = !needsRiskCheck || riskConfirmed
         let protectedOk = !needsProtected
             || protectedConfirmInput.trimmingCharacters(in: .whitespacesAndNewlines) == snapshot.identity.database
-        let buttonTitle = needsRiskCheck
-            ? "确认执行到「\(profile.environmentTag.name)」"
-            : "应用到「\(profile.environmentTag.name)」"
+        let buttonTitle = needsRiskCheck ? "确认执行" : "提交修改"
 
         return HStack(spacing: 8) {
             Button("取消", action: onClose)

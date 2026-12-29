@@ -199,8 +199,8 @@ extension TableDdlPreviewPopoverView {
                 SemanticTokens.warningAccent
             }
             let title = (needsRiskCheck || needsProtectedInput)
-                ? "确认执行到「\(profile.environmentTag.name)」"
-                : "提交到「\(profile.environmentTag.name)」"
+                ? "确认执行"
+                : "提交修改"
             TableFooterPrimaryActionButton(
                 title: title,
                 iconName: (needsRiskCheck || needsProtectedInput) ? "shield.lefthalf.filled" : "checkmark.circle.fill",
