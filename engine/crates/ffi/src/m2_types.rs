@@ -5,11 +5,12 @@ use tableray_domain::{
     ObjectIdentity, ObjectSummary, PaginationStability, ProfileDraft, QueryHistoryEntry,
     QueryHistoryPage, RecentSqlFileEntry, ResultSetSummary, SafetyProfile, SaveProfileResult,
     SavedQueryDraft, SavedQueryEntry, SchemaNamespaceEntry, SemanticColorToken, ServerWarning,
-    SortSpec, SshPolicy, TableKeyInfo, TransactionState, VerificationItem, VerificationScope,
+    SortSpec, TableKeyInfo, TransactionState, VerificationItem, VerificationScope,
     VerificationSourceKind, VerificationStatus, WorkspaceLayoutRecord,
 };
 use tableray_runtime::SessionStatusSnapshot;
 
+use crate::m4_types::FfiSshPolicy;
 use crate::{
     FfiColumnMeta, FfiDialect, FfiError, FfiNamedTypedValue, FfiObjectIdentity, FfiObjectType,
     FfiSafetyProfile, FfiSessionPurpose, FfiTlsPolicy, FfiTypedRow, FfiTypedValue,
@@ -46,6 +47,7 @@ pub struct FfiConnectionProfile {
     pub default_database: Option<String>,
     pub timezone_policy: Option<String>,
     pub tls_policy: FfiTlsPolicy,
+    pub ssh_policy: FfiSshPolicy,
     pub credential_ref: Option<String>,
     pub config_revision: u64,
     pub updated_at: String,
@@ -65,6 +67,7 @@ pub struct FfiProfileDraft {
     pub default_database: Option<String>,
     pub timezone_policy: Option<String>,
     pub tls_policy: FfiTlsPolicy,
+    pub ssh_policy: FfiSshPolicy,
     pub credential_ref: Option<String>,
 }
 
@@ -493,6 +496,7 @@ impl From<ConnectionProfile> for FfiConnectionProfile {
             default_database: v.default_database,
             timezone_policy: v.timezone_policy,
             tls_policy: v.tls_policy.into(),
+            ssh_policy: v.ssh_policy.into(),
             credential_ref: v.credential_ref,
             config_revision: v.config_revision,
             updated_at: v.updated_at,
@@ -515,7 +519,7 @@ impl From<FfiProfileDraft> for ProfileDraft {
             default_database: v.default_database,
             timezone_policy: v.timezone_policy,
             tls_policy: v.tls_policy.into(),
-            ssh_policy: SshPolicy::None,
+            ssh_policy: v.ssh_policy.into(),
             credential_ref: v.credential_ref,
         }
     }

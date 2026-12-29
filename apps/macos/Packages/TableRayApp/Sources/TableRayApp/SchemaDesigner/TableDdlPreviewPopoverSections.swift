@@ -218,7 +218,7 @@ extension TableDdlPreviewPopoverView {
 
     func stepMarker(for kind: AppDdlStepTargetKind) -> (symbol: String, color: Color) {
         switch kind {
-        case .addColumn, .addIndex: ("+", SemanticTokens.successAccent)
+        case .createTable, .addColumn, .addIndex: ("+", SemanticTokens.successAccent)
         case .alterColumn, .alterTable: ("~", SemanticTokens.environmentDev)
         case .dropColumn, .dropIndex: ("−", SemanticTokens.dangerAccent)
         }

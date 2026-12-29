@@ -3,6 +3,7 @@ import Foundation
 // MARK: - Single-Table DDL Plan & Apply Outcome Models
 
 public enum AppDdlStepTargetKind: Sendable, Equatable {
+    case createTable
     case alterTable
     case addColumn
     case alterColumn

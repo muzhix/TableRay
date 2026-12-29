@@ -223,6 +223,8 @@ public struct AppSessionConnectRequest: Sendable {
     public let database: String?
     public let schema: String?
     public let tlsPolicy: AppTlsPolicy
+    public let sshPolicy: AppSshPolicy
+    public let sshPassword: String?
     public let safetyProfile: AppSafetyProfile
     public let purpose: AppSessionPurpose
 
@@ -237,6 +239,8 @@ public struct AppSessionConnectRequest: Sendable {
         database: String?,
         schema: String?,
         tlsPolicy: AppTlsPolicy,
+        sshPolicy: AppSshPolicy = .none,
+        sshPassword: String? = nil,
         safetyProfile: AppSafetyProfile,
         purpose: AppSessionPurpose
     ) {
@@ -250,6 +254,8 @@ public struct AppSessionConnectRequest: Sendable {
         self.database = database
         self.schema = schema
         self.tlsPolicy = tlsPolicy
+        self.sshPolicy = sshPolicy
+        self.sshPassword = sshPassword
         self.safetyProfile = safetyProfile
         self.purpose = purpose
     }

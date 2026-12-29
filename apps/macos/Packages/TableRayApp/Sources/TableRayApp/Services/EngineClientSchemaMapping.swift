@@ -288,6 +288,7 @@ extension EngineSchemaBridgeMapper {
 
     private static func fromFfiStepTargetKind(_ val: FfiDdlStepTargetKind) -> AppDdlStepTargetKind {
         switch val {
+        case .createTable: .createTable
         case .alterTable: .alterTable
         case .addColumn: .addColumn
         case .alterColumn: .alterColumn

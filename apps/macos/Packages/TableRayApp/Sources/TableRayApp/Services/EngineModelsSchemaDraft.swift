@@ -318,6 +318,8 @@ public struct TableSchemaDraftState: Sendable, Equatable {
     /// Reverts a single DDL plan step target from this local schema draft.
     public mutating func revertStep(kind: AppDdlStepTargetKind, targetName: String) {
         switch kind {
+        case .createTable:
+            break
         case .alterTable:
             alterTable = nil
         case .addColumn:

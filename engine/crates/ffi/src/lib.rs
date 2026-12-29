@@ -4,6 +4,7 @@
 
 mod m2_types;
 mod m3_types;
+mod m4_types;
 mod schema_types;
 
 use std::path::Path;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 
 pub use m2_types::*;
 pub use m3_types::*;
+pub use m4_types::*;
 pub use schema_types::*;
 
 use tableray_domain::{
@@ -100,6 +102,8 @@ pub struct FfiSessionConnectRequest {
     pub database: Option<String>,
     pub schema: Option<String>,
     pub tls_policy: FfiTlsPolicy,
+    pub ssh_policy: FfiSshPolicy,
+    pub ssh_password: Option<String>,
     pub safety_profile: FfiSafetyProfile,
     pub purpose: FfiSessionPurpose,
     pub timezone_policy: Option<String>,
@@ -978,6 +982,96 @@ impl CoreEngineHandle {
             .map_err(FfiError::from)?;
         Ok(outcome.into())
     }
+
+    // --- M4 CreateTable (`M4-03`) ---
+
+    pub fn preview_create_table_plan(
+        &self,
+        draft: FfiCreateTableDraft,
+    ) -> Result<FfiSingleTableDdlPlan, FfiError> {
+        let plan = self
+            .facade
+            .preview_create_table_plan(&draft.into())
+            .map_err(FfiError::from)?;
+        Ok(plan.into())
+    }
+
+    pub fn prepare_create_table_plan(
+        &self,
+        draft: FfiCreateTableDraft,
+    ) -> Result<FfiSingleTableDdlPlan, FfiError> {
+        let plan = self
+            .facade
+            .prepare_create_table_plan(&draft.into())
+            .map_err(FfiError::from)?;
+        Ok(plan.into())
+    }
+
+    // --- M4 CSV Precheck & Fail-Fast Import (`M4-04`) ---
+
+    pub async fn preview_csv_import(
+        &self,
+        session_id: u64,
+        spec: FfiImportSpec,
+    ) -> Result<FfiImportPrecheckReport, FfiError> {
+        let report = self
+            .facade
+            .preview_csv_import(session_id, spec.into())
+            .await
+            .map_err(FfiError::from)?;
+        Ok(report.into())
+    }
+
+    pub async fn start_csv_import(
+        &self,
+        spec: FfiImportSpec,
+        approval: FfiWriteApproval,
+        password_or_token: String,
+    ) -> Result<FfiImportOutcome, FfiError> {
+        let cred = EphemeralCredential::new(password_or_token);
+        let out = self
+            .facade
+            .start_csv_import(spec.into(), approval.into(), cred)
+            .await
+            .map_err(FfiError::from)?;
+        Ok(out.into())
+    }
+
+    pub fn export_import_remaining_csv(
+        &self,
+        task_id: String,
+        output_path: String,
+    ) -> Result<FfiRemainingCsvExportOutcome, FfiError> {
+        let out = self
+            .facade
+            .export_import_remaining_csv(&task_id, &output_path)
+            .map_err(FfiError::from)?;
+        Ok(out.into())
+    }
+
+    // --- M4 ScriptRun (`M4-05`) ---
+
+    pub async fn execute_script_run(
+        &self,
+        session_id: u64,
+        connection_id: String,
+        dialect: FfiDialect,
+        full_sql: String,
+        row_cap: Option<u64>,
+    ) -> Result<FfiScriptRunReport, FfiError> {
+        let report = self
+            .facade
+            .execute_script_run(
+                session_id,
+                ConnectionId(connection_id),
+                dialect.into(),
+                &full_sql,
+                row_cap,
+            )
+            .await
+            .map_err(FfiError::from)?;
+        Ok(report.into())
+    }
 }
 
 /// Rust-side helper for headless tests and benchmarks.
@@ -1138,8 +1232,8 @@ impl From<FfiSessionConnectRequest> for SessionConnectRequest {
             database: v.database,
             schema: v.schema,
             tls_policy: v.tls_policy.into(),
-            ssh_policy: tableray_domain::SshPolicy::None,
-            ssh_credential: None,
+            ssh_policy: v.ssh_policy.into(),
+            ssh_credential: v.ssh_password.map(EphemeralCredential::new),
             safety_profile: v.safety_profile.into(),
             purpose: v.purpose.into(),
             timezone_policy: v.timezone_policy,

@@ -15,6 +15,8 @@ enum EngineBridgeMapper {
             database: req.database,
             schema: req.schema,
             tlsPolicy: toFfiTls(req.tlsPolicy),
+            sshPolicy: EngineM4BridgeMapper.toFfiSshPolicy(req.sshPolicy),
+            sshPassword: req.sshPassword,
             safetyProfile: toFfiSafety(req.safetyProfile),
             purpose: toFfiPurpose(req.purpose),
             timezonePolicy: nil

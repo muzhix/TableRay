@@ -17,6 +17,7 @@ enum EngineM2BridgeMapper {
             defaultDatabase: profile.defaultDatabase,
             timezonePolicy: profile.timezonePolicy,
             tlsPolicy: fromFfiTls(profile.tlsPolicy),
+            sshPolicy: EngineM4BridgeMapper.fromFfiSshPolicy(profile.sshPolicy),
             credentialRef: profile.credentialRef,
             configRevision: profile.configRevision,
             updatedAt: profile.updatedAt
@@ -37,6 +38,7 @@ enum EngineM2BridgeMapper {
             defaultDatabase: draft.defaultDatabase,
             timezonePolicy: draft.timezonePolicy,
             tlsPolicy: EngineBridgeMapper.toFfiTls(draft.tlsPolicy),
+            sshPolicy: EngineM4BridgeMapper.toFfiSshPolicy(draft.sshPolicy),
             credentialRef: draft.credentialRef
         )
     }

@@ -14,9 +14,46 @@ public struct AppConnectionProfile: Sendable, Hashable, Identifiable {
     public let defaultDatabase: String?
     public let timezonePolicy: String?
     public let tlsPolicy: AppTlsPolicy
+    public let sshPolicy: AppSshPolicy
     public let credentialRef: String?
     public let configRevision: UInt64
     public let updatedAt: String
+
+    public init(
+        connectionId: String,
+        name: String,
+        groupName: String,
+        environmentTag: EnvironmentTag,
+        safetyProfile: AppSafetyProfile,
+        dialect: AppDialect,
+        host: String,
+        port: UInt16,
+        username: String,
+        defaultDatabase: String?,
+        timezonePolicy: String?,
+        tlsPolicy: AppTlsPolicy,
+        sshPolicy: AppSshPolicy = .none,
+        credentialRef: String?,
+        configRevision: UInt64,
+        updatedAt: String
+    ) {
+        self.connectionId = connectionId
+        self.name = name
+        self.groupName = groupName
+        self.environmentTag = environmentTag
+        self.safetyProfile = safetyProfile
+        self.dialect = dialect
+        self.host = host
+        self.port = port
+        self.username = username
+        self.defaultDatabase = defaultDatabase
+        self.timezonePolicy = timezonePolicy
+        self.tlsPolicy = tlsPolicy
+        self.sshPolicy = sshPolicy
+        self.credentialRef = credentialRef
+        self.configRevision = configRevision
+        self.updatedAt = updatedAt
+    }
 
     public var id: String { connectionId }
 
@@ -27,9 +64,15 @@ public struct AppConnectionProfile: Sendable, Hashable, Identifiable {
 
     public var tlsWarningLabel: String? {
         switch tlsPolicy {
-        case .verifyFull, .verifyCa: nil
-        case .requiredNoVerify: "证书未校验"
-        case .disabled: isLocalHost ? nil : "明文传输"
+        case .verifyFull, .verifyCa:
+            return nil
+        case .requiredNoVerify:
+            return "证书未校验"
+        case .disabled:
+            if sshPolicy.isEnabled {
+                return "SSH 隧道加密，隧道内明文"
+            }
+            return isLocalHost ? nil : "明文传输"
         }
     }
 }
@@ -65,6 +108,7 @@ public struct AppProfileDraft: Sendable, Equatable {
     public var defaultDatabase: String?
     public var timezonePolicy: String?
     public var tlsPolicy: AppTlsPolicy
+    public var sshPolicy: AppSshPolicy
     public var credentialRef: String?
 
     public init(
@@ -80,6 +124,7 @@ public struct AppProfileDraft: Sendable, Equatable {
         defaultDatabase: String? = nil,
         timezonePolicy: String? = nil,
         tlsPolicy: AppTlsPolicy = .disabled,
+        sshPolicy: AppSshPolicy = .none,
         credentialRef: String? = nil
     ) {
         self.connectionId = connectionId
@@ -94,6 +139,7 @@ public struct AppProfileDraft: Sendable, Equatable {
         self.defaultDatabase = defaultDatabase
         self.timezonePolicy = timezonePolicy
         self.tlsPolicy = tlsPolicy
+        self.sshPolicy = sshPolicy
         self.credentialRef = credentialRef
     }
 }
