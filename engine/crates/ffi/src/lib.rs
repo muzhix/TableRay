@@ -1138,6 +1138,8 @@ impl From<FfiSessionConnectRequest> for SessionConnectRequest {
             database: v.database,
             schema: v.schema,
             tls_policy: v.tls_policy.into(),
+            ssh_policy: tableray_domain::SshPolicy::None,
+            ssh_credential: None,
             safety_profile: v.safety_profile.into(),
             purpose: v.purpose.into(),
             timezone_policy: v.timezone_policy,

@@ -9,10 +9,14 @@ use tableray_domain::{
     EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
     NamedTypedValue, ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile,
     SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
-    SqlStatementSpan, StreamFinishSummary, TableEditCapability, TableKeyInfo, TableSchemaSnapshot,
-    TlsPolicy, TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
+    SqlStatementSpan, SshPolicy, SshTunnelSpec, StreamFinishSummary, TableEditCapability,
+    TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedRow,
+    TypedValue, validate_sql_identifier,
 };
-use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
+use tableray_transport::{
+    TlsClientPlan, TunnelLease, build_tls_client_plan, shared_ssh_tunnel_provider,
+    validate_tls_policy_for_host,
+};
 use tokio::task::JoinHandle;
 use tokio_postgres::config::SslMode;
 use tokio_postgres::types::ToSql;
@@ -24,12 +28,16 @@ use crate::decode::{columns_to_meta, decode_row, decode_row_with_threshold};
 /// Connection parameters for a single physical PostgreSQL 17 session.
 #[derive(Debug, Clone)]
 pub struct PostgresConnectParams {
+    pub connection_id: ConnectionId,
+    pub config_revision: u64,
     pub host: String,
     pub port: u16,
     pub user: String,
     pub password: EphemeralCredential,
     pub database: String,
     pub tls_policy: TlsPolicy,
+    pub ssh_policy: SshPolicy,
+    pub ssh_credential: Option<EphemeralCredential>,
     pub safety_profile: SafetyProfile,
 }
 
@@ -57,6 +65,8 @@ impl DatabaseDriver for PostgresDriver {
         Box::pin(async move {
             let purpose = req.purpose;
             let params = PostgresConnectParams {
+                connection_id: req.connection_id,
+                config_revision: req.config_revision,
                 host: req.host,
                 port: req.port,
                 user: req.username,
@@ -66,6 +76,8 @@ impl DatabaseDriver for PostgresDriver {
                     .filter(|db| !db.trim().is_empty())
                     .unwrap_or_else(|| "postgres".to_owned()),
                 tls_policy: req.tls_policy,
+                ssh_policy: req.ssh_policy,
+                ssh_credential: req.ssh_credential,
                 safety_profile: req.safety_profile,
             };
             let session =
@@ -91,6 +103,7 @@ pub struct PostgresSession {
     safety_profile: SafetyProfile,
     tx_state: TransactionState,
     protocol_dirty: bool,
+    _tunnel_lease: Option<TunnelLease>,
 }
 
 impl PostgresSession {
@@ -109,6 +122,33 @@ impl PostgresSession {
         validate_tls_policy_for_host(&params.tls_policy, &params.host)?;
         let tls_plan = build_tls_client_plan(&params.tls_policy)?;
 
+        let tunnel_lease = match &params.ssh_policy {
+            SshPolicy::None => None,
+            SshPolicy::OpenSsh {
+                bastion_host,
+                bastion_port,
+                bastion_user,
+                identity_file,
+                ..
+            } => {
+                let spec = SshTunnelSpec {
+                    connection_id: params.connection_id.clone(),
+                    config_revision: params.config_revision,
+                    bastion_host: bastion_host.clone(),
+                    bastion_port: *bastion_port,
+                    bastion_user: bastion_user.clone(),
+                    identity_file: identity_file.clone(),
+                    target_host: params.host.clone(),
+                    target_port: params.port,
+                    known_hosts_path: None,
+                };
+                let lease = shared_ssh_tunnel_provider()
+                    .acquire_raii_lease(spec, params.ssh_credential)
+                    .await?;
+                Some(lease)
+            }
+        };
+
         let mut cfg = Config::new();
         cfg.host(&params.host)
             .port(params.port)
@@ -120,8 +160,8 @@ impl PostgresSession {
         // Explicit drop zeroizes ephemeral credential memory immediately after Config is populated.
         drop(params.password);
 
-        let (client, conn_task) = match &tls_plan {
-            TlsClientPlan::Disabled => {
+        let (client, conn_task) = match (&tls_plan, &tunnel_lease) {
+            (TlsClientPlan::Disabled, None) => {
                 cfg.ssl_mode(SslMode::Disable);
                 let (client, connection) =
                     tokio::time::timeout(Duration::from_secs(10), cfg.connect(NoTls))
@@ -140,7 +180,45 @@ impl PostgresSession {
                 });
                 (client, task)
             }
-            TlsClientPlan::Enabled { client_config, .. } => {
+            (TlsClientPlan::Disabled, Some(lease)) => {
+                cfg.ssl_mode(SslMode::Disable);
+                let stream = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    tokio::net::TcpStream::connect((
+                        lease.endpoint().local_host.as_str(),
+                        lease.endpoint().local_port,
+                    )),
+                )
+                .await
+                .map_err(|_| connect_timeout_err())?
+                .map_err(|err| {
+                    EngineError::new(
+                        ErrorCategory::Network,
+                        ExecutionPhase::Connect,
+                        KnownEffect::None,
+                        true,
+                        format!("无法连接到本地 SSH 隧道端点: {err}"),
+                        "请检查 SSH 隧道状态后重试。",
+                    )
+                })?;
+                let (client, connection) =
+                    tokio::time::timeout(Duration::from_secs(10), cfg.connect_raw(stream, NoTls))
+                        .await
+                        .map_err(|_| connect_timeout_err())?
+                        .map_err(|err| {
+                            map_pg_error(&err, ExecutionPhase::Connect, KnownEffect::None)
+                        })?;
+                let task = tokio::spawn(async move {
+                    if let Err(err) = connection.await {
+                        tracing::debug!(
+                            phase = "connection_task",
+                            "PG SSH-tunnel plaintext connection closed: {err}"
+                        );
+                    }
+                });
+                (client, task)
+            }
+            (TlsClientPlan::Enabled { client_config, .. }, None) => {
                 cfg.ssl_mode(SslMode::Require);
                 let tls = MakeRustlsConnect::new((**client_config).clone());
                 let (client, connection) =
@@ -155,6 +233,61 @@ impl PostgresSession {
                         tracing::debug!(
                             phase = "connection_task",
                             "PG TLS connection closed: {err}"
+                        );
+                    }
+                });
+                (client, task)
+            }
+            (TlsClientPlan::Enabled { client_config, .. }, Some(lease)) => {
+                // Explicitly bind TLS domain to original remote `params.host` for VerifyFull SNI/SAN over SSH tunnel.
+                cfg.ssl_mode(SslMode::Require);
+                let mut make_tls = MakeRustlsConnect::new((**client_config).clone());
+                let tls =
+                    tokio_postgres::tls::MakeTlsConnect::<tokio::net::TcpStream>::make_tls_connect(
+                        &mut make_tls,
+                        &params.host,
+                    )
+                    .map_err(|err| {
+                        EngineError::new(
+                            ErrorCategory::Auth,
+                            ExecutionPhase::Connect,
+                            KnownEffect::None,
+                            false,
+                            format!("Invalid TLS target hostname '{}': {err}", params.host),
+                            "Check target hostname or switch TLS policy.",
+                        )
+                    })?;
+                let stream = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    tokio::net::TcpStream::connect((
+                        lease.endpoint().local_host.as_str(),
+                        lease.endpoint().local_port,
+                    )),
+                )
+                .await
+                .map_err(|_| connect_timeout_err())?
+                .map_err(|err| {
+                    EngineError::new(
+                        ErrorCategory::Network,
+                        ExecutionPhase::Connect,
+                        KnownEffect::None,
+                        true,
+                        format!("无法连接到本地 SSH 隧道端点: {err}"),
+                        "请检查 SSH 隧道状态后重试。",
+                    )
+                })?;
+                let (client, connection) =
+                    tokio::time::timeout(Duration::from_secs(10), cfg.connect_raw(stream, tls))
+                        .await
+                        .map_err(|_| connect_timeout_err())?
+                        .map_err(|err| {
+                            map_pg_error(&err, ExecutionPhase::Connect, KnownEffect::None)
+                        })?;
+                let task = tokio::spawn(async move {
+                    if let Err(err) = connection.await {
+                        tracing::debug!(
+                            phase = "connection_task",
+                            "PG SSH-tunnel TLS connection closed: {err}"
                         );
                     }
                 });
@@ -223,6 +356,7 @@ impl PostgresSession {
             safety_profile: params.safety_profile,
             tx_state: TransactionState::AutoCommit,
             protocol_dirty: false,
+            _tunnel_lease: tunnel_lease,
         })
     }
 

@@ -125,6 +125,8 @@ async fn run_single_dialect_1m(
             tls_policy: TlsPolicy::VerifyFull {
                 custom_ca_pem: Some(ca_pem.to_owned()),
             },
+            ssh_policy: tableray_domain::SshPolicy::None,
+            ssh_credential: None,
             safety_profile: SafetyProfile::ReadOnlyGuard,
             purpose: SessionPurpose::Browse,
             timezone_policy: None,
@@ -342,6 +344,8 @@ pub async fn run_d05_wide_suite(
                 tls_policy: TlsPolicy::VerifyFull {
                     custom_ca_pem: Some(ca_pem.clone()),
                 },
+                ssh_policy: tableray_domain::SshPolicy::None,
+                ssh_credential: None,
                 safety_profile: SafetyProfile::ReadOnlyGuard,
                 purpose: SessionPurpose::Browse,
                 timezone_policy: None,

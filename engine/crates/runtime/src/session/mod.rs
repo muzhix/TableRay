@@ -1786,6 +1786,8 @@ mod tests {
             database: None,
             schema: None,
             tls_policy: TlsPolicy::Disabled,
+            ssh_policy: tableray_domain::SshPolicy::None,
+            ssh_credential: None,
             safety_profile: SafetyProfile::Standard,
             timezone_policy: None,
             purpose,

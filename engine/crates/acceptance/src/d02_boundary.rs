@@ -102,6 +102,8 @@ async fn run_dialect_d02(
                 tls_policy: TlsPolicy::VerifyFull {
                     custom_ca_pem: Some(ca_pem.clone()),
                 },
+                ssh_policy: tableray_domain::SshPolicy::None,
+                ssh_credential: None,
                 safety_profile: SafetyProfile::ReadOnlyGuard,
                 purpose: SessionPurpose::Browse,
                 timezone_policy: None,
@@ -245,6 +247,8 @@ async fn run_dialect_d02(
                 tls_policy: TlsPolicy::VerifyFull {
                     custom_ca_pem: Some(ca_pem),
                 },
+                ssh_policy: tableray_domain::SshPolicy::None,
+                ssh_credential: None,
                 safety_profile: SafetyProfile::Standard,
                 purpose: SessionPurpose::Query,
                 timezone_policy: None,

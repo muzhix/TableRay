@@ -9,7 +9,7 @@ use crate::{
     DatabaseEntry, Dialect, DriverDescriptor, EngineError, EphemeralCredential, ErrorCategory,
     ExecutionPhase, KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary,
     SafetyProfile, SchemaNamespaceEntry, SessionGeneration, SessionPurpose, SqlStatementSpan,
-    TableEditCapability, TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState,
+    SshPolicy, TableEditCapability, TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState,
     TypedBatch, TypedValue,
 };
 
@@ -33,6 +33,40 @@ pub struct RowIdentity {
     pub pk_values: Vec<NamedTypedValue>,
 }
 
+/// Parameters for acquiring an SSH local port-forwarding tunnel lease (`dev-landing.md §8.7`, `S5`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SshTunnelSpec {
+    pub connection_id: ConnectionId,
+    pub config_revision: u64,
+    pub bastion_host: String,
+    pub bastion_port: u16,
+    pub bastion_user: String,
+    pub identity_file: Option<String>,
+    pub target_host: String,
+    pub target_port: u16,
+    /// Optional override for `UserKnownHostsFile` (used by isolated `S5` tests).
+    pub known_hosts_path: Option<String>,
+}
+
+/// Active local loopback endpoint bound to a reference-counted SSH tunnel lease.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TunnelEndpoint {
+    pub local_host: String,
+    pub local_port: u16,
+    pub lease_id: String,
+}
+
+/// SPI for managing local loopback SSH tunnel leases (allows swapping OpenSSH with `russh` if needed).
+pub trait TunnelProvider: Send + Sync {
+    fn acquire_lease<'a>(
+        &'a self,
+        spec: SshTunnelSpec,
+        credential: Option<EphemeralCredential>,
+    ) -> BoxFuture<'a, Result<TunnelEndpoint, EngineError>>;
+
+    fn release_lease<'a>(&'a self, lease_id: &'a str) -> BoxFuture<'a, Result<(), EngineError>>;
+}
+
 /// Single-handshake physical session connection parameters.
 #[derive(Debug, Clone)]
 pub struct SessionConnectRequest {
@@ -46,6 +80,8 @@ pub struct SessionConnectRequest {
     pub database: Option<String>,
     pub schema: Option<String>,
     pub tls_policy: TlsPolicy,
+    pub ssh_policy: SshPolicy,
+    pub ssh_credential: Option<EphemeralCredential>,
     pub safety_profile: SafetyProfile,
     pub purpose: SessionPurpose,
     pub timezone_policy: Option<String>,

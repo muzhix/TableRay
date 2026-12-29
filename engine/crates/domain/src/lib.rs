@@ -55,8 +55,8 @@ pub use session::{DriverDescriptor, RunEvent, RunState, SessionPurpose, Transact
 pub use spi::{
     BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome,
     DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DriverCancelHandle, DriverSession,
-    NamedTypedValue, RowIdentity, SessionConnectRequest, StreamFinishSummary,
-    validate_sql_identifier,
+    NamedTypedValue, RowIdentity, SessionConnectRequest, SshTunnelSpec, StreamFinishSummary,
+    TunnelEndpoint, TunnelProvider, validate_sql_identifier,
 };
 pub use sql_lexer::{
     ExecScope, SqlLocation, SqlStatementSpan, location_at_byte, split_sql_statements,

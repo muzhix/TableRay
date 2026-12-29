@@ -1833,6 +1833,8 @@ dependencies = [
  "tableray-domain",
  "tokio",
  "tokio-rustls",
+ "tracing",
+ "ulid",
  "webpki-roots 0.26.11",
 ]
 

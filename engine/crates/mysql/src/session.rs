@@ -11,22 +11,30 @@ use tableray_domain::{
     EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
     NamedTypedValue, ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile,
     SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
-    SqlStatementSpan, StreamFinishSummary, TableEditCapability, TableKeyInfo, TableSchemaSnapshot,
-    TlsPolicy, TransactionState, TypedBatch, TypedRow, TypedValue, validate_sql_identifier,
+    SqlStatementSpan, SshPolicy, SshTunnelSpec, StreamFinishSummary, TableEditCapability,
+    TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedRow,
+    TypedValue, validate_sql_identifier,
 };
-use tableray_transport::{TlsClientPlan, build_tls_client_plan, validate_tls_policy_for_host};
+use tableray_transport::{
+    TlsClientPlan, TunnelLease, build_tls_client_plan, shared_ssh_tunnel_provider,
+    validate_tls_policy_for_host,
+};
 
 use crate::decode::{columns_to_meta, decode_row, decode_row_with_threshold};
 
 /// Connection parameters for a single physical MySQL 8.4 session.
 #[derive(Debug, Clone)]
 pub struct MySqlConnectParams {
+    pub connection_id: ConnectionId,
+    pub config_revision: u64,
     pub host: String,
     pub port: u16,
     pub user: String,
     pub password: EphemeralCredential,
     pub database: Option<String>,
     pub tls_policy: TlsPolicy,
+    pub ssh_policy: SshPolicy,
+    pub ssh_credential: Option<EphemeralCredential>,
     pub safety_profile: SafetyProfile,
 }
 
@@ -61,12 +69,16 @@ impl DatabaseDriver for MySqlDriver {
         Box::pin(async move {
             let purpose = req.purpose;
             let params = MySqlConnectParams {
+                connection_id: req.connection_id,
+                config_revision: req.config_revision,
                 host: req.host,
                 port: req.port,
                 user: req.username,
                 password: req.credential,
                 database: req.database,
                 tls_policy: req.tls_policy,
+                ssh_policy: req.ssh_policy,
+                ssh_credential: req.ssh_credential,
                 safety_profile: req.safety_profile,
             };
             let session = MySqlSession::connect_with_purpose(params, session_gen, purpose).await?;
@@ -77,11 +89,15 @@ impl DatabaseDriver for MySqlDriver {
 
 /// Generation-bound MySQL cancellation handle that verifies `@@server_uuid` before issuing `KILL QUERY`.
 struct MySqlCancelHandle {
+    connection_id: ConnectionId,
+    config_revision: u64,
     host: String,
     port: u16,
     user: String,
     password: EphemeralCredential,
     tls_policy: TlsPolicy,
+    ssh_policy: SshPolicy,
+    ssh_credential: Option<EphemeralCredential>,
     target_pid: u64,
     expected_server_uuid: String,
     session_gen: SessionGeneration,
@@ -99,12 +115,16 @@ impl DriverCancelHandle for MySqlCancelHandle {
     fn cancel_in_flight<'a>(&'a self) -> BoxFuture<'a, Result<CancelDispatchOutcome, EngineError>> {
         Box::pin(async move {
             let control_params = MySqlConnectParams {
+                connection_id: self.connection_id.clone(),
+                config_revision: self.config_revision,
                 host: self.host.clone(),
                 port: self.port,
                 user: self.user.clone(),
                 password: self.password.clone(),
                 database: None,
                 tls_policy: self.tls_policy.clone(),
+                ssh_policy: self.ssh_policy.clone(),
+                ssh_credential: self.ssh_credential.clone(),
                 safety_profile: SafetyProfile::ReadOnlyGuard,
             };
             let mut control = MySqlSession::connect_with_purpose(
@@ -153,6 +173,7 @@ pub struct MySqlSession {
     tx_state: TransactionState,
     protocol_dirty: bool,
     cancel_handle: Arc<MySqlCancelHandle>,
+    _tunnel_lease: Option<TunnelLease>,
 }
 
 impl MySqlSession {
@@ -171,15 +192,55 @@ impl MySqlSession {
         validate_tls_policy_for_host(&params.tls_policy, &params.host)?;
         let tls_plan = build_tls_client_plan(&params.tls_policy)?;
 
+        let control_connection_id = params.connection_id.clone();
+        let control_config_revision = params.config_revision;
         let control_host = params.host.clone();
         let control_port = params.port;
         let control_user = params.user.clone();
         let control_password = params.password.clone();
         let control_tls_policy = params.tls_policy.clone();
+        let control_ssh_policy = params.ssh_policy.clone();
+        let control_ssh_credential = params.ssh_credential.clone();
+
+        let tunnel_lease = match &params.ssh_policy {
+            SshPolicy::None => None,
+            SshPolicy::OpenSsh {
+                bastion_host,
+                bastion_port,
+                bastion_user,
+                identity_file,
+                ..
+            } => {
+                let spec = SshTunnelSpec {
+                    connection_id: params.connection_id.clone(),
+                    config_revision: params.config_revision,
+                    bastion_host: bastion_host.clone(),
+                    bastion_port: *bastion_port,
+                    bastion_user: bastion_user.clone(),
+                    identity_file: identity_file.clone(),
+                    target_host: params.host.clone(),
+                    target_port: params.port,
+                    known_hosts_path: None,
+                };
+                let lease = shared_ssh_tunnel_provider()
+                    .acquire_raii_lease(spec, params.ssh_credential)
+                    .await?;
+                Some(lease)
+            }
+        };
+
+        let (dial_host, dial_port, using_tunnel) = match &tunnel_lease {
+            Some(lease) => (
+                lease.endpoint().local_host.clone(),
+                lease.endpoint().local_port,
+                true,
+            ),
+            None => (params.host.clone(), params.port, false),
+        };
 
         let mut opts = OptsBuilder::default()
-            .ip_or_hostname(params.host.clone())
-            .tcp_port(params.port)
+            .ip_or_hostname(dial_host.clone())
+            .tcp_port(dial_port)
             .user(Some(params.user.clone()))
             .pass(Some(params.password.expose_secret().to_owned()));
 
@@ -201,8 +262,8 @@ impl MySqlSession {
 
                 if verify_ca && !verify_hostname {
                     let verified_san = tableray_transport::verify_mysql_starttls_and_extract_san(
-                        &params.host,
-                        params.port,
+                        &dial_host,
+                        dial_port,
                         client_config,
                     )
                     .await?;
@@ -211,6 +272,9 @@ impl MySqlSession {
                     } else {
                         ssl = ssl.with_danger_skip_domain_validation(true);
                     }
+                } else if using_tunnel && verify_hostname {
+                    // Preserve original remote DB hostname for VerifyFull SNI/SAN checks over SSH tunnel.
+                    ssl = ssl.with_danger_tls_hostname_override(Some(params.host.clone()));
                 } else {
                     ssl = ssl.with_danger_skip_domain_validation(!verify_hostname);
                 }
@@ -284,11 +348,15 @@ impl MySqlSession {
         }
 
         let cancel_handle = Arc::new(MySqlCancelHandle {
+            connection_id: control_connection_id,
+            config_revision: control_config_revision,
             host: control_host,
             port: control_port,
             user: control_user,
             password: control_password,
             tls_policy: control_tls_policy,
+            ssh_policy: control_ssh_policy,
+            ssh_credential: control_ssh_credential,
             target_pid: connection_id,
             expected_server_uuid: server_uuid.clone(),
             session_gen,
@@ -314,6 +382,7 @@ impl MySqlSession {
             tx_state: TransactionState::AutoCommit,
             protocol_dirty: false,
             cancel_handle,
+            _tunnel_lease: tunnel_lease,
         })
     }
 

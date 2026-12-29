@@ -11,4 +11,6 @@ rustls.workspace = true
 tableray-domain.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
+tracing.workspace = true
+ulid.workspace = true
 webpki-roots.workspace = true

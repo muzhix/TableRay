@@ -165,6 +165,26 @@ pub fn connect_request_from_profile(
     schema_override: Option<String>,
     purpose: SessionPurpose,
 ) -> SessionConnectRequest {
+    connect_request_from_profile_with_ssh(
+        profile,
+        credential,
+        None,
+        database_override,
+        schema_override,
+        purpose,
+    )
+}
+
+/// Builds a `SessionConnectRequest` including an optional Keychain-hosted SSH credential (`M4-02`).
+#[must_use]
+pub fn connect_request_from_profile_with_ssh(
+    profile: &ConnectionProfile,
+    credential: EphemeralCredential,
+    ssh_credential: Option<EphemeralCredential>,
+    database_override: Option<String>,
+    schema_override: Option<String>,
+    purpose: SessionPurpose,
+) -> SessionConnectRequest {
     SessionConnectRequest {
         connection_id: profile.connection_id.clone(),
         config_revision: profile.config_revision,
@@ -176,6 +196,8 @@ pub fn connect_request_from_profile(
         database: database_override.or_else(|| profile.default_database.clone()),
         schema: schema_override,
         tls_policy: profile.tls_policy.clone(),
+        ssh_policy: profile.ssh_policy.clone(),
+        ssh_credential,
         safety_profile: profile.safety_profile,
         purpose,
         timezone_policy: profile.timezone_policy.clone(),

@@ -84,6 +84,8 @@ async fn run_dialect_100_round_cancel(
         tls_policy: TlsPolicy::VerifyFull {
             custom_ca_pem: Some(ca_pem.clone()),
         },
+        ssh_policy: tableray_domain::SshPolicy::None,
+        ssh_credential: None,
         safety_profile: safety,
         purpose: SessionPurpose::Query,
         timezone_policy: None,

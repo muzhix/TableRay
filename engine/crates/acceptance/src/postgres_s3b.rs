@@ -49,12 +49,16 @@ fn base_params(
     safety_profile: SafetyProfile,
 ) -> PostgresConnectParams {
     PostgresConnectParams {
+        connection_id: tableray_domain::ConnectionId("conn_s3b_pg".to_owned()),
+        config_revision: 1,
         host: host.to_owned(),
         port,
         user: user.to_owned(),
         password: EphemeralCredential::new(pass),
         database: "tableray_m0".to_owned(),
         tls_policy,
+        ssh_policy: tableray_domain::SshPolicy::None,
+        ssh_credential: None,
         safety_profile,
     }
 }
