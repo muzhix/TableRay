@@ -20,6 +20,7 @@ public struct TableStructureGridView: View {
     public let onUndoDraft: () -> Void
     public let onDeleteSelected: () -> Void
     public let onAddColumn: () -> Void
+    public let onEditTableProperties: () -> Void
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -68,7 +69,8 @@ public struct TableStructureGridView: View {
                 onMutateDraft: onMutateDraft,
                 onUndoDraft: onUndoDraft,
                 onDeleteSelected: onDeleteSelected,
-                onAddColumn: onAddColumn
+                onAddColumn: onAddColumn,
+                onEditTableProperties: onEditTableProperties
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

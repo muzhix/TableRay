@@ -1,16 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// Columns rendered inside the AppKit `NSTableView` `结构` grid (zero trailing action column).
+/// Streamlined 7-column layout for the AppKit `NSTableView` `结构` grid
+/// (`docs/structure-grid-and-table-properties-design.md §5.1`).
 enum StructureGridColumnId: String, CaseIterable {
     case rowNumber
     case name
     case dataType
-    case nullable
+    case notNull
     case defaultValue
     case extra
-    case charsetCollation
-    case foreignKey
     case comment
 
     var title: String {
@@ -18,11 +17,9 @@ enum StructureGridColumnId: String, CaseIterable {
         case .rowNumber: "#"
         case .name: "列名"
         case .dataType: "数据类型"
-        case .nullable: "可空"
+        case .notNull: "非空"
         case .defaultValue: "默认值"
         case .extra: "附加属性"
-        case .charsetCollation: "字符集 / 排序规则"
-        case .foreignKey: "外键"
         case .comment: "注释"
         }
     }
@@ -30,21 +27,19 @@ enum StructureGridColumnId: String, CaseIterable {
     var defaultWidth: CGFloat {
         switch self {
         case .rowNumber: 48
-        case .name: 156
-        case .dataType: 164
-        case .nullable: 76
-        case .defaultValue: 132
-        case .extra: 128
-        case .charsetCollation: 186
-        case .foreignKey: 120
-        case .comment: 180
+        case .name: 176
+        case .dataType: 176
+        case .notNull: 56
+        case .defaultValue: 140
+        case .extra: 140
+        case .comment: 220
         }
     }
 
     var minWidth: CGFloat {
         switch self {
         case .rowNumber: 44
-        case .nullable: 64
+        case .notNull: 48
         default: 80
         }
     }
@@ -80,6 +75,7 @@ struct StructureGridRepresentable: NSViewRepresentable {
     let onUndoDraft: () -> Void
     let onDeleteSelected: () -> Void
     let onAddColumn: () -> Void
+    let onEditTableProperties: () -> Void
 
     func makeCoordinator() -> StructureGridCoordinator {
         StructureGridCoordinator(parent: self)

@@ -4,18 +4,42 @@ import SwiftUI
 /// Cell-level inline editing, native `NSMenu` pickers, cell-anchored `IndexColumnsPickerPopover`,
 /// and context menu for `IndexGridCoordinator`.
 extension IndexGridCoordinator: NSTextFieldDelegate {
-    func handleCellClick(row: Int, tableCol: Int) {
+    func handleCellClick(row: Int, tableCol: Int, pointInCell: NSPoint) {
+        let wasFocused = parent.selectedRowIndex == row && parent.selectedColumnIndex == tableCol
         finishActiveTextEdit(commit: true)
         guard row >= 0, row < rows.count else { return }
         parent.onSelectCell(row, max(1, tableCol))
 
         guard parent.canEdit, let colId = columnId(for: tableCol) else { return }
+        let cell = tableView?.view(atColumn: tableCol, row: row, makeIfNecessary: false) as? TableRayGridCellView
+        let hitChevron = cell?.isPickerChevronHit(at: pointInCell) ?? false
+        guard hitChevron || wasFocused else { return }
+
         if case let .added(addIdx) = rows[row] {
             if colId == .columns {
                 openColumnsPopover(row: row, addIdx: addIdx)
             } else if isAddedEnumColumn(colId) {
                 openEnumMenu(row: row, column: colId, addIdx: addIdx)
             }
+        }
+    }
+
+    func handleSpaceKey() {
+        guard parent.canEdit,
+              let row = parent.selectedRowIndex,
+              row >= 0, row < rows.count,
+              let colId = columnId(for: parent.selectedColumnIndex),
+              case let .added(addIdx) = rows[row]
+        else {
+            parent.onSpacePressed()
+            return
+        }
+        if colId == .columns {
+            openColumnsPopover(row: row, addIdx: addIdx)
+        } else if isAddedEnumColumn(colId) {
+            openEnumMenu(row: row, column: colId, addIdx: addIdx)
+        } else {
+            parent.onSpacePressed()
         }
     }
 

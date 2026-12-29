@@ -10,7 +10,7 @@ extension StructureGridCoordinator {
     ) {
         switch model {
         case let .existing(col):
-            configureExistingCell(cell: cell, column: column, col: col)
+            configureExistingCell(cell: cell, column: column, rowIndex: rowIndex, col: col)
         case let .added(addCol):
             configureAddedCell(cell: cell, column: column, rowIndex: rowIndex, addCol: addCol)
         }
@@ -19,6 +19,7 @@ extension StructureGridCoordinator {
     private func configureExistingCell(
         cell: TableRayGridCellView,
         column: StructureGridColumnId,
+        rowIndex: Int,
         col: AppColumnSchemaSpec
     ) {
         let alter = parent.draft.alterColumns.first { $0.originalName == col.name }
@@ -27,8 +28,8 @@ extension StructureGridCoordinator {
         cell.setPickerChevronVisible(false)
         applyExistingBadge(cell: cell, column: column, col: col, alter: alter, isDropped: isDropped)
 
-        if column == .rowNumber || column == .name || column == .dataType || column == .nullable {
-            renderExistingCoreColumn(cell: cell, column: column, col: col, alter: alter, isDropped: isDropped)
+        if column == .rowNumber || column == .name || column == .dataType || column == .notNull {
+            renderExistingCoreColumn(cell: cell, column: column, rowIndex: rowIndex, col: col)
         } else {
             renderExistingMetaColumn(cell: cell, column: column, col: col, alter: alter, isDropped: isDropped)
         }
@@ -55,10 +56,11 @@ extension StructureGridCoordinator {
     private func renderExistingCoreColumn(
         cell: TableRayGridCellView,
         column: StructureGridColumnId,
-        col: AppColumnSchemaSpec,
-        alter: AppDraftAlterColumn?,
-        isDropped: Bool
+        rowIndex: Int,
+        col: AppColumnSchemaSpec
     ) {
+        let alter = parent.draft.alterColumns.first { $0.originalName == col.name }
+        let isDropped = parent.draft.dropColumns.contains(col.name)
         let monoFont = SemanticTokens.gridCellNSFont(size: 12)
         let editable = parent.canEdit && !isDropped
         let foreignKey = parent.snapshot.foreignKey(forColumn: col.name)
@@ -90,16 +92,15 @@ extension StructureGridCoordinator {
                 strikethrough: isDropped
             )
             cell.setPickerChevronVisible(editable)
-        case .nullable:
-            let nullable = alter?.nullable ?? col.nullable
-            cell.setDisplayText(
-                nullable ? "NULL" : "NOT NULL",
-                font: monoFont,
-                color: nullable ? .secondaryLabelColor : .labelColor,
-                alignment: .center,
-                strikethrough: isDropped
-            )
-            cell.setPickerChevronVisible(editable && !col.isPrimaryKey)
+        case .notNull:
+            let isNotNull = col.isPrimaryKey || !(alter?.nullable ?? col.nullable)
+            let notNullCol = columnIndex(for: .notNull)
+            cell.setCheckbox(checked: isNotNull, enabled: editable && !col.isPrimaryKey) { [weak self] checked in
+                guard let self else { return }
+                finishAllActiveEdits(commit: true)
+                parent.onSelectCell(rowIndex, notNullCol)
+                commitNullable(row: rowIndex, nullable: !checked)
+            }
         default:
             break
         }
@@ -113,7 +114,6 @@ extension StructureGridCoordinator {
         isDropped: Bool
     ) {
         let monoFont = SemanticTokens.gridCellNSFont(size: 12)
-        let editable = parent.canEdit && !isDropped
         switch column {
         case .defaultValue:
             let effDefault = alter?.defaultValue ?? col.defaultValue
@@ -134,40 +134,7 @@ extension StructureGridCoordinator {
                 alignment: .left,
                 strikethrough: isDropped
             )
-        case .charsetCollation:
-            let text = effectiveCharsetDisplay(col: col, alter: alter)
-            cell.setDisplayText(
-                text,
-                font: monoFont,
-                color: text == "—" ? .tertiaryLabelColor : .secondaryLabelColor,
-                alignment: .left,
-                strikethrough: isDropped
-            )
-            cell.setPickerChevronVisible(editable && parent.snapshot.dialect == .mysql84)
-        case .foreignKey, .comment:
-            renderExistingTrailingMeta(cell: cell, column: column, col: col, alter: alter, isDropped: isDropped)
-        default:
-            break
-        }
-    }
-
-    private func renderExistingTrailingMeta(
-        cell: TableRayGridCellView,
-        column: StructureGridColumnId,
-        col: AppColumnSchemaSpec,
-        alter: AppDraftAlterColumn?,
-        isDropped: Bool
-    ) {
-        if column == .foreignKey {
-            let foreignKey = parent.snapshot.foreignKey(forColumn: col.name)
-            cell.setDisplayText(
-                foreignKey?.shortTarget ?? "—",
-                font: SemanticTokens.gridCellNSFont(size: 12),
-                color: foreignKey != nil ? .systemBlue : .tertiaryLabelColor,
-                alignment: .left,
-                strikethrough: isDropped
-            )
-        } else {
+        case .comment:
             let effComment = alter?.comment ?? col.comment
             let text = (effComment?.isEmpty == false) ? (effComment ?? "") : "—"
             cell.setDisplayText(
@@ -177,6 +144,8 @@ extension StructureGridCoordinator {
                 alignment: .left,
                 strikethrough: isDropped
             )
+        default:
+            break
         }
     }
 
@@ -192,14 +161,8 @@ extension StructureGridCoordinator {
         let missingName = addCol.name.trimmingCharacters(in: .whitespaces).isEmpty
         cell.applyDraftBadge(column == .name && missingName ? .requiredMissing : .added, showLeftAccent: false)
 
-        if column == .rowNumber || column == .name || column == .dataType || column == .nullable {
-            renderAddedCoreColumn(
-                cell: cell,
-                column: column,
-                addedOffset: addedOffset,
-                addCol: addCol,
-                missingName: missingName
-            )
+        if column == .rowNumber || column == .name || column == .dataType || column == .notNull {
+            renderAddedCoreColumn(cell: cell, column: column, rowIndex: rowIndex, addCol: addCol)
         } else {
             renderAddedMetaColumn(cell: cell, column: column, addCol: addCol)
         }
@@ -208,10 +171,11 @@ extension StructureGridCoordinator {
     private func renderAddedCoreColumn(
         cell: TableRayGridCellView,
         column: StructureGridColumnId,
-        addedOffset: Int,
-        addCol: AppDraftAddColumn,
-        missingName: Bool
+        rowIndex: Int,
+        addCol: AppDraftAddColumn
     ) {
+        let addedOffset = parent.draft.addColumns.firstIndex(where: { $0.id == addCol.id }) ?? 0
+        let missingName = addCol.name.trimmingCharacters(in: .whitespaces).isEmpty
         let monoFont = SemanticTokens.gridCellNSFont(size: 12)
         switch column {
         case .rowNumber:
@@ -231,14 +195,14 @@ extension StructureGridCoordinator {
         case .dataType:
             cell.setDisplayText(addCol.dataType, font: monoFont, color: .labelColor, alignment: .left)
             cell.setPickerChevronVisible(parent.canEdit)
-        case .nullable:
-            cell.setDisplayText(
-                addCol.nullable ? "NULL" : "NOT NULL",
-                font: monoFont,
-                color: addCol.nullable ? .secondaryLabelColor : .labelColor,
-                alignment: .center
-            )
-            cell.setPickerChevronVisible(parent.canEdit)
+        case .notNull:
+            let notNullCol = columnIndex(for: .notNull)
+            cell.setCheckbox(checked: !addCol.nullable, enabled: parent.canEdit) { [weak self] checked in
+                guard let self else { return }
+                finishAllActiveEdits(commit: true)
+                parent.onSelectCell(rowIndex, notNullCol)
+                commitNullable(row: rowIndex, nullable: !checked)
+            }
         default:
             break
         }
@@ -270,17 +234,6 @@ extension StructureGridCoordinator {
                 alignment: .left
             )
             cell.setPickerChevronVisible(parent.canEdit)
-        case .charsetCollation:
-            let text = formattedCharset(charset: addCol.charset, collation: addCol.collation)
-            cell.setDisplayText(
-                text,
-                font: monoFont,
-                color: text == "—" ? .tertiaryLabelColor : .secondaryLabelColor,
-                alignment: .left
-            )
-            cell.setPickerChevronVisible(parent.canEdit && parent.snapshot.dialect == .mysql84)
-        case .foreignKey:
-            cell.setDisplayText("—", font: monoFont, color: .tertiaryLabelColor, alignment: .left)
         case .comment:
             let text = (addCol.comment?.isEmpty == false) ? (addCol.comment ?? "") : "—"
             cell.setDisplayText(
@@ -343,29 +296,10 @@ extension StructureGridCoordinator {
         switch column {
         case .name: return alter.newName != col.name
         case .dataType: return alter.dataTypeChanged
-        case .nullable: return alter.nullableChanged
+        case .notNull: return alter.nullableChanged
         case .defaultValue: return alter.defaultChanged
         case .comment: return alter.commentChanged
-        case .charsetCollation: return effectiveCharsetDisplay(col: col, alter: alter) != col.charsetCollationDisplay
         default: return false
-        }
-    }
-
-    private func effectiveCharsetDisplay(col: AppColumnSchemaSpec, alter: AppDraftAlterColumn?) -> String {
-        guard let alter else { return col.charsetCollationDisplay }
-        return formattedCharset(charset: alter.charset, collation: alter.collation)
-    }
-
-    private func formattedCharset(charset: String?, collation: String?) -> String {
-        switch (charset, collation) {
-        case let (charsetName?, collationName?) where !charsetName.isEmpty && !collationName.isEmpty:
-            "\(charsetName) · \(collationName)"
-        case let (charsetName?, _) where !charsetName.isEmpty:
-            charsetName
-        case let (_, collationName?) where !collationName.isEmpty:
-            collationName
-        default:
-            "—"
         }
     }
 }

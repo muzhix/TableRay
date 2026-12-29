@@ -56,12 +56,15 @@ final class IndexGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     func bindCallbacks(on tableView: TableRayGridTableView) {
-        tableView.onSpacePressed = { [weak self] in self?.parent.onSpacePressed() }
+        tableView.onSpacePressed = { [weak self] in self?.handleSpaceKey() }
         tableView.onEscapePressed = { [weak self] in self?.handleEscapeKey() }
         tableView.onUndoShortcut = { [weak self] in self?.parent.onUndoDraft() }
         tableView.onDeleteRowShortcut = { [weak self] in self?.parent.onDeleteSelected() }
         tableView.onCopyShortcut = { [weak self] in self?.copyFocusedCellText() }
-        tableView.onCellClicked = { [weak self] row, col in self?.handleCellClick(row: row, tableCol: col) }
+        tableView.onCellClicked = nil
+        tableView.onCellClickedAtPoint = { [weak self] row, col, point in
+            self?.handleCellClick(row: row, tableCol: col, pointInCell: point)
+        }
         tableView.onCellDoubleClicked = { [weak self] row, col in
             self?.beginEditForCell(row: row, tableCol: col, initialTypedText: nil)
         }

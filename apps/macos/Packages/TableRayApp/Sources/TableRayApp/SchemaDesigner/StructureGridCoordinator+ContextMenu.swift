@@ -17,6 +17,7 @@ extension StructureGridCoordinator {
             if parent.canEdit {
                 addMenuItem(to: menu, title: "新增列 (⌘⇧N)") { [weak self] in self?.parent.onAddColumn() }
             }
+            addMenuItem(to: menu, title: "编辑表属性…") { [weak self] in self?.parent.onEditTableProperties() }
             return
         }
         parent.onSelectCell(row, col)
@@ -46,6 +47,8 @@ extension StructureGridCoordinator {
             menu.addItem(.separator())
             addMenuItem(to: menu, title: "新增列 (⌘⇧N)") { [weak self] in self?.parent.onAddColumn() }
         }
+        menu.addItem(.separator())
+        addMenuItem(to: menu, title: "编辑表属性…") { [weak self] in self?.parent.onEditTableProperties() }
     }
 
     private func appendExistingRowMenuItems(menu: NSMenu, col: AppColumnSchemaSpec) {
@@ -131,11 +134,9 @@ extension StructureGridCoordinator {
         case .rowNumber: return "\(col.ordinal + 1)"
         case .name: return alter?.newName ?? col.name
         case .dataType: return alter?.dataType ?? col.dataType
-        case .nullable: return (alter?.nullable ?? col.nullable) ? "NULL" : "NOT NULL"
+        case .notNull: return (alter?.nullable ?? col.nullable) ? "NULL" : "NOT NULL"
         case .defaultValue: return (alter?.defaultValue ?? col.defaultValue).displayLabel
         case .extra: return col.extraDisplay
-        case .charsetCollation: return col.charsetCollationDisplay
-        case .foreignKey: return parent.snapshot.foreignKey(forColumn: col.name)?.shortTarget ?? ""
         case .comment: return alter?.comment ?? col.comment ?? ""
         }
     }
@@ -144,7 +145,7 @@ extension StructureGridCoordinator {
         switch column {
         case .name: addCol.name
         case .dataType: addCol.dataType
-        case .nullable: addCol.nullable ? "NULL" : "NOT NULL"
+        case .notNull: addCol.nullable ? "NULL" : "NOT NULL"
         case .defaultValue: addCol.defaultValue.displayLabel
         case .comment: addCol.comment ?? ""
         default: ""

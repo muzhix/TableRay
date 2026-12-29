@@ -3,14 +3,43 @@ import AppKit
 /// Cell-level inline editing (`NSTextField`, `NSComboBox`, native `NSMenu`) and keyboard navigation
 /// for `StructureGridCoordinator` (commit-granularity undo fixing A4).
 extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
-    func handleCellClick(row: Int, tableCol: Int) {
+    func handleCellClick(row: Int, tableCol: Int, pointInCell: NSPoint) {
+        let wasFocused = parent.selectedRowIndex == row && parent.selectedColumnIndex == tableCol
         finishAllActiveEdits(commit: true)
         guard row >= 0, row < rows.count else { return }
-        parent.onSelectCell(row, max(1, tableCol))
+        let targetCol = max(1, tableCol)
+        parent.onSelectCell(row, targetCol)
 
         guard parent.canEdit, let colId = columnId(for: tableCol) else { return }
-        if isEnumPickerColumn(colId, row: row) {
+        let cell = tableView?.view(atColumn: tableCol, row: row, makeIfNecessary: false) as? TableRayGridCellView
+        let hitChevron = cell?.isPickerChevronHit(at: pointInCell) ?? false
+
+        if colId == .dataType, hitChevron, !isRowDropped(row) {
+            openDataTypePresetsMenu(row: row)
+        } else if isEnumPickerColumn(colId, row: row), hitChevron || wasFocused {
             openEnumMenu(row: row, column: colId)
+        }
+    }
+
+    func handleSpaceKey() {
+        guard parent.canEdit,
+              let row = parent.selectedRowIndex,
+              row >= 0, row < rows.count,
+              !isRowDropped(row),
+              let colId = columnId(for: parent.selectedColumnIndex)
+        else {
+            parent.onSpacePressed()
+            return
+        }
+        switch colId {
+        case .notNull:
+            toggleNotNull(row: row)
+        case .dataType:
+            openDataTypePresetsMenu(row: row)
+        case .extra where isEnumPickerColumn(.extra, row: row):
+            openEnumMenu(row: row, column: .extra)
+        default:
+            parent.onSpacePressed()
         }
     }
 
@@ -26,11 +55,13 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
         finishAllActiveEdits(commit: true)
         guard parent.canEdit,
               row >= 0, row < rows.count,
+              !isRowDropped(row),
               let colId = columnId(for: tableCol),
               colId != .rowNumber
         else { return }
 
-        if case let .existing(col) = rows[row], parent.draft.dropColumns.contains(col.name) {
+        if colId == .notNull {
+            if initialTypedText == nil { toggleNotNull(row: row) }
             return
         }
         if isEnumPickerColumn(colId, row: row) {
@@ -68,16 +99,32 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
         }
     }
 
+    private func isRowDropped(_ row: Int) -> Bool {
+        guard row >= 0, row < rows.count else { return false }
+        if case let .existing(col) = rows[row] {
+            return parent.draft.dropColumns.contains(col.name)
+        }
+        return false
+    }
+
     private func isEnumPickerColumn(_ colId: StructureGridColumnId, row: Int) -> Bool {
         guard row >= 0, row < rows.count else { return false }
+        if case .added = rows[row] {
+            return colId == .extra
+        }
+        return false
+    }
+
+    private func toggleNotNull(row: Int) {
+        guard row >= 0, row < rows.count else { return }
         switch rows[row] {
         case let .existing(col):
-            if parent.draft.dropColumns.contains(col.name) { return false }
-            if colId == .nullable { return !col.isPrimaryKey }
-            return colId == .charsetCollation && parent.snapshot.dialect == .mysql84
-        case .added:
-            if colId == .nullable || colId == .extra { return true }
-            return colId == .charsetCollation && parent.snapshot.dialect == .mysql84
+            guard !col.isPrimaryKey else { return }
+            let alter = parent.draft.alterColumns.first { $0.originalName == col.name }
+            let curNullable = alter?.nullable ?? col.nullable
+            commitNullable(row: row, nullable: !curNullable)
+        case let .added(addCol):
+            commitNullable(row: row, nullable: !addCol.nullable)
         }
     }
 
@@ -215,6 +262,31 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
         }
     }
 
+    private func openDataTypePresetsMenu(row: Int) {
+        let tableCol = columnIndex(for: .dataType)
+        guard let tableView,
+              let cell = tableView.view(atColumn: tableCol, row: row, makeIfNecessary: true) as? TableRayGridCellView
+        else { return }
+
+        let current = currentEditableText(row: rows[row], column: .dataType).lowercased()
+        let menu = NSMenu()
+        menu.minimumWidth = max(cell.bounds.width, 150)
+        for preset in SchemaDataTypePresets.presets(for: parent.snapshot.dialect) {
+            let item = addMenuItem(to: menu, title: preset) { [weak self] in
+                guard let self, row >= 0, row < rows.count else { return }
+                commitTextValue(preset, row: rows[row], column: .dataType)
+            }
+            if preset.lowercased() == current {
+                item.state = .on
+            }
+        }
+        menu.addItem(.separator())
+        addMenuItem(to: menu, title: "自定义类型或精度…") { [weak self] in
+            self?.beginDataTypeComboEdit(row: row, initialTypedText: nil)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: cell.bounds.height + 2), in: cell)
+    }
+
     private func openEnumMenu(row: Int, column: StructureGridColumnId) {
         let tableCol = columnIndex(for: column)
         guard let tableView,
@@ -222,13 +294,9 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
         else { return }
 
         let menu = NSMenu()
-        menu.minimumWidth = max(cell.bounds.width, 110)
+        menu.minimumWidth = max(cell.bounds.width, 120)
 
-        switch column {
-        case .nullable:
-            addMenuItem(to: menu, title: "NOT NULL") { [weak self] in self?.commitNullable(row: row, nullable: false) }
-            addMenuItem(to: menu, title: "NULL") { [weak self] in self?.commitNullable(row: row, nullable: true) }
-        case .extra:
+        if column == .extra {
             let onTitle = parent.snapshot.dialect == .mysql84 ? "auto_increment" : "IDENTITY (BY DEFAULT)"
             addMenuItem(to: menu, title: "无附加属性") { [weak self] in
                 self?.commitAddedAutoIncrement(row: row, enabled: false)
@@ -236,19 +304,11 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
             addMenuItem(to: menu, title: onTitle) { [weak self] in
                 self?.commitAddedAutoIncrement(row: row, enabled: true)
             }
-        case .charsetCollation:
-            for opt in SchemaDraftHelpers.charsetOptions(for: parent.snapshot.dialect) {
-                addMenuItem(to: menu, title: opt.label) { [weak self] in
-                    self?.commitCharset(row: row, charset: opt.charset, collation: opt.collation)
-                }
-            }
-        default:
-            return
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: cell.bounds.height + 2), in: cell)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: cell.bounds.height + 2), in: cell)
     }
 
-    private func commitNullable(row: Int, nullable: Bool) {
+    func commitNullable(row: Int, nullable: Bool) {
         guard row >= 0, row < rows.count else { return }
         switch rows[row] {
         case let .existing(col):
@@ -270,25 +330,6 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
             guard let idx = draft.addColumns.firstIndex(where: { $0.id == addCol.id }) else { return }
             draft.addColumns[idx].autoIncrementOrIdentity = enabled
             if enabled { draft.addColumns[idx].nullable = false }
-        }
-    }
-
-    private func commitCharset(row: Int, charset: String?, collation: String?) {
-        guard row >= 0, row < rows.count else { return }
-        switch rows[row] {
-        case let .existing(col):
-            parent.onMutateDraft { draft in
-                SchemaDraftHelpers.applyColumnAlter(in: &draft, original: col) {
-                    $0.charset = charset
-                    $0.collation = collation
-                }
-            }
-        case let .added(addCol):
-            parent.onMutateDraft { draft in
-                guard let idx = draft.addColumns.firstIndex(where: { $0.id == addCol.id }) else { return }
-                draft.addColumns[idx].charset = charset
-                draft.addColumns[idx].collation = collation
-            }
         }
     }
 
