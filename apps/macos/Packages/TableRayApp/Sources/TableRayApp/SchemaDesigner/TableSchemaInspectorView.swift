@@ -1,22 +1,39 @@
 import SwiftUI
 
-/// Right-hand read-only schema inspector hosted inside the single window-level inspector slot
+/// Right-hand schema inspector hosted inside the single window-level inspector slot
 /// (`ConnectedWorkspaceView`) when a table tab is in `.structure` or `.indexes` subview mode.
+/// Focuses on editable column properties (including dialect-aware charset/collation overrides),
+/// read-only table constraints, and a quick button to launch `TablePropertiesEditSheet`.
 public struct TableSchemaInspectorView: View {
     public let snapshot: AppTableSchemaSnapshot?
+    public let draft: TableSchemaDraftState
+    public let canEdit: Bool
     public let selectedColumn: AppColumnSchemaSpec?
+    public let selectedAddedColumn: AppDraftAddColumn?
     public let selectedIndex: AppIndexSchemaSpec?
+    public let onMutateDraft: ((inout TableSchemaDraftState) -> Void) -> Void
+    public let onEditTableProperties: () -> Void
     public let onClose: () -> Void
 
     public init(
         snapshot: AppTableSchemaSnapshot?,
+        draft: TableSchemaDraftState,
+        canEdit: Bool,
         selectedColumn: AppColumnSchemaSpec?,
+        selectedAddedColumn: AppDraftAddColumn?,
         selectedIndex: AppIndexSchemaSpec?,
+        onMutateDraft: @escaping ((inout TableSchemaDraftState) -> Void) -> Void,
+        onEditTableProperties: @escaping () -> Void,
         onClose: @escaping () -> Void
     ) {
         self.snapshot = snapshot
+        self.draft = draft
+        self.canEdit = canEdit
         self.selectedColumn = selectedColumn
+        self.selectedAddedColumn = selectedAddedColumn
         self.selectedIndex = selectedIndex
+        self.onMutateDraft = onMutateDraft
+        self.onEditTableProperties = onEditTableProperties
         self.onClose = onClose
     }
 
@@ -27,8 +44,15 @@ public struct TableSchemaInspectorView: View {
             if let snapshot {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        if let col = selectedColumn {
-                            columnDetailSection(col)
+                        if selectedColumn != nil || selectedAddedColumn != nil {
+                            TableSchemaColumnInspectorForm(
+                                snapshot: snapshot,
+                                draft: draft,
+                                existingColumn: selectedColumn,
+                                addedColumn: selectedAddedColumn,
+                                canEdit: canEdit,
+                                onMutateDraft: onMutateDraft
+                            )
                             Divider()
                         }
                         if let idx = selectedIndex {
@@ -56,10 +80,25 @@ public struct TableSchemaInspectorView: View {
             Image(systemName: "tablecells")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(SemanticTokens.secondaryText)
-            Text("表与字段属性")
+            Text("列与表属性")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(SemanticTokens.primaryText)
             Spacer()
+            if snapshot != nil {
+                Button(action: onEditTableProperties) {
+                    Text("表属性…")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(SemanticTokens.environmentDev)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .background(
+                            SemanticTokens.environmentDev.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 4)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("打开表级属性编辑弹窗")
+            }
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
@@ -72,33 +111,6 @@ public struct TableSchemaInspectorView: View {
         .padding(.horizontal, 10)
         .frame(height: 30)
         .background(SemanticTokens.chromeBarBackground)
-    }
-
-    private func columnDetailSection(_ col: AppColumnSchemaSpec) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("列详情")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(SemanticTokens.secondaryText)
-            detailRow("列名", col.name)
-            detailRow("类型", col.dataType)
-            detailRow("可空", col.nullable ? "NULL" : "NOT NULL")
-            detailRow("默认值", col.defaultValue.displayLabel)
-            if !col.extraDisplay.isEmpty {
-                detailRow("附加属性", col.extraDisplay)
-            }
-            if col.charsetCollationDisplay != "—" {
-                detailRow("字符集 / 排序规则", col.charsetCollationDisplay)
-            }
-            if case let .mysql(_, _, _, _, genExpr?, _, _) = col.dialectMeta {
-                detailRow("生成表达式", genExpr)
-            } else if case let .postgres(_, _, genExpr?, storage) = col.dialectMeta {
-                detailRow("生成表达式", genExpr)
-                if let storage { detailRow("存储策略", storage) }
-            }
-            if let comment = col.comment, !comment.isEmpty {
-                detailRow("注释", comment)
-            }
-        }
     }
 
     private func indexDetailSection(_ idx: AppIndexSchemaSpec) -> some View {

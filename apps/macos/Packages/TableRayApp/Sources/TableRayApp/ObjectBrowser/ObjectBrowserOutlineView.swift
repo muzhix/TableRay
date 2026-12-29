@@ -1,95 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Node model for the lazy-loading AppKit `NSOutlineView` object browser (MySQL 2-level / PG 3-level).
-public final class ObjectTreeNode: NSObject {
-    public enum Kind {
-        case section(title: String, autoExpand: Bool)
-        case database(AppDatabaseEntry)
-        case schema(database: String, entry: AppSchemaNamespaceEntry)
-        case object(AppObjectSummary)
-        case placeholder(String)
-    }
-
-    public let id: String
-    public let kind: Kind
-    public var children: [ObjectTreeNode]?
-    public var isLoaded: Bool
-
-    public init(id: String, kind: Kind, children: [ObjectTreeNode]? = nil, isLoaded: Bool = false) {
-        self.id = id
-        self.kind = kind
-        self.children = children
-        self.isLoaded = isLoaded
-    }
-
-    public var isExpandable: Bool {
-        switch kind {
-        case .section, .database, .schema: true
-        case .object, .placeholder: false
-        }
-    }
-
-    public var shouldAutoExpand: Bool {
-        switch kind {
-        case let .section(_, autoExpand): autoExpand
-        case let .schema(_, entry): entry.isDefault && isLoaded
-        case .database, .object, .placeholder: false
-        }
-    }
-
-    public var isSectionHeader: Bool {
-        if case .section = kind { return true }
-        return false
-    }
-
-    public var displayTitle: String {
-        switch kind {
-        case let .section(title, _): title
-        case let .database(dbEntry): dbEntry.name
-        case let .schema(_, schema): schema.isDefault ? "\(schema.name)（默认）" : schema.name
-        case let .object(obj): obj.identity.objectName
-        case let .placeholder(msg): msg
-        }
-    }
-
-    public var symbolName: String? {
-        switch kind {
-        case .section: nil
-        case let .database(dbEntry): dbEntry.accessible ? "cylinder.split.1x2" : "lock.fill"
-        case .schema: "square.stack.3d.up"
-        case let .object(obj):
-            if !obj.isAccessible {
-                "lock.fill"
-            } else if obj.identity.objectType == .view {
-                "eye"
-            } else {
-                "tablecells"
-            }
-        case .placeholder: "ellipsis"
-        }
-    }
-
-    @MainActor public var symbolTintColor: NSColor {
-        switch kind {
-        case .section, .placeholder:
-            .tertiaryLabelColor
-        case let .database(dbEntry):
-            dbEntry.accessible ? .secondaryLabelColor : .tertiaryLabelColor
-        case .schema:
-            .systemPurple
-        case let .object(obj):
-            if !obj.isAccessible {
-                .tertiaryLabelColor
-            } else if obj.identity.objectType == .view {
-                .systemTeal
-            } else {
-                .systemBlue
-            }
-        }
-    }
-}
-
 /// Custom `NSOutlineView` subclass enabling Return-key object opening with IME safety.
 @MainActor
 final class TableRayObjectOutlineView: NSOutlineView {
@@ -111,6 +22,8 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
     public let filterText: String
     public let onExpandNode: (ObjectTreeNode) -> Void
     public let onOpenObject: (AppObjectSummary) -> Void
+    public let onDesignTable: ((AppObjectSummary) -> Void)?
+    public let onEditTableProperties: ((AppObjectSummary) -> Void)?
     public let onNewSqlForContext: (String, String?) -> Void
     public let onRefreshNode: (ObjectTreeNode) -> Void
 
@@ -119,6 +32,8 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
         filterText: String,
         onExpandNode: @escaping (ObjectTreeNode) -> Void,
         onOpenObject: @escaping (AppObjectSummary) -> Void,
+        onDesignTable: ((AppObjectSummary) -> Void)? = nil,
+        onEditTableProperties: ((AppObjectSummary) -> Void)? = nil,
         onNewSqlForContext: @escaping (String, String?) -> Void,
         onRefreshNode: @escaping (ObjectTreeNode) -> Void
     ) {
@@ -126,6 +41,8 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
         self.filterText = filterText
         self.onExpandNode = onExpandNode
         self.onOpenObject = onOpenObject
+        self.onDesignTable = onDesignTable
+        self.onEditTableProperties = onEditTableProperties
         self.onNewSqlForContext = onNewSqlForContext
         self.onRefreshNode = onRefreshNode
     }
@@ -176,7 +93,7 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
 
 public extension ObjectBrowserOutlineView {
     @MainActor
-    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
         var parent: ObjectBrowserOutlineView
         weak var outlineView: NSOutlineView?
         private var autoExpandedNodes: Set<ObjectIdentifier> = []
@@ -291,12 +208,39 @@ public extension ObjectBrowserOutlineView {
 
         func buildContextMenu() -> NSMenu {
             let menu = NSMenu()
-            menu.addItem(makeMenuItem("打开对象", action: #selector(contextOpenObject)))
-            menu.addItem(makeMenuItem("在此上下文新建 SQL 标签 (⌘T)", action: #selector(contextNewSql)))
-            menu.addItem(makeMenuItem("复制完整对象名", action: #selector(contextCopyQualifiedName)))
-            menu.addItem(.separator())
-            menu.addItem(makeMenuItem("刷新", action: #selector(contextRefresh)))
+            menu.delegate = self
             return menu
+        }
+
+        public func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            guard let node = clickedNode() else { return }
+            switch node.kind {
+            case let .object(summary):
+                menu.addItem(makeMenuItem(
+                    summary.identity.objectType == .table ? "打开表数据" : "打开对象",
+                    action: #selector(contextOpenObject)
+                ))
+                if summary.identity.objectType == .table, summary.isAccessible {
+                    if parent.onDesignTable != nil {
+                        menu.addItem(makeMenuItem("设计表结构", action: #selector(contextDesignTable)))
+                    }
+                    if parent.onEditTableProperties != nil {
+                        menu.addItem(makeMenuItem("编辑表属性…", action: #selector(contextEditTableProperties)))
+                    }
+                }
+                menu.addItem(.separator())
+                menu.addItem(makeMenuItem("在此上下文新建 SQL 标签 (⌘T)", action: #selector(contextNewSql)))
+                menu.addItem(makeMenuItem("复制完整对象名", action: #selector(contextCopyQualifiedName)))
+                menu.addItem(.separator())
+                menu.addItem(makeMenuItem("刷新", action: #selector(contextRefresh)))
+            case .database, .schema:
+                menu.addItem(makeMenuItem("在此上下文新建 SQL 标签 (⌘T)", action: #selector(contextNewSql)))
+                menu.addItem(.separator())
+                menu.addItem(makeMenuItem("刷新", action: #selector(contextRefresh)))
+            case .section, .placeholder:
+                menu.addItem(makeMenuItem("刷新", action: #selector(contextRefresh)))
+            }
         }
 
         private func makeMenuItem(_ title: String, action: Selector) -> NSMenuItem {
@@ -315,6 +259,18 @@ public extension ObjectBrowserOutlineView {
         @objc private func contextOpenObject() {
             if case let .object(summary) = clickedNode()?.kind {
                 parent.onOpenObject(summary)
+            }
+        }
+
+        @objc private func contextDesignTable() {
+            if case let .object(summary) = clickedNode()?.kind {
+                parent.onDesignTable?(summary)
+            }
+        }
+
+        @objc private func contextEditTableProperties() {
+            if case let .object(summary) = clickedNode()?.kind {
+                parent.onEditTableProperties?(summary)
             }
         }
 

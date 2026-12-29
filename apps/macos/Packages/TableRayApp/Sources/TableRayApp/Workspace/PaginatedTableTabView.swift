@@ -134,6 +134,9 @@ public struct PaginatedTableTabView: View {
                             if let sql = state.ddlPreviewPlan?.combinedSql {
                                 openPreviewSqlInNewTab(sql, state: state)
                             }
+                        },
+                        onEditTableProperties: {
+                            Task { await controller.openTablePropertiesSheet(for: state.target) }
                         }
                     )
                     .fixedSize(horizontal: false, vertical: true)

@@ -59,6 +59,9 @@ public final class ConnectedWorkspaceController {
     public var activeProbeResult: AppVerificationProbeResult?
     public var isProbingVerification: Bool = false
     public var activeProbeError: String?
+    public var activeTablePropertiesPresentation: ActiveTablePropertiesPresentation?
+    public var isApplyingTableProperties: Bool = false
+    public var tablePropertiesApplyError: String?
 
     var sqlCounter = 0
 

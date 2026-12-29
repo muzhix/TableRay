@@ -35,6 +35,7 @@ public struct TableBottomFooterView: View {
     public let onToggleDdlPreview: (() -> Void)?
     public let onSubmitAllowedDdl: (() -> Void)?
     public let onOpenDdlInSqlTab: (() -> Void)?
+    public let onEditTableProperties: (() -> Void)?
 
     @State var isColumnPopoverPresented = false
     @State var columnSearchText = ""

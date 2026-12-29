@@ -96,6 +96,12 @@ public struct WorkspaceSidebarView: View {
                 onOpenObject: { summary in
                     Task { await controller.openTable(summary) }
                 },
+                onDesignTable: { summary in
+                    Task { await controller.openTableInStructureMode(summary) }
+                },
+                onEditTableProperties: { summary in
+                    Task { await controller.openTablePropertiesSheet(for: summary.identity) }
+                },
                 onNewSqlForContext: { database, schema in
                     Task { await controller.openNewSqlTab(database: database, schema: schema) }
                 },

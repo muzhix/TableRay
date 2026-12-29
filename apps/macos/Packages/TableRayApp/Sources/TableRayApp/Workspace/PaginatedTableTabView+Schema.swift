@@ -48,7 +48,10 @@ extension PaginatedTableTabView {
             onMutateDraft: { controller.mutateSchemaDraft(tabId: tabId, $0) },
             onUndoDraft: { controller.undoSchemaDraft(tabId: tabId) },
             onDeleteSelected: { deleteSelectedSchemaItem(state: state) },
-            onAddColumn: { appendSchemaColumn(state: state) }
+            onAddColumn: { appendSchemaColumn(state: state) },
+            onEditTableProperties: {
+                Task { await controller.openTablePropertiesSheet(for: state.target) }
+            }
         )
         .frame(minHeight: 80, maxHeight: .infinity)
         if state.isDdlPreviewDrawerOpen, state.schemaDraft.hasChanges {
@@ -272,6 +275,10 @@ extension PaginatedTableTabView {
     }
 
     func locateSchemaStep(_ step: AppDdlPlanStep, state: TableTabDocumentState) {
+        if step.targetKind == .alterTable {
+            Task { await controller.openTablePropertiesSheet(for: state.target) }
+            return
+        }
         if step.targetKind.isIndexTarget {
             let existing = state.schemaSnapshot?.indexes ?? []
             var targetRow: Int?

@@ -109,6 +109,36 @@ struct WorkspaceM3TransferSheetsModifier: ViewModifier {
             .sheet(item: $controller.activeExportPresentation) { exportSheet($0) }
             .sheet(isPresented: $controller.isTaskCenterPresented) { taskCenterSheet }
             .sheet(item: $controller.activeProbeVerification) { probeSheet($0) }
+            .sheet(item: $controller.activeTablePropertiesPresentation) { tablePropertiesSheet($0) }
+    }
+
+    private func tablePropertiesSheet(_ presentation: ActiveTablePropertiesPresentation) -> some View {
+        TablePropertiesEditSheet(
+            snapshot: presentation.snapshot,
+            profile: controller.profile,
+            isApplying: controller.isApplyingTableProperties,
+            applyError: controller.tablePropertiesApplyError,
+            onPreviewPlan: { alterTable in
+                controller.previewTablePropertiesDdl(snapshot: presentation.snapshot, alterTable: alterTable)
+            },
+            onApplyAllowed: { alterTable, confirmText in
+                Task {
+                    await controller.applyTablePropertiesAlter(
+                        snapshot: presentation.snapshot,
+                        alterTable: alterTable,
+                        protectedConfirmationText: confirmText
+                    )
+                }
+            },
+            onOpenInSqlTab: { sql in
+                controller.activeTablePropertiesPresentation = nil
+                Task { await controller.openSqlScriptInNewTab(sql, target: presentation.snapshot.identity) }
+            },
+            onClose: {
+                controller.activeTablePropertiesPresentation = nil
+                controller.tablePropertiesApplyError = nil
+            }
+        )
     }
 
     private func exportSheet(_ exportCtx: ActiveExportPresentation) -> some View {
@@ -173,10 +203,19 @@ extension ConnectedWorkspaceView {
     @ViewBuilder
     var activeRightInspector: some View {
         if case let .table(state) = controller.activeTab, state.subViewMode != .data {
+            let tabId = "table:\(state.id)"
+            let selection = selectedSchemaColumns(in: state)
             TableSchemaInspectorView(
                 snapshot: state.schemaSnapshot,
-                selectedColumn: selectedSchemaColumn(in: state),
+                draft: state.schemaDraft,
+                canEdit: controller.profile.safetyProfile != .readOnlyGuard,
+                selectedColumn: selection.existing,
+                selectedAddedColumn: selection.added,
                 selectedIndex: selectedSchemaIndex(in: state),
+                onMutateDraft: { controller.mutateSchemaDraft(tabId: tabId, $0) },
+                onEditTableProperties: {
+                    Task { await controller.openTablePropertiesSheet(for: state.target) }
+                },
                 onClose: { controller.isInspectorOpen = false }
             )
         } else {
@@ -184,11 +223,14 @@ extension ConnectedWorkspaceView {
         }
     }
 
-    private func selectedSchemaColumn(in state: TableTabDocumentState) -> AppColumnSchemaSpec? {
+    private func selectedSchemaColumns(
+        in state: TableTabDocumentState
+    ) -> (existing: AppColumnSchemaSpec?, added: AppDraftAddColumn?) {
         guard state.subViewMode == .structure,
               let snapshot = state.schemaSnapshot,
-              let row = state.selectedStructureRowIndex
-        else { return nil }
+              let row = state.selectedStructureRowIndex,
+              row >= 0
+        else { return (nil, nil) }
         let query = state.structureFilterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let visible = snapshot.columns.filter { col in
             if query.isEmpty { return true }
@@ -197,8 +239,14 @@ extension ConnectedWorkspaceView {
                 || (alter?.dataType ?? col.dataType).lowercased().contains(query)
                 || (alter?.comment ?? col.comment ?? "").lowercased().contains(query)
         }
-        guard row >= 0, row < visible.count else { return nil }
-        return visible[row]
+        if row < visible.count {
+            return (visible[row], nil)
+        }
+        let addedIdx = row - visible.count
+        if addedIdx >= 0, addedIdx < state.schemaDraft.addColumns.count {
+            return (nil, state.schemaDraft.addColumns[addedIdx])
+        }
+        return (nil, nil)
     }
 
     private func selectedSchemaIndex(in state: TableTabDocumentState) -> AppIndexSchemaSpec? {

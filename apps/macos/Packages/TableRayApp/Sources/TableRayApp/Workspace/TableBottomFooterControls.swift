@@ -32,11 +32,29 @@ extension TableBottomFooterView {
                     .foregroundStyle(SemanticTokens.secondaryText)
                     .lineLimit(1)
             }
-            if !isCompactLayout, let meta = snap.tableMetaCompactSummary {
-                Text(verbatim: meta)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(SemanticTokens.tertiaryText)
-                    .lineLimit(1)
+            if !isCompactLayout {
+                let metaLabel = snap.tableMetaCompactSummary ?? "表属性"
+                if let onEditTableProperties {
+                    Button(action: onEditTableProperties) {
+                        HStack(spacing: 3) {
+                            Text(verbatim: metaLabel)
+                                .font(.system(size: 11, design: .monospaced))
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 9.5))
+                        }
+                        .foregroundStyle(SemanticTokens.secondaryText)
+                        .padding(.horizontal, 6)
+                        .frame(height: 19)
+                        .background(SemanticTokens.chromeBarBackground, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击编辑表级属性（表名、表注释、存储引擎、默认字符集与排序规则…）")
+                } else if let meta = snap.tableMetaCompactSummary {
+                    Text(verbatim: meta)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(SemanticTokens.tertiaryText)
+                        .lineLimit(1)
+                }
             }
         } else {
             Text(state.isLoadingSchema ? "正在采集结构…" : "结构视图")

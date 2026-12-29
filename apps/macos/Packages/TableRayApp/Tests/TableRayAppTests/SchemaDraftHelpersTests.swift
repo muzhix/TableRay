@@ -129,4 +129,120 @@ final class SchemaDraftHelpersTests: XCTestCase {
             .requireSchemaDraftDecision(tabTitle: "orders", changeSummary: "+1 列")
         )
     }
+
+    func testSchemaCharsetCatalogStringDetectionAndLinkedCollations() {
+        XCTAssertTrue(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "varchar(64)", dialect: .mysql84))
+        XCTAssertTrue(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "mediumtext", dialect: .mysql84))
+        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "bigint unsigned", dialect: .mysql84))
+        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "datetime(6)", dialect: .mysql84))
+        XCTAssertTrue(
+            SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "character varying(64)", dialect: .postgres17)
+        )
+        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "numeric(20,6)", dialect: .postgres17))
+
+        XCTAssertEqual(SchemaCharsetCatalog.mysqlDefaultCollation(forCharset: "utf8mb4"), "utf8mb4_0900_ai_ci")
+        XCTAssertEqual(SchemaCharsetCatalog.mysqlDefaultCollation(forCharset: "ascii"), "ascii_general_ci")
+        XCTAssertTrue(SchemaCharsetCatalog.mysqlCollations(forCharset: "ascii").contains("ascii_bin"))
+        XCTAssertFalse(SchemaCharsetCatalog.mysqlCollations(forCharset: "ascii").contains("utf8mb4_bin"))
+
+        let tableMeta = AppDialectTableMeta.mysql(
+            engine: "InnoDB",
+            charset: "utf8mb4",
+            collation: "utf8mb4_0900_ai_ci",
+            rowFormat: "Dynamic",
+            autoIncrement: 10,
+            isPartitioned: false
+        )
+        XCTAssertTrue(
+            SchemaCharsetCatalog.isColumnCharsetInherited(
+                colCharset: "utf8mb4",
+                colCollation: "utf8mb4_0900_ai_ci",
+                tableMeta: tableMeta
+            )
+        )
+        XCTAssertFalse(
+            SchemaCharsetCatalog.isColumnCharsetInherited(
+                colCharset: "utf8mb4",
+                colCollation: "utf8mb4_bin",
+                tableMeta: tableMeta
+            )
+        )
+    }
+
+    private func sampleMysqlSnapshot() -> AppTableSchemaSnapshot {
+        AppTableSchemaSnapshot(
+            identity: AppObjectIdentity(
+                connectionId: "conn_1",
+                configRevision: 1,
+                accountContext: "dev",
+                database: "sales_dev",
+                schema: nil,
+                objectType: .table,
+                objectName: "orders"
+            ),
+            dialect: .mysql84,
+            dialectVersion: "8.4.4",
+            snapshotRevision: 1,
+            schemaDigest: "0123456789abcdef0123456789abcdef",
+            capturedAt: "2026-12-29T00:00:00Z",
+            comment: "旧注释",
+            columns: [],
+            indexes: [],
+            foreignKeys: [],
+            checkConstraints: [],
+            triggers: [],
+            tableMeta: .mysql(
+                engine: "InnoDB",
+                charset: "utf8mb4",
+                collation: "utf8mb4_0900_ai_ci",
+                rowFormat: "Dynamic",
+                autoIncrement: 10,
+                isPartitioned: false
+            ),
+            rawDdl: "",
+            uncoveredItems: []
+        )
+    }
+
+    func testBuildTableAlterDraftProducesMinimalDiff() {
+        let snapshot = sampleMysqlSnapshot()
+
+        let noOp = SchemaCharsetCatalog.buildTableAlterDraft(
+            snapshot: snapshot,
+            input: TablePropertiesFormInput(
+                newName: "orders",
+                comment: "旧注释",
+                engine: "InnoDB",
+                charset: "utf8mb4",
+                collation: "utf8mb4_0900_ai_ci",
+                convertExistingColumns: false,
+                rowFormat: "DYNAMIC",
+                autoIncrementText: "10"
+            )
+        )
+        XCTAssertNil(noOp)
+
+        let changed = SchemaCharsetCatalog.buildTableAlterDraft(
+            snapshot: snapshot,
+            input: TablePropertiesFormInput(
+                newName: "orders_v2",
+                comment: "新注释",
+                engine: "InnoDB",
+                charset: "utf8mb4",
+                collation: "utf8mb4_unicode_ci",
+                convertExistingColumns: true,
+                rowFormat: "DYNAMIC",
+                autoIncrementText: "500"
+            )
+        )
+        XCTAssertEqual(changed?.newName, "orders_v2")
+        XCTAssertEqual(changed?.commentChanged, true)
+        XCTAssertEqual(changed?.comment, "新注释")
+        XCTAssertNil(changed?.engine)
+        XCTAssertEqual(changed?.charset, "utf8mb4")
+        XCTAssertEqual(changed?.collation, "utf8mb4_unicode_ci")
+        XCTAssertEqual(changed?.convertExistingColumns, true)
+        XCTAssertNil(changed?.rowFormat)
+        XCTAssertEqual(changed?.autoIncrement, 500)
+    }
 }
