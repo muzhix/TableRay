@@ -545,3 +545,13 @@ pub struct ScriptRunReport {
 
 - **M4 复用资产直通 M5（`T05` 跨环境结构比较）**：M4 已完备的双引擎 `TableSchemaSnapshot`（强类型方言扩展枚举、`DialectTableMeta` / `DialectColumnMeta` / `DialectIndexMeta`、`uncovered_items`）将直接作为 M5 整库/Schema 级快照采集与双引擎方言规范化器（`DialectNormalizer` / `DialectSqlEmitter`）的底层输入，无需重做元数据采集层。
 - **离线黄金快照基线**：M4 收口时从双库 `fixtures/` 导出首版序列化 `TableSchemaSnapshot` 样本，为 M5 的离线桌面端/无界面计划一致性验证做好准备。
+
+### 7.5 文档交付：双语 README（2026-12-29）
+
+| 项 | 内容 |
+|---|---|
+| **状态** | `已完成（文档）` |
+| **产出** | 仓库根 [README.md](../README.md)（默认英文）与 [README.zh-CN.md](../README.zh-CN.md)（简体中文），章节对齐 RouteKit：语言切换、图标、名称、标语、徽章、演示位、简介、它做什么、安装、快速开始、功能、安全、开发、许可 |
+| **事实边界** | 标语取自 `DESIGN.md §1`；平台与工具链取自 `dev-landing.md`；安装与开发命令取自现有 `scripts/`；无 GitHub Release、无 `.dmg` 脚本、无演示录像、无 `LICENSE` 文件，均在 README 中标明尚未提供。未使用 Release / MIT 徽章 |
+| **实测证据** | 本机 Linux 执行 `./scripts/check.sh`：Rust fmt / clippy `-D warnings` / `cargo-deny`（advisories/bans/licenses/sources ok）/ `check-boundaries.sh` / `gen-bindings.sh --check` 零漂移 / Rust 单测 66 passed、1 ignored（`schema_live` 需 Docker）。退出码 `0`。日志结论：`check.sh (Rust engine, cargo-deny, DAG boundaries, and UniFFI drift checks) passed.` |
+| **阻断项 / 未验证** | ① 宿主为 Linux，SwiftFormat / SwiftLint / `swift test` **未运行**，须在 Apple Silicon macOS 15+ 复跑全量 `check.sh`；② 未执行 `./scripts/test-dbs.sh`（本轮不涉及数据库）；③ 演示录像、公开安装包、Release 徽章与项目许可证仍缺失；④ 工作区大部分 UI 文案仍为硬编码简体中文，README 已如实说明 |
