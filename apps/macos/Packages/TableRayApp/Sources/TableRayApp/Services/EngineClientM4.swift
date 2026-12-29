@@ -81,7 +81,7 @@ public extension EngineClient {
         connectionId: String,
         dialect: AppDialect,
         fullSql: String,
-        rowCap: UInt64? = 10_000
+        rowCap: UInt64? = 10000
     ) async throws -> AppScriptRunReport {
         do {
             let report = try await handle.executeScriptRun(

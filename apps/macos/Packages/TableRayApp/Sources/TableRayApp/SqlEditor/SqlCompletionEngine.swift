@@ -110,8 +110,8 @@ public enum SqlCompletionEngine {
         var idx = prefix.endIndex
         while idx > prefix.startIndex {
             let prev = prefix.index(before: idx)
-            let ch = prefix[prev]
-            if ch.isLetter || ch.isNumber || ch == "_" || ch == "." {
+            let char = prefix[prev]
+            if char.isLetter || char.isNumber || char == "_" || char == "." {
                 idx = prev
             } else {
                 break
@@ -146,7 +146,7 @@ public enum SqlCompletionEngine {
         var idx = 0
         while idx < tokens.count {
             let upper = tokens[idx].uppercased()
-            if (upper == "FROM" || upper == "JOIN"), idx + 1 < tokens.count {
+            if upper == "FROM" || upper == "JOIN", idx + 1 < tokens.count {
                 let rawTable = tokens[idx + 1]
                 let tableName = rawTable.split(separator: ".").last.map(String.init) ?? rawTable
                 result[tableName.lowercased()] = tableName
@@ -167,7 +167,7 @@ public enum SqlCompletionEngine {
     }
 
     private static func isClauseBoundary(_ word: String) -> Bool {
-        let clauses: Set<String> = [
+        let clauses: Set = [
             "WHERE", "ON", "SET", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER",
             "ORDER", "GROUP", "LIMIT", "HAVING", "UNION", "VALUES",
         ]

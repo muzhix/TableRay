@@ -31,7 +31,10 @@ public struct WindowCloseGuardSummary: Sendable, Equatable {
     public var detailLines: [String] {
         var lines: [String] = []
         if !activeTransactionTabs.isEmpty {
-            lines.append("• 活动/中止事务标签（\(activeTransactionTabs.count)）：\(activeTransactionTabs.joined(separator: "、")) — 关闭将执行 ROLLBACK，绝不静默提交。")
+            let names = activeTransactionTabs.joined(separator: "、")
+            lines.append(
+                "• 活动/中止事务标签（\(activeTransactionTabs.count)）：\(names) — 关闭将执行 ROLLBACK，绝不静默提交。"
+            )
         }
         if !editDraftTables.isEmpty {
             lines.append("• 未提交行编辑草稿（\(editDraftTables.count)）：\(editDraftTables.joined(separator: "、"))")
@@ -54,18 +57,18 @@ public struct WindowCloseGuardSummary: Sendable, Equatable {
 
         for tab in tabs {
             switch tab {
-            case let .table(t):
-                if t.editDraft.hasChanges {
-                    editDrafts.append(t.target.objectName)
+            case let .table(tableTab):
+                if tableTab.editDraft.hasChanges {
+                    editDrafts.append(tableTab.target.objectName)
                 }
-                if t.schemaDraft.hasChanges {
-                    schemaDrafts.append(t.target.objectName)
+                if tableTab.schemaDraft.hasChanges {
+                    schemaDrafts.append(tableTab.target.objectName)
                 }
-            case let .sql(s):
-                if s.transactionState == .inTransaction || s.transactionState == .inTransactionAborted {
-                    activeTxs.append(s.title)
-                } else if s.isDirty {
-                    dirtySqls.append(s.title)
+            case let .sql(sqlTab):
+                if sqlTab.transactionState == .inTransaction || sqlTab.transactionState == .inTransactionAborted {
+                    activeTxs.append(sqlTab.title)
+                } else if sqlTab.isDirty {
+                    dirtySqls.append(sqlTab.title)
                 }
             }
         }

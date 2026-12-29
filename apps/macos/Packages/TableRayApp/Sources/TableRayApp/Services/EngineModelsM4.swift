@@ -23,6 +23,45 @@ public enum AppSshPolicy: Sendable, Hashable {
     }
 }
 
+public extension AppConnectionProfile {
+    init(
+        connectionId: String,
+        name: String,
+        groupName: String,
+        environmentTag: EnvironmentTag,
+        safetyProfile: AppSafetyProfile,
+        dialect: AppDialect,
+        host: String,
+        port: UInt16,
+        username: String,
+        defaultDatabase: String?,
+        timezonePolicy: String?,
+        tlsPolicy: AppTlsPolicy,
+        credentialRef: String?,
+        configRevision: UInt64,
+        updatedAt: String
+    ) {
+        self.init(
+            connectionId: connectionId,
+            name: name,
+            groupName: groupName,
+            environmentTag: environmentTag,
+            safetyProfile: safetyProfile,
+            dialect: dialect,
+            host: host,
+            port: port,
+            username: username,
+            defaultDatabase: defaultDatabase,
+            timezonePolicy: timezonePolicy,
+            tlsPolicy: tlsPolicy,
+            sshPolicy: .none,
+            credentialRef: credentialRef,
+            configRevision: configRevision,
+            updatedAt: updatedAt
+        )
+    }
+}
+
 // MARK: - CreateTable (`M4-03`)
 
 public struct AppDraftCreateColumn: Sendable, Equatable, Identifiable {

@@ -70,7 +70,8 @@ public struct ScriptRunReportView: View {
             return "脚本执行断线状态未知（\(vid)）：已执行 \(report.executed.count) 条，未执行 \(report.skipped.count) 条"
         }
         if let failed = report.failed {
-            return "第 \(failed.index)/\(report.totalStatements) 条语句失败：已执行 \(report.executed.count) 条，未执行 \(report.skipped.count) 条"
+            return "第 \(failed.index)/\(report.totalStatements) 条语句失败："
+                + "已执行 \(report.executed.count) 条，未执行 \(report.skipped.count) 条"
         }
         if report.cancelled {
             return "脚本已取消：已执行 \(report.executed.count) 条，未执行 \(report.skipped.count) 条"

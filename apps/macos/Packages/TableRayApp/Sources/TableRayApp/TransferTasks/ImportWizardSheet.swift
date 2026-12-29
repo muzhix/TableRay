@@ -13,20 +13,20 @@ public struct ImportWizardSheet: View {
     public let onExportRemaining: (String, String) -> Result<AppRemainingCsvExportOutcome, Error>
     public let onDismiss: () -> Void
 
-    @State private var csvPath = ""
-    @State private var hasHeader = true
-    @State private var unquotedEmptyIsNull = true
-    @State private var nullSentinel = ""
-    @State private var conflictStrategy: AppImportConflictStrategy = .insertOnly
-    @State private var batchSizeText = "500"
-    @State private var mappings: [AppImportColumnMapping] = []
+    @State var csvPath = ""
+    @State var hasHeader = true
+    @State var unquotedEmptyIsNull = true
+    @State var nullSentinel = ""
+    @State var conflictStrategy: AppImportConflictStrategy = .insertOnly
+    @State var batchSizeText = "500"
+    @State var mappings: [AppImportColumnMapping] = []
 
-    @State private var isPrechecking = false
-    @State private var precheckReport: AppImportPrecheckReport?
-    @State private var isImporting = false
-    @State private var importOutcome: AppImportOutcome?
-    @State private var protectedConfirmText = ""
-    @State private var statusMessage: String?
+    @State var isPrechecking = false
+    @State var precheckReport: AppImportPrecheckReport?
+    @State var isImporting = false
+    @State var importOutcome: AppImportOutcome?
+    @State var protectedConfirmText = ""
+    @State var statusMessage: String?
 
     public init(
         target: AppObjectIdentity,
@@ -63,13 +63,14 @@ public struct ImportWizardSheet: View {
             ),
             mappings: mappings,
             conflictStrategy: conflictStrategy,
-            batchSize: max(1, min(batch, 2_000))
+            batchSize: max(1, min(batch, 2000))
         )
     }
 
     private var canStartImport: Bool {
-        guard !isImporting, safetyProfile != .readOnlyGuard else { return false }
-        guard let report = precheckReport, report.canProceed else { return false }
+        guard !isImporting, safetyProfile != .readOnlyGuard,
+              let report = precheckReport, report.canProceed
+        else { return false }
         if safetyProfile == .protected {
             return protectedConfirmText.trimmingCharacters(in: .whitespacesAndNewlines) == target.database
         }
@@ -109,7 +110,9 @@ public struct ImportWizardSheet: View {
         .frame(width: 800, height: 600)
         .background(SemanticTokens.windowBackground)
     }
+}
 
+extension ImportWizardSheet {
     private var headerBar: some View {
         HStack(spacing: SemanticTokens.spacingSM) {
             Label("CSV 导入", systemImage: "square.and.arrow.down")
@@ -119,8 +122,8 @@ public struct ImportWizardSheet: View {
                 target.schema.map { "\(target.database).\($0).\(target.objectName)" }
                     ?? "\(target.database).\(target.objectName)"
             )
-                .font(.caption.monospaced())
-                .foregroundStyle(SemanticTokens.secondaryText)
+            .font(.caption.monospaced())
+            .foregroundStyle(SemanticTokens.secondaryText)
             Spacer()
             Text("参数化分批 · 遇错即停 · 禁服务端读本地文件")
                 .font(.caption)
@@ -154,8 +157,8 @@ public struct ImportWizardSheet: View {
 
             HStack(spacing: SemanticTokens.spacingMD) {
                 Picker("冲突策略", selection: $conflictStrategy) {
-                    ForEach(AppImportConflictStrategy.allCases) { s in
-                        Text(s.rawValue).tag(s)
+                    ForEach(AppImportConflictStrategy.allCases) { strategy in
+                        Text(strategy.rawValue).tag(strategy)
                     }
                 }
                 .pickerStyle(.menu)
@@ -181,133 +184,6 @@ public struct ImportWizardSheet: View {
             }
         }
         .padding(12)
-        .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var mappingSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("列映射（共 \(mappings.count) 列）").font(.subheadline.weight(.medium))
-            VStack(spacing: 4) {
-                ForEach($mappings) { $m in
-                    HStack {
-                        Text("#\(m.csvColumnIndex + 1) \(m.csvHeaderName)")
-                            .font(.caption.monospaced())
-                            .frame(width: 220, alignment: .leading)
-                        Image(systemName: "arrow.right")
-                            .font(.caption2)
-                            .foregroundStyle(SemanticTokens.tertiaryText)
-                        Picker("目标列", selection: $m.targetColumnName) {
-                            ForEach(targetColumns, id: \.self) { col in
-                                Text(col).tag(col)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 220)
-                        Spacer()
-                    }
-                }
-            }
-            .padding(10)
-            .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
-
-    private func precheckReportSection(_ report: AppImportPrecheckReport) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: SemanticTokens.spacingSM) {
-                Image(systemName: report.canProceed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(report.canProceed ? SemanticTokens.successAccent : SemanticTokens.dangerAccent)
-                Text(
-                    "总数据行 \(report.totalDataRows) · 通过 \(report.validRows) · 问题 \(report.issueCount)"
-                )
-                .font(.subheadline.weight(.medium))
-            }
-
-            if !report.sampleIssues.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(report.sampleIssues.prefix(12)) { issue in
-                        Text("行 \(issue.csvLineNumber) [\(issue.kind.rawValue)]: \(issue.message)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(SemanticTokens.dangerAccent)
-                    }
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SemanticTokens.dangerAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-            }
-
-            if !report.previewRows.isEmpty {
-                Text("前 \(report.previewRows.count) 行解析预览（显式区分 NULL 与 \"\"）")
-                    .font(.caption)
-                    .foregroundStyle(SemanticTokens.secondaryText)
-                ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(report.previewRows.prefix(6).enumerated()), id: \.offset) { idx, row in
-                            HStack(spacing: 8) {
-                                Text("#\(idx + 1)")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(SemanticTokens.tertiaryText)
-                                    .frame(width: 28, alignment: .trailing)
-                                ForEach(Array(row.enumerated()), id: \.offset) { _, val in
-                                    Text(formatPreviewValue(val))
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(
-                                            val == .null ? SemanticTokens.tertiaryText : SemanticTokens.primaryText
-                                        )
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 4))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(10)
-        .background(SemanticTokens.subtleSurface.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func outcomeSection(_ outcome: AppImportOutcome) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            switch outcome {
-            case let .succeeded(_, _, batches, rows):
-                Label("导入完成：共提交 \(batches) 批 / \(rows) 行。", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(SemanticTokens.successAccent)
-            case let .failedPartial(
-                task, _, batches, rows, failedBatch, startLine, endLine, remaining, _, errMsg
-            ):
-                Label(
-                    "第 \(failedBatch) 批（CSV 行 \(startLine)–\(endLine)）失败已回滚并停续导入。",
-                    systemImage: "xmark.octagon.fill"
-                )
-                .foregroundStyle(SemanticTokens.dangerAccent)
-                Text("已提交生效：\(batches) 批（\(rows) 行）· 失败与未读剩余：\(remaining) 行 · 原因：\(errMsg)")
-                    .font(.caption)
-                Button("导出失败批与未导入剩余行 CSV…") {
-                    exportRemaining(taskId: task.taskId)
-                }
-            case let .cancelled(task, _, batches, rows, remaining, _):
-                Label(
-                    "已取消：已提交 \(batches) 批（\(rows) 行），剩余 \(remaining) 行未导入。",
-                    systemImage: "stop.circle.fill"
-                )
-                .foregroundStyle(SemanticTokens.warningAccent)
-                Button("导出未导入剩余行 CSV…") {
-                    exportRemaining(taskId: task.taskId)
-                }
-            case let .pendingVerification(_, verif, batches, rows, uncertainBatch):
-                Label(
-                    "第 \(uncertainBatch) 批提交前断线，已生成对象级待核实项（\(verif.verificationId)）。",
-                    systemImage: "exclamationmark.shield.fill"
-                )
-                .foregroundStyle(SemanticTokens.dangerAccent)
-                Text("此前已确认提交 \(batches) 批（\(rows) 行）。请先完成核验，绝不自动重试。")
-                    .font(.caption)
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 8))
     }
 
@@ -421,7 +297,7 @@ public struct ImportWizardSheet: View {
         }
     }
 
-    private func exportRemaining(taskId: String) {
+    func exportRemaining(taskId: String) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(target.objectName)_remaining.csv"
         if panel.runModal() == .OK, let url = panel.url {
@@ -431,22 +307,6 @@ public struct ImportWizardSheet: View {
             case let .failure(err):
                 statusMessage = "导出剩余行失败：\(err.localizedDescription)"
             }
-        }
-    }
-
-    private func formatPreviewValue(_ val: AppTypedValue) -> String {
-        switch val {
-        case .null: "NULL"
-        case .emptyString: "\"\""
-        case .dbDefault: "DEFAULT"
-        case let .int64(v): String(v)
-        case let .uint64(v): String(v)
-        case let .decimal(raw, _): raw
-        case let .text(s): s
-        case let .temporal(raw, _, _): raw
-        case let .blob(_, totalLen): "<BLOB \(totalLen)B>"
-        case let .unloaded(byteLen, preview): preview ?? "<\(byteLen)B>"
-        case let .unknown(_, dialectType): "<\(dialectType)>"
         }
     }
 }

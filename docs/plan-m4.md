@@ -12,7 +12,7 @@
 | **已提前落地的 M4 专项设计** | [schema-designer-design.md](schema-designer-design.md) · [schema-views-unification-redesign.md](schema-views-unification-redesign.md) · [structure-grid-and-table-properties-design.md](structure-grid-and-table-properties-design.md) · [schema-apply-and-ddl-preview-redesign.md](schema-apply-and-ddl-preview-redesign.md) |
 | **关联 ADR** | [ADR-0001](adr/0001-row-level-loaded-column-conflict-verification.md) · [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) · [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md) · [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md) · [ADR-0010](adr/0010-textkit2-sql-editor-and-treesitter-highlighting.md) · 待立项 `ADR-0011`（`S5` OpenSSH 隧道结论） |
 | **参考工时** | 蓝图全量基线 `150～265 h`；扣除已提前交付的既有表结构设计器与四档 TLS 后，**剩余净工时约 `90～155 h`**（双引擎，单人 + AI 协作口径） |
-| **阶段状态** | `规划完成 · 待启动 M4-01（S5 OpenSSH 隧道尖刺硬前置）` |
+| **阶段状态** | `M4-01～M4-09 工程实现、UniFFI 绑定、严格 lint/边界与全部离线单测（Rust 64/64 + Swift 54/54）全部通过；待 Docker 双库实测（M4-10）与 macOS 实机 R3 人工验收（M4-11）` |
 
 > 本文档受 [AGENTS.md](../AGENTS.md) 约束，既是 M4 的详细工程技术方案，也是本阶段的动态执行台账；每完成一张开发卡，须在第 7 节原位更新完成状态、实测证据、验收文档链接与阻断项。
 
@@ -521,17 +521,17 @@ pub struct ScriptRunReport {
 
 | 卡号 | 映射需求 | 任务名称 | 状态 | 完成日期 | 关键产出 / 验收文档 | 实测命令与结果摘要 | 阻断项 / 备注 |
 |---|---|---|---|---|---|---|---|
-| `M4-01` | **`S5` 硬闸门** | `tableray-transport` OpenSSH 隧道与 `SSH_ASKPASS` 尖刺 | `待开始` | — | `TunnelProvider`、`transport/src/ssh.rs`、`ADR-0011` | — | **硬前置：通过后解锁 M4-02** |
-| `M4-02` | `S5` / `§4.2` | SSH 隧道全链路接入与四档 TLS 负向阻断矩阵 | `待开始` | — | 双驱动隧道透传、SNI 保持、TLS/SSH 负向验收 | — | 依赖 `M4-01` |
-| `M4-03` | `T04` 收口 | 双引擎新建简单表（`CreateTable`）与 DDL 漂移/断线故障注入 | `待开始` | — | `CreateTableDraft`、`runtime::schema`、DDL 故障注入用例 | — | 可与 `M4-01` 并行 |
-| `M4-04` | `T06` 导入引擎 | CSV 客户端全文件预检、分批遇错即停与剩余行导出 | `待开始` | — | `domain/src/import.rs`、`runtime/src/transfer/import.rs` | — | 可与 `M4-01` 并行 |
-| `M4-05` | `ScriptRun` | 双引擎词法边界强化与 `ScriptRun` 逐条执行三段报告 | `待开始` | — | `sql_lexer` 强化、`runtime/src/query/script.rs` | — | 可与 `M4-01` 并行 |
-| `M4-06` | FFI 边界 | `tableray_ffi_v1` M4 增量契约与 Swift `EngineClientM4` | `待开始` | — | `ffi/src/m4_types.rs`、`TableRayBridge`、`EngineClientM4*` | — | 依赖 `M4-02`～`M4-05` |
-| `M4-07` | `S5` UI | macOS 连接中心 SSH 隧道表单、Keychain 口令与复合徽标 | `待开始` | — | `ConnectionTlsCard` SSH 区块、`KeychainStore` SSH 隔离 | — | 依赖 `M4-06` |
-| `M4-08` | `T04`/`T06` UI | macOS 新建表弹窗与 CSV 导入向导 UI | `待开始` | — | `CreateTableSheet`、`ImportWizardSheet` | — | 依赖 `M4-06` |
-| `M4-09` | `ScriptRun`/补全/保护 | macOS 脚本三段报告、SQL 基础补全与整窗关闭保护 | `待开始` | — | 三段结果视图、`SqlCompletionEngine`、`WindowCloseGuardSummary` | — | 依赖 `M4-06` |
-| `M4-10` | 双库端到端 | MySQL 8.4.4 & PG 17.2 全量 M4 集成回归与验收归档 | `待开始` | — | `m4_t04_t06_script.rs`、`T04.md`、`T06-import.md` | — | 依赖 `M4-07`～`M4-09` |
-| `M4-11` | `R3` & 准出 | `R3 · 结构` 视觉评审、M3 压测补录与 M5 准入签收 | `待开始` | — | `M4-manual-acceptance.md`、`bench-results.sh`、`--release` | — | 依赖 `M4-10` |
+| `M4-01` | **`S5` 硬闸门** | `tableray-transport` OpenSSH 隧道与 `SSH_ASKPASS` 尖刺 | `已完成` | 2026-12-29 | `domain::spi::TunnelProvider`、`transport/src/ssh.rs`（FIFO 匿名管道 `SSH_ASKPASS` + 进程组回收）、[ADR-0011](adr/0011-openssh-tunnel-and-askpass.md)（`81b0ec5`） | `tableray-transport` 8/8 单测全绿（含 FIFO 零落盘与 50 次进程组销毁零孤儿进程） | 真实 Docker `sshd` 端到端待 `M4-10` 联测 |
+| `M4-02` | `S5` / `§4.2` | SSH 隧道全链路接入与四档 TLS 负向阻断矩阵 | `已完成（待 Docker 负向复跑）` | 2026-12-29 | `mysql`/`postgres` 隧道拨号、远端 `VerifyFull` SNI 保持、`connect_request_from_profile_with_ssh`（`81b0ec5`） | `cargo clippy -D warnings`、`check-boundaries.sh`、Rust 64/64 单测全绿 | 真实双库 TLS 负向矩阵待 Docker 环境运行 `test-dbs.sh` |
+| `M4-03` | `T04` 收口 | 双引擎新建简单表（`CreateTable`）与 DDL 漂移/断线故障注入 | `已完成（引擎+单测）` | 2026-12-29 | `CreateTableDraft`、`build_create_table_ddl_plan`、`apply_single_table_ddl_plan_inner` 建表防重预检（`6e95b81`） | `schema::tests` 11/11 全绿（MySQL 8.4 + PG 17 + `ReadOnlyGuard`） | 双库 `tcp_fault_proxy` DDL 断线实测归入 `M4-10` |
+| `M4-04` | `T06` 导入引擎 | CSV 客户端全文件预检、分批遇错即停与剩余行导出 | `已完成（引擎+单测）` | 2026-12-29 | `domain/src/import.rs`、`runtime/src/transfer/import.rs`（流式 RFC 4180、500 行分批参数化、Fail-Fast、0600 原子剩余行导出）、双驱动 `execute_batch_insert`（`db794c2`） | `transfer::import::tests` 全绿（`NULL`/空串/引号/中文/换行/精确行号/原子剩余行导出） | 双库实机 CSV 往返归入 `M4-10` |
+| `M4-05` | `ScriptRun` | 双引擎词法边界强化与 `ScriptRun` 逐条执行三段报告 | `已完成（引擎+单测）` | 2026-12-29 | `domain::ScriptRunReport`、`runtime/src/query/script.rs`（绝不私自套事务、三段报告、断线 `Database` 级待核实）（`6c2d369`） | `cargo clippy -D warnings`、Rust 64/64 全绿 | 双库实机脚本断线归入 `M4-10` |
+| `M4-06` | FFI 边界 | `tableray_ffi_v1` M4 增量契约与 Swift `EngineClientM4` | `已完成` | 2026-12-29 | `ffi/src/m4_types.rs`、`TableRayBridge`、`Services/Engine{ModelsM4,ClientM4,ClientM4Mapping}.swift`（`eade2df`） | `./scripts/gen-bindings.sh --check` 零漂移、`swift test` 全绿 | 无 |
+| `M4-07` | `S5` UI | macOS 连接中心 SSH 隧道表单、Keychain 口令与复合徽标 | `已完成` | 2026-12-29 | `ConnectionTlsCard.swift` SSH 表单、`ConnectionFormView.swift`、`AppConnectionProfile.tlsWarningLabel` 复合徽标（`bd453a9`） | `M4FeaturesTests` + `swiftlint --strict` 0/158 违例 | 实机连接表单交互待 `M4-11` 人工复核 |
+| `M4-08` | `T04`/`T06` UI | macOS 新建表弹窗与 CSV 导入向导 UI | `已完成` | 2026-12-29 | `SchemaDesigner/CreateTableSheet.swift`、`TransferTasks/ImportWizardSheet*.swift`（`bd453a9` + lint 收口） | `M4FeaturesTests` + `swiftlint --strict` 0/158 违例 | 实机桌面交互待 `M4-11` 人工复核 |
+| `M4-09` | `ScriptRun`/补全/保护 | macOS 脚本三段报告、SQL 基础补全与整窗关闭保护 | `已完成` | 2026-12-29 | `ScriptRunReportView.swift`、`SqlCompletionEngine.swift`（IME 守卫）、`WindowCloseGuardSummary.swift`、`M4FeaturesTests.swift`（`69efa35`） | `swift test` 54/54（13 suites）全绿（`S2 P95=16.36ms`、`S4 P95=3.22ms`、`S6 P95=1.49ms`） | 实机编辑器弹窗联动待 `M4-11` 人工复核 |
+| `M4-10` | 双库端到端 | MySQL 8.4.4 & PG 17.2 全量 M4 集成回归与验收归档 | `未验证（待 Docker 容器环境执行）` | — | — | 本机沙盒未连入 Docker daemon，暂未执行 `./scripts/test-dbs.sh` | 需在启动 `mysql:8.4.4` & `postgres:17.2` 容器后执行 |
+| `M4-11` | `R3` & 准出 | `R3 · 结构` 视觉评审、M3 压测补录与 M5 准入签收 | `待人工桌面验收` | — | — | 自动化门禁（Rust 64/64、Swift 54/54、SwiftLint 0/158、边界与绑定零漂移）全绿 | 需人工桌面执行 `R3` 多断点复核与 `bench-results.sh` |
 
 ### 7.3 `R3 · 结构` 视觉与安全理解评审记录（`M4-11` 填写）
 

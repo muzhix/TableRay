@@ -313,10 +313,8 @@ private extension ConnectionFormView {
     }
 
     var remotePlaintextBlocked: Bool {
-        tlsMode == .disabled
-            && !draft.sshPolicy.isEnabled
-            && !ConnectionFormHelper.isLocalHost(draft.host)
-            && !confirmedRemotePlaintext
+        tlsMode == .disabled && !draft.sshPolicy.isEnabled
+            && !ConnectionFormHelper.isLocalHost(draft.host) && !confirmedRemotePlaintext
     }
 
     var canProbeConnection: Bool {

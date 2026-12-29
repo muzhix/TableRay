@@ -75,11 +75,11 @@ enum EngineM4BridgeMapper {
                 unquotedEmptyIsNull: spec.format.unquotedEmptyIsNull,
                 trimBom: spec.format.trimBom
             ),
-            mappings: spec.mappings.map { m in
+            mappings: spec.mappings.map { mapping in
                 FfiImportColumnMapping(
-                    csvColumnIndex: m.csvColumnIndex,
-                    csvHeaderName: m.csvHeaderName,
-                    targetColumnName: m.targetColumnName
+                    csvColumnIndex: mapping.csvColumnIndex,
+                    csvHeaderName: mapping.csvHeaderName,
+                    targetColumnName: mapping.targetColumnName
                 )
             },
             conflictStrategy: spec.conflictStrategy == .insertIgnore ? .insertIgnore : .insertOnly,
@@ -87,13 +87,13 @@ enum EngineM4BridgeMapper {
         )
     }
 
-    static func fromFfiPrecheckReport(_ r: FfiImportPrecheckReport) -> AppImportPrecheckReport {
+    static func fromFfiPrecheckReport(_ report: FfiImportPrecheckReport) -> AppImportPrecheckReport {
         AppImportPrecheckReport(
-            csvHeaders: r.csvHeaders,
-            totalDataRows: r.totalDataRows,
-            validRows: r.validRows,
-            issueCount: r.issueCount,
-            sampleIssues: r.sampleIssues.map { issue in
+            csvHeaders: report.csvHeaders,
+            totalDataRows: report.totalDataRows,
+            validRows: report.validRows,
+            issueCount: report.issueCount,
+            sampleIssues: report.sampleIssues.map { issue in
                 AppImportPrecheckIssue(
                     csvLineNumber: issue.csvLineNumber,
                     columnName: issue.columnName,
@@ -101,10 +101,10 @@ enum EngineM4BridgeMapper {
                     message: issue.message
                 )
             },
-            previewRows: r.previewRows.map { row in
+            previewRows: report.previewRows.map { row in
                 row.map(EngineBridgeMapper.fromFfiTypedValue)
             },
-            canProceed: r.canProceed
+            canProceed: report.canProceed
         )
     }
 
@@ -121,66 +121,44 @@ enum EngineM4BridgeMapper {
 
     static func fromFfiImportOutcome(_ out: FfiImportOutcome) -> AppImportOutcome {
         switch out {
-        case let .succeeded(task, receipt, committedBatches, committedRows):
+        case let .succeeded(task, receipt, batches, rows):
             .succeeded(
                 task: EngineM3BridgeMapper.fromFfiTaskJob(task),
                 receipt: EngineM3BridgeMapper.fromFfiReceipt(receipt),
-                committedBatches: committedBatches,
-                committedRows: committedRows
+                committedBatches: batches,
+                committedRows: rows
             )
         case let .failedPartial(
-            task,
-            receipt,
-            committedBatches,
-            committedRows,
-            failedBatchIndex,
-            failedCsvStartLine,
-            failedCsvEndLine,
-            remainingUnimportedRows,
-            resumeFromDataRowIndex,
-            errorMessage
+            task, receipt, batches, rows, failedBatch, startLine, endLine, remaining, resumeIdx, errMsg
         ):
             .failedPartial(
                 task: EngineM3BridgeMapper.fromFfiTaskJob(task),
                 receipt: EngineM3BridgeMapper.fromFfiReceipt(receipt),
-                committedBatches: committedBatches,
-                committedRows: committedRows,
-                failedBatchIndex: failedBatchIndex,
-                failedCsvStartLine: failedCsvStartLine,
-                failedCsvEndLine: failedCsvEndLine,
-                remainingUnimportedRows: remainingUnimportedRows,
-                resumeFromDataRowIndex: resumeFromDataRowIndex,
-                errorMessage: errorMessage
+                committedBatches: batches,
+                committedRows: rows,
+                failedBatchIndex: failedBatch,
+                failedCsvStartLine: startLine,
+                failedCsvEndLine: endLine,
+                remainingUnimportedRows: remaining,
+                resumeFromDataRowIndex: resumeIdx,
+                errorMessage: errMsg
             )
-        case let .cancelled(
-            task,
-            receipt,
-            committedBatches,
-            committedRows,
-            remainingUnimportedRows,
-            resumeFromDataRowIndex
-        ):
+        case let .cancelled(task, receipt, batches, rows, remaining, resumeIdx):
             .cancelled(
                 task: EngineM3BridgeMapper.fromFfiTaskJob(task),
                 receipt: EngineM3BridgeMapper.fromFfiReceipt(receipt),
-                committedBatches: committedBatches,
-                committedRows: committedRows,
-                remainingUnimportedRows: remainingUnimportedRows,
-                resumeFromDataRowIndex: resumeFromDataRowIndex
+                committedBatches: batches,
+                committedRows: rows,
+                remainingUnimportedRows: remaining,
+                resumeFromDataRowIndex: resumeIdx
             )
-        case let .pendingVerification(
-            task,
-            verification,
-            committedBatches,
-            committedRows,
-            uncertainBatchIndex
-        ):
+        case let .pendingVerification(task, verification, batches, rows, uncertainBatch):
             .pendingVerification(
                 task: EngineM3BridgeMapper.fromFfiTaskJob(task),
                 verification: EngineM2BridgeMapper.fromFfiVerification(verification),
-                committedBatches: committedBatches,
-                committedRows: committedRows,
-                uncertainBatchIndex: uncertainBatchIndex
+                committedBatches: batches,
+                committedRows: rows,
+                uncertainBatchIndex: uncertainBatch
             )
         }
     }
@@ -193,43 +171,43 @@ enum EngineM4BridgeMapper {
         )
     }
 
-    static func fromFfiScriptReport(_ r: FfiScriptRunReport) -> AppScriptRunReport {
+    static func fromFfiScriptReport(_ report: FfiScriptRunReport) -> AppScriptRunReport {
         AppScriptRunReport(
-            taskId: r.taskId,
-            totalStatements: r.totalStatements,
-            executed: r.executed.map { s in
+            taskId: report.taskId,
+            totalStatements: report.totalStatements,
+            executed: report.executed.map { stmt in
                 AppScriptStatementOutcome(
-                    index: s.index,
-                    sqlPreview: s.sqlPreview,
-                    startLine: s.startLine,
-                    startCol: s.startCol,
-                    durationMs: s.durationMs,
-                    affectedRows: s.affectedRows,
-                    resultRowCount: s.resultRowCount
+                    index: stmt.index,
+                    sqlPreview: stmt.sqlPreview,
+                    startLine: stmt.startLine,
+                    startCol: stmt.startCol,
+                    durationMs: stmt.durationMs,
+                    affectedRows: stmt.affectedRows,
+                    resultRowCount: stmt.resultRowCount
                 )
             },
-            failed: r.failed.map { f in
+            failed: report.failed.map { failed in
                 AppScriptFailedStatement(
-                    index: f.index,
-                    sqlPreview: f.sqlPreview,
-                    startLine: f.startLine,
-                    startCol: f.startCol,
-                    errorMessage: f.error.localizedDescription
+                    index: failed.index,
+                    sqlPreview: failed.sqlPreview,
+                    startLine: failed.startLine,
+                    startCol: failed.startCol,
+                    errorMessage: failed.error.localizedDescription
                 )
             },
-            skipped: r.skipped.map { s in
+            skipped: report.skipped.map { stmt in
                 AppScriptSkippedStatement(
-                    index: s.index,
-                    sqlPreview: s.sqlPreview,
-                    startLine: s.startLine,
-                    startCol: s.startCol
+                    index: stmt.index,
+                    sqlPreview: stmt.sqlPreview,
+                    startLine: stmt.startLine,
+                    startCol: stmt.startCol
                 )
             },
-            cancelled: r.cancelled,
-            unknownAfterDisconnect: r.unknownAfterDisconnect,
-            verificationId: r.verificationId,
-            finalTransactionState: EngineM2BridgeMapper.fromFfiTxState(r.finalTransactionState),
-            totalDurationMs: r.totalDurationMs
+            cancelled: report.cancelled,
+            unknownAfterDisconnect: report.unknownAfterDisconnect,
+            verificationId: report.verificationId,
+            finalTransactionState: EngineM2BridgeMapper.fromFfiTxState(report.finalTransactionState),
+            totalDurationMs: report.totalDurationMs
         )
     }
 }

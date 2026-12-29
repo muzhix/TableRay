@@ -96,8 +96,7 @@ public struct CreateTableSheet: View {
     }
 
     private var canSubmit: Bool {
-        guard !isSubmitting, safetyProfile != .readOnlyGuard else { return false }
-        guard case .success = previewResult else { return false }
+        guard !isSubmitting, safetyProfile != .readOnlyGuard, case .success = previewResult else { return false }
         if requiresProtectedConfirm {
             return protectedConfirmText.trimmingCharacters(in: .whitespacesAndNewlines) == database
         }
@@ -130,8 +129,10 @@ public struct CreateTableSheet: View {
         .frame(width: 780, height: 560)
         .background(SemanticTokens.windowBackground)
     }
+}
 
-    private var headerBar: some View {
+private extension CreateTableSheet {
+    var headerBar: some View {
         HStack(spacing: SemanticTokens.spacingSM) {
             Label("新建表", systemImage: "tablecells.badge.ellipsis")
                 .font(.headline)
