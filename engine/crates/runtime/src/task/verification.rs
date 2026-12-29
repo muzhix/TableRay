@@ -457,6 +457,7 @@ mod tests {
             expected_config_revision: 1,
             protected_confirmation_text: Some("sales".to_owned()),
             acknowledged_db_verifications: Vec::new(),
+            risk_confirmed: false,
         };
         assert!(check_apply_gates(&store, &profile, &customers, &unacked).is_err());
 
@@ -465,6 +466,7 @@ mod tests {
             expected_config_revision: 1,
             protected_confirmation_text: Some("wrong_db".to_owned()),
             acknowledged_db_verifications: vec![db_v.verification_id.clone()],
+            risk_confirmed: false,
         };
         assert!(check_apply_gates(&store, &profile, &customers, &wrong_protected).is_err());
 
@@ -473,6 +475,7 @@ mod tests {
             expected_config_revision: 1,
             protected_confirmation_text: Some("sales".to_owned()),
             acknowledged_db_verifications: vec![db_v.verification_id.clone()],
+            risk_confirmed: false,
         };
         assert!(check_apply_gates(&store, &profile, &customers, &valid_approval).is_ok());
         assert!(check_apply_gates(&store, &profile, &orders, &valid_approval).is_err());

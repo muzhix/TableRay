@@ -59,6 +59,7 @@ public struct AppDraftAlterColumn: Sendable, Equatable, Identifiable {
     public var nullableChanged: Bool
     public var defaultChanged: Bool
     public var commentChanged: Bool
+    public var charsetOrCollationChanged: Bool
     public var preserveAutoIncrement: Bool
     public var preserveOnUpdate: String?
     public var isGeneratedColumn: Bool
@@ -76,6 +77,7 @@ public struct AppDraftAlterColumn: Sendable, Equatable, Identifiable {
         nullableChanged: Bool = false,
         defaultChanged: Bool = false,
         commentChanged: Bool = false,
+        charsetOrCollationChanged: Bool = false,
         preserveAutoIncrement: Bool = false,
         preserveOnUpdate: String? = nil,
         isGeneratedColumn: Bool = false
@@ -92,6 +94,7 @@ public struct AppDraftAlterColumn: Sendable, Equatable, Identifiable {
         self.nullableChanged = nullableChanged
         self.defaultChanged = defaultChanged
         self.commentChanged = commentChanged
+        self.charsetOrCollationChanged = charsetOrCollationChanged
         self.preserveAutoIncrement = preserveAutoIncrement
         self.preserveOnUpdate = preserveOnUpdate
         self.isGeneratedColumn = isGeneratedColumn
@@ -131,14 +134,23 @@ public struct AppDraftAlterColumn: Sendable, Equatable, Identifiable {
     }
 
     public mutating func recomputeDiffFlags(against original: AppColumnSchemaSpec) {
-        let origCollation: String? = switch original.dialectMeta {
-        case let .mysql(_, collation, _, _, _, _, _): collation
-        case let .postgres(collation, _, _, _): collation
+        let origCharset: String?
+        let origCollation: String?
+        let isPostgres: Bool
+        switch original.dialectMeta {
+        case let .mysql(charset, collation, _, _, _, _, _):
+            origCharset = charset
+            origCollation = collation
+            isPostgres = false
+        case let .postgres(collation, _, _, _):
+            origCharset = nil
+            origCollation = collation
+            isPostgres = true
         }
-        let collationChanged = (collation ?? "") != (origCollation ?? "")
-        let isPostgres = if case .postgres = original.dialectMeta { true } else { false }
+        let charsetDiff = !isPostgres && (charset ?? "") != (origCharset ?? "")
+        let collationDiff = (collation ?? "") != (origCollation ?? "")
+        charsetOrCollationChanged = charsetDiff || collationDiff
         dataTypeChanged = dataType.trimmingCharacters(in: .whitespacesAndNewlines) != original.dataType
-            || (isPostgres && collationChanged)
         nullableChanged = nullable != original.nullable
         defaultChanged = defaultValue != original.defaultValue
         commentChanged = (comment ?? "") != (original.comment ?? "")
@@ -321,76 +333,4 @@ public struct TableSchemaDraftState: Sendable, Equatable {
             dropIndexes.removeAll { $0 == targetName }
         }
     }
-}
-
-public enum AppDdlStepTargetKind: Sendable, Equatable {
-    case alterTable
-    case addColumn
-    case alterColumn
-    case dropColumn
-    case addIndex
-    case dropIndex
-
-    public var isIndexTarget: Bool {
-        self == .addIndex || self == .dropIndex
-    }
-}
-
-public enum AppSchemaRiskLevel: String, Sendable, Equatable {
-    case low = "低风险"
-    case medium = "中风险"
-    case high = "高风险"
-}
-
-public enum AppDdlExecutionEligibility: Sendable, Equatable {
-    case executableAllowed
-    case planOnlyHighRisk
-    case blockedByPolicy
-}
-
-public struct AppDdlPlanStep: Sendable, Equatable, Identifiable {
-    public let stepIndex: UInt32
-    public let targetKind: AppDdlStepTargetKind
-    public let targetName: String
-    public let summary: String
-    public let sql: String
-    public let riskLevel: AppSchemaRiskLevel
-    public let isAllowedExecutable: Bool
-    public let blockReason: String?
-
-    public var id: UInt32 { stepIndex }
-}
-
-public struct AppSingleTableDdlPlan: Sendable, Equatable {
-    public let planId: String
-    public let target: AppObjectIdentity
-    public let dialect: AppDialect
-    public let baseSnapshotRevision: UInt64
-    public let baseSchemaDigest: String
-    public let eligibility: AppDdlExecutionEligibility
-    public let overallRisk: AppSchemaRiskLevel
-    public let transactionNotice: String
-    public let steps: [AppDdlPlanStep]
-    public let combinedSql: String
-    public let uncoveredWarnings: [String]
-}
-
-public enum AppDdlApplyOutcome: Sendable, Equatable {
-    case succeeded(
-        task: AppTaskJobRecord,
-        receipt: AppExecutionReceiptRecord,
-        refreshedSnapshot: AppTableSchemaSnapshot
-    )
-    case drifted(latestSnapshot: AppTableSchemaSnapshot, reason: String)
-    case failed(
-        task: AppTaskJobRecord,
-        receipt: AppExecutionReceiptRecord,
-        failedStepIndex: UInt32,
-        errorSummary: String
-    )
-    case pendingVerification(
-        task: AppTaskJobRecord,
-        verificationId: String,
-        summary: String
-    )
 }

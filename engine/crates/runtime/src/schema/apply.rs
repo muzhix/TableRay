@@ -11,9 +11,10 @@ use crate::connection::connect_request_from_profile;
 use crate::storage::LocalStore;
 use crate::task::verification::check_apply_gates;
 
-/// Applies an approved 1.0 whitelist `SingleTableDdlPlan` on a dedicated `Apply` session,
-/// enforcing `SafetyProfile`, `VerificationItem` gates, `schema_digest` drift re-check,
-/// write-before-act persistence, and post-apply snapshot refresh (`blueprint.md §7.2`).
+/// Applies an approved `SingleTableDdlPlan` on a dedicated `Apply` session, enforcing
+/// `SafetyProfile`, risk confirmation, `VerificationItem` gates, `schema_digest` drift re-check,
+/// PG transactional vs `CONCURRENTLY` non-transactional execution, write-before-act persistence,
+/// and post-apply snapshot refresh using `post_apply_target` (`blueprint.md §7.2`).
 pub async fn apply_single_table_ddl_plan_inner(
     store: &LocalStore,
     driver: &dyn DatabaseDriver,
@@ -37,14 +38,27 @@ pub async fn apply_single_table_ddl_plan_inner(
         ));
     }
 
-    if plan.eligibility != DdlExecutionEligibility::ExecutableWhitelist {
+    if plan.eligibility == DdlExecutionEligibility::BlockedByPolicy
+        || profile.safety_profile == SafetyProfile::ReadOnlyGuard
+    {
         return Err(EngineError::new(
             ErrorCategory::Permission,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
-            "该 DDL 计划包含高风险或非常规变更，1.0 仅支持预览与发送到 SQL 标签执行。",
-            "请点击「在 SQL 标签打开 DDL」由人工审查后执行。",
+            "ReadOnlyGuard 只读护栏禁止执行结构变更。",
+            "请切换连接安全护栏后再试。",
+        ));
+    }
+
+    if plan.eligibility == DdlExecutionEligibility::ConfirmRequired && !approval.risk_confirmed {
+        return Err(EngineError::new(
+            ErrorCategory::Permission,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            "该结构变更包含中/高风险步骤，须先核对 DDL 并勾选风险确认后方可原位执行。",
+            "请在 DDL 预览或表属性弹窗中勾选风险确认后再提交。",
         ));
     }
 
@@ -58,17 +72,6 @@ pub async fn apply_single_table_ddl_plan_inner(
             false,
             "连接配置修订号已变化，旧 DDL 计划已作废。",
             "请刷新表结构后重新生成 DDL 计划。",
-        ));
-    }
-
-    if profile.safety_profile == SafetyProfile::ReadOnlyGuard {
-        return Err(EngineError::new(
-            ErrorCategory::Permission,
-            ExecutionPhase::Prepare,
-            KnownEffect::None,
-            false,
-            "ReadOnlyGuard 只读护栏禁止执行结构变更。",
-            "请切换连接安全护栏后再试。",
         ));
     }
 
@@ -128,16 +131,70 @@ pub async fn apply_single_table_ddl_plan_inner(
     )?;
     store.update_change_plan_status(&plan.plan_id, "applying")?;
 
-    // PostgreSQL wraps regular whitelist DDL in a short transaction so failures roll back atomically.
-    let use_pg_tx = plan.dialect == Dialect::Postgres17;
-    if use_pg_tx && let Err(err) = apply_sess.begin_apply_tx().await {
-        return finish_failed(store, &task, plan, 0, err, started, apply_sess).await;
-    }
+    if plan.dialect == Dialect::Postgres17 {
+        let tx_steps: Vec<_> = plan.steps.iter().filter(|s| !s.requires_non_tx).collect();
+        let non_tx_steps: Vec<_> = plan.steps.iter().filter(|s| s.requires_non_tx).collect();
 
-    for step in &plan.steps {
-        if let Err(err) = apply_sess.execute_ddl_step(&step.sql).await {
-            if err.category == ErrorCategory::UnknownCommit {
-                return finish_unknown_commit(
+        if !tx_steps.is_empty() {
+            if let Err(err) = apply_sess.begin_apply_tx().await {
+                return finish_failed(store, &task, plan, 0, err, started, apply_sess).await;
+            }
+            for step in &tx_steps {
+                if let Err(err) = apply_sess.execute_ddl_step(&step.sql).await {
+                    if err.category == ErrorCategory::UnknownCommit {
+                        return finish_unknown_commit(
+                            store,
+                            &task,
+                            plan,
+                            step.step_index,
+                            err,
+                            started,
+                            apply_sess,
+                        )
+                        .await;
+                    }
+                    let _ = apply_sess.rollback_apply_tx().await;
+                    return finish_failed(
+                        store,
+                        &task,
+                        plan,
+                        step.step_index,
+                        err,
+                        started,
+                        apply_sess,
+                    )
+                    .await;
+                }
+            }
+            if let Err(err) = apply_sess.commit_apply_tx().await {
+                let last_idx = tx_steps.last().map(|s| s.step_index).unwrap_or(0);
+                if err.category == ErrorCategory::UnknownCommit {
+                    return finish_unknown_commit(
+                        store, &task, plan, last_idx, err, started, apply_sess,
+                    )
+                    .await;
+                }
+                let _ = apply_sess.rollback_apply_tx().await;
+                return finish_failed(store, &task, plan, last_idx, err, started, apply_sess).await;
+            }
+        }
+
+        // PostgreSQL `CONCURRENTLY` index builds run outside any transaction block.
+        for step in &non_tx_steps {
+            if let Err(err) = apply_sess.execute_ddl_step(&step.sql).await {
+                if err.category == ErrorCategory::UnknownCommit {
+                    return finish_unknown_commit(
+                        store,
+                        &task,
+                        plan,
+                        step.step_index,
+                        err,
+                        started,
+                        apply_sess,
+                    )
+                    .await;
+                }
+                return finish_failed(
                     store,
                     &task,
                     plan,
@@ -148,50 +205,41 @@ pub async fn apply_single_table_ddl_plan_inner(
                 )
                 .await;
             }
-            if use_pg_tx {
-                let _ = apply_sess.rollback_apply_tx().await;
+        }
+    } else {
+        for step in &plan.steps {
+            if let Err(err) = apply_sess.execute_ddl_step(&step.sql).await {
+                if err.category == ErrorCategory::UnknownCommit {
+                    return finish_unknown_commit(
+                        store,
+                        &task,
+                        plan,
+                        step.step_index,
+                        err,
+                        started,
+                        apply_sess,
+                    )
+                    .await;
+                }
+                return finish_failed(
+                    store,
+                    &task,
+                    plan,
+                    step.step_index,
+                    err,
+                    started,
+                    apply_sess,
+                )
+                .await;
             }
-            return finish_failed(
-                store,
-                &task,
-                plan,
-                step.step_index,
-                err,
-                started,
-                apply_sess,
-            )
-            .await;
         }
     }
 
-    if use_pg_tx && let Err(err) = apply_sess.commit_apply_tx().await {
-        if err.category == ErrorCategory::UnknownCommit {
-            return finish_unknown_commit(
-                store,
-                &task,
-                plan,
-                plan.steps.len().saturating_sub(1) as u32,
-                err,
-                started,
-                apply_sess,
-            )
-            .await;
-        }
-        let _ = apply_sess.rollback_apply_tx().await;
-        return finish_failed(
-            store,
-            &task,
-            plan,
-            plan.steps.len().saturating_sub(1) as u32,
-            err,
-            started,
-            apply_sess,
-        )
-        .await;
-    }
-
-    // Re-capture snapshot after DDL succeeds to verify and refresh UI state.
-    let refreshed_snapshot = match apply_sess.capture_table_schema_snapshot(&plan.target).await {
+    // Re-capture snapshot after DDL succeeds using `post_apply_target` (handles table renames).
+    let refreshed_snapshot = match apply_sess
+        .capture_table_schema_snapshot(&plan.post_apply_target)
+        .await
+    {
         Ok(snap) => snap,
         Err(_) => pre_snapshot,
     };

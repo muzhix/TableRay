@@ -29,7 +29,7 @@ mod tests {
     }
 
     #[test]
-    fn mysql_whitelist_add_column_and_index_plan_is_executable() {
+    fn mysql_add_column_and_index_plan_is_direct_low_risk() {
         let draft = TableSchemaDraft {
             target: sample_target(Dialect::MySql84),
             dialect: Dialect::MySql84,
@@ -72,10 +72,7 @@ mod tests {
         };
 
         let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
-        assert_eq!(
-            plan.eligibility,
-            DdlExecutionEligibility::ExecutableWhitelist
-        );
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::DirectLowRisk);
         assert_eq!(plan.overall_risk, SchemaRiskLevel::Low);
         assert_eq!(plan.steps.len(), 2);
         assert!(plan.steps[0].sql.contains(
@@ -87,7 +84,72 @@ mod tests {
     }
 
     #[test]
-    fn postgres_alter_column_is_plan_only_high_risk() {
+    fn mysql_alter_default_only_uses_instant_alter_column_and_quotes_string_literals() {
+        let draft = TableSchemaDraft {
+            target: sample_target(Dialect::MySql84),
+            dialect: Dialect::MySql84,
+            base_snapshot_revision: 1,
+            base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: None,
+            add_columns: Vec::new(),
+            alter_columns: vec![
+                DraftAlterColumn {
+                    original_name: "status".to_owned(),
+                    new_name: "status".to_owned(),
+                    data_type: "varchar(32)".to_owned(),
+                    nullable: false,
+                    default_value: ColumnDefaultKind::Literal("1".to_owned()),
+                    charset: None,
+                    collation: None,
+                    comment: None,
+                    data_type_changed: false,
+                    nullable_changed: false,
+                    default_changed: true,
+                    comment_changed: false,
+                    charset_or_collation_changed: false,
+                    preserve_auto_increment: false,
+                    preserve_on_update: None,
+                    is_generated_column: false,
+                },
+                DraftAlterColumn {
+                    original_name: "amount".to_owned(),
+                    new_name: "amount".to_owned(),
+                    data_type: "decimal(20,6)".to_owned(),
+                    nullable: false,
+                    default_value: ColumnDefaultKind::Literal("0.00".to_owned()),
+                    charset: None,
+                    collation: None,
+                    comment: None,
+                    data_type_changed: false,
+                    nullable_changed: false,
+                    default_changed: true,
+                    comment_changed: false,
+                    charset_or_collation_changed: false,
+                    preserve_auto_increment: false,
+                    preserve_on_update: None,
+                    is_generated_column: false,
+                },
+            ],
+            drop_columns: Vec::new(),
+            add_indexes: Vec::new(),
+            drop_indexes: Vec::new(),
+        };
+
+        let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::DirectLowRisk);
+        assert_eq!(plan.overall_risk, SchemaRiskLevel::Low);
+        assert_eq!(
+            plan.steps[0].sql,
+            "ALTER TABLE `sales_dev`.`orders` ALTER COLUMN `status` SET DEFAULT '1'"
+        );
+        assert_eq!(
+            plan.steps[1].sql,
+            "ALTER TABLE `sales_dev`.`orders` ALTER COLUMN `amount` SET DEFAULT 0.00"
+        );
+    }
+
+    #[test]
+    fn postgres_alter_column_rename_and_type_requires_confirmation() {
         let draft = TableSchemaDraft {
             target: sample_target(Dialect::Postgres17),
             dialect: Dialect::Postgres17,
@@ -100,7 +162,7 @@ mod tests {
                 new_name: "order_status".to_owned(),
                 data_type: "varchar(64)".to_owned(),
                 nullable: false,
-                default_value: ColumnDefaultKind::Literal("pending".to_owned()),
+                default_value: ColumnDefaultKind::Literal("1".to_owned()),
                 charset: None,
                 collation: None,
                 comment: Some("新状态".to_owned()),
@@ -108,6 +170,7 @@ mod tests {
                 nullable_changed: true,
                 default_changed: true,
                 comment_changed: true,
+                charset_or_collation_changed: false,
                 preserve_auto_increment: false,
                 preserve_on_update: None,
                 is_generated_column: false,
@@ -118,11 +181,15 @@ mod tests {
         };
 
         let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
-        assert_eq!(plan.eligibility, DdlExecutionEligibility::PlanOnlyHighRisk);
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::ConfirmRequired);
         assert_eq!(plan.overall_risk, SchemaRiskLevel::High);
         assert!(
             plan.combined_sql
                 .contains("RENAME COLUMN \"status\" TO \"order_status\"")
+        );
+        assert!(
+            plan.combined_sql
+                .contains("ALTER COLUMN \"order_status\" SET DEFAULT '1'")
         );
         assert!(
             plan.combined_sql
@@ -159,8 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn postgres_alter_column_emits_only_changed_clauses() {
-        // Fixes A6: changing only a column comment must NOT emit TYPE / NOT NULL / DROP DEFAULT.
+    fn postgres_alter_column_comment_only_is_low_risk_and_emits_only_comment() {
         let draft = TableSchemaDraft {
             target: sample_target(Dialect::Postgres17),
             dialect: Dialect::Postgres17,
@@ -183,6 +249,7 @@ mod tests {
                 nullable_changed: false,
                 default_changed: false,
                 comment_changed: true,
+                charset_or_collation_changed: false,
                 preserve_auto_increment: false,
                 preserve_on_update: None,
                 is_generated_column: false,
@@ -193,6 +260,8 @@ mod tests {
         };
 
         let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::DirectLowRisk);
+        assert_eq!(plan.overall_risk, SchemaRiskLevel::Low);
         assert_eq!(plan.steps.len(), 1);
         assert_eq!(
             plan.steps[0].sql,
@@ -204,7 +273,6 @@ mod tests {
 
     #[test]
     fn mysql_alter_column_preserves_auto_increment_on_update_and_warns_generated() {
-        // Fixes A7: preserve AUTO_INCREMENT & ON UPDATE and warn for GENERATED columns.
         let draft = TableSchemaDraft {
             target: sample_target(Dialect::MySql84),
             dialect: Dialect::MySql84,
@@ -226,6 +294,7 @@ mod tests {
                     nullable_changed: false,
                     default_changed: false,
                     comment_changed: true,
+                    charset_or_collation_changed: false,
                     preserve_auto_increment: true,
                     preserve_on_update: None,
                     is_generated_column: false,
@@ -243,6 +312,7 @@ mod tests {
                     nullable_changed: false,
                     default_changed: false,
                     comment_changed: true,
+                    charset_or_collation_changed: false,
                     preserve_auto_increment: false,
                     preserve_on_update: Some("CURRENT_TIMESTAMP(6)".to_owned()),
                     is_generated_column: true,
@@ -255,6 +325,8 @@ mod tests {
 
         let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
         assert_eq!(plan.steps.len(), 2);
+        assert_eq!(plan.steps[0].risk_level, SchemaRiskLevel::Low);
+        assert_eq!(plan.steps[1].risk_level, SchemaRiskLevel::High);
         assert!(
             plan.steps[0].sql.contains(
                 "MODIFY COLUMN `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '主键'"
@@ -270,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn mysql_alter_table_comment_and_default_charset_is_whitelist() {
+    fn mysql_alter_table_comment_and_default_charset_is_direct_low_risk() {
         let draft = TableSchemaDraft {
             target: sample_target(Dialect::MySql84),
             dialect: Dialect::MySql84,
@@ -295,10 +367,7 @@ mod tests {
         };
 
         let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
-        assert_eq!(
-            plan.eligibility,
-            DdlExecutionEligibility::ExecutableWhitelist
-        );
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::DirectLowRisk);
         assert_eq!(plan.overall_risk, SchemaRiskLevel::Low);
         assert_eq!(plan.steps.len(), 3);
         assert_eq!(plan.steps[0].target_kind, DdlStepTargetKind::AlterTable);
@@ -317,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn mysql_convert_to_and_rename_table_are_plan_only_and_rename_runs_last() {
+    fn mysql_convert_to_and_rename_table_require_confirmation_and_update_post_apply_target() {
         let draft = TableSchemaDraft {
             target: sample_target(Dialect::MySql84),
             dialect: Dialect::MySql84,
@@ -352,8 +421,9 @@ mod tests {
         };
 
         let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
-        assert_eq!(plan.eligibility, DdlExecutionEligibility::PlanOnlyHighRisk);
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::ConfirmRequired);
         assert_eq!(plan.overall_risk, SchemaRiskLevel::High);
+        assert_eq!(plan.post_apply_target.object_name, "orders_v2");
         assert!(
             plan.combined_sql
                 .contains("CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci")
@@ -368,7 +438,39 @@ mod tests {
     }
 
     #[test]
-    fn postgres_alter_table_comment_is_whitelist_and_rename_is_high_risk() {
+    fn postgres_concurrently_index_marks_non_tx_and_confirm_required() {
+        let draft = TableSchemaDraft {
+            target: sample_target(Dialect::Postgres17),
+            dialect: Dialect::Postgres17,
+            base_snapshot_revision: 1,
+            base_schema_digest: "0123456789abcdef0123456789abcdef".to_owned(),
+            alter_table: None,
+            add_columns: Vec::new(),
+            alter_columns: Vec::new(),
+            drop_columns: Vec::new(),
+            add_indexes: vec![DraftAddIndex {
+                name: "idx_orders_status_conc".to_owned(),
+                kind: IndexKind::Regular,
+                method: "btree".to_owned(),
+                key_parts: vec![DraftIndexKeyPart {
+                    column_name: "status".to_owned(),
+                    direction: IndexSortDirection::Asc,
+                    prefix_length: None,
+                }],
+                comment: None,
+                concurrently: true,
+            }],
+            drop_indexes: Vec::new(),
+        };
+        let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::ConfirmRequired);
+        assert_eq!(plan.overall_risk, SchemaRiskLevel::Medium);
+        assert!(plan.steps[0].requires_non_tx);
+        assert!(plan.transaction_notice.contains("CONCURRENTLY"));
+    }
+
+    #[test]
+    fn postgres_alter_table_comment_is_direct_and_rename_requires_confirmation() {
         let draft = TableSchemaDraft {
             target: sample_target(Dialect::Postgres17),
             dialect: Dialect::Postgres17,
@@ -387,10 +489,7 @@ mod tests {
             drop_indexes: Vec::new(),
         };
         let plan = build_single_table_ddl_plan(&draft, SafetyProfile::Standard).expect("plan");
-        assert_eq!(
-            plan.eligibility,
-            DdlExecutionEligibility::ExecutableWhitelist
-        );
+        assert_eq!(plan.eligibility, DdlExecutionEligibility::DirectLowRisk);
         assert_eq!(
             plan.steps[0].sql,
             "COMMENT ON TABLE \"public\".\"orders\" IS 'PG 订单表'"
@@ -407,8 +506,9 @@ mod tests {
             build_single_table_ddl_plan(&rename_draft, SafetyProfile::Standard).expect("plan");
         assert_eq!(
             rename_plan.eligibility,
-            DdlExecutionEligibility::PlanOnlyHighRisk
+            DdlExecutionEligibility::ConfirmRequired
         );
+        assert_eq!(rename_plan.post_apply_target.object_name, "orders_archive");
         assert_eq!(
             rename_plan.steps[0].sql,
             "ALTER TABLE \"public\".\"orders\" RENAME TO \"orders_archive\""

@@ -2,10 +2,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tableray_domain::{
     ColumnDefaultKind, ColumnPosition, ConnectionId, DdlApplyOutcome, DdlExecutionEligibility,
-    Dialect, DraftAddColumn, DraftAddIndex, DraftAlterTable, DraftIndexKeyPart, EnvironmentTag,
-    EphemeralCredential, ExecScope, IndexKind, IndexSortDirection, ObjectIdentity, ObjectType,
-    ProfileDraft, SafetyProfile, SessionPurpose, SshPolicy, TableSchemaDraft, TlsPolicy,
-    WriteApproval,
+    Dialect, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftAlterTable, DraftIndexKeyPart,
+    EnvironmentTag, EphemeralCredential, ExecScope, IndexKind, IndexSortDirection, ObjectIdentity,
+    ObjectType, ProfileDraft, SafetyProfile, SessionPurpose, SshPolicy, TableSchemaDraft,
+    TlsPolicy, WriteApproval,
 };
 use tableray_runtime::{CoreEngineConfig, CoreEngineFacade};
 
@@ -150,10 +150,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     let plan = engine
         .prepare_single_table_ddl_plan(&mysql_draft)
         .expect("prepare mysql ddl");
-    assert_eq!(
-        plan.eligibility,
-        DdlExecutionEligibility::ExecutableWhitelist
-    );
+    assert_eq!(plan.eligibility, DdlExecutionEligibility::DirectLowRisk);
     let outcome = engine
         .apply_single_table_ddl_plan(
             &plan.plan_id,
@@ -161,13 +158,14 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
                 expected_config_revision: mysql_saved.profile.config_revision,
                 protected_confirmation_text: None,
                 acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: false,
             },
             mysql_cred(),
         )
         .await
         .expect("apply mysql ddl");
 
-    match outcome {
+    let snap_after_add = match outcome {
         DdlApplyOutcome::Succeeded {
             refreshed_snapshot, ..
         } => {
@@ -188,15 +186,160 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
                     .iter()
                     .any(|i| i.name == "idx_remark")
             );
+            refreshed_snapshot
         }
         other => panic!("expected MySQL Succeeded, got {other:?}"),
+    };
+
+    // 1b. Low-risk MySQL alter default only (uses instant ALTER COLUMN SET DEFAULT '1')
+    let mysql_default_draft = TableSchemaDraft {
+        target: mysql_target.clone(),
+        dialect: Dialect::MySql84,
+        base_snapshot_revision: snap_after_add.snapshot_revision,
+        base_schema_digest: snap_after_add.schema_digest.clone(),
+        alter_table: None,
+        add_columns: Vec::new(),
+        alter_columns: vec![DraftAlterColumn {
+            original_name: "order_no".to_owned(),
+            new_name: "order_no".to_owned(),
+            data_type: "varchar(64)".to_owned(),
+            nullable: false,
+            default_value: ColumnDefaultKind::Literal("1".to_owned()),
+            charset: None,
+            collation: None,
+            comment: None,
+            data_type_changed: false,
+            nullable_changed: false,
+            default_changed: true,
+            comment_changed: false,
+            charset_or_collation_changed: false,
+            preserve_auto_increment: false,
+            preserve_on_update: None,
+            is_generated_column: false,
+        }],
+        drop_columns: Vec::new(),
+        add_indexes: Vec::new(),
+        drop_indexes: Vec::new(),
+    };
+    let mysql_def_plan = engine
+        .prepare_single_table_ddl_plan(&mysql_default_draft)
+        .expect("prepare mysql default alter");
+    assert_eq!(
+        mysql_def_plan.eligibility,
+        DdlExecutionEligibility::DirectLowRisk
+    );
+    let snap_after_def = match engine
+        .apply_single_table_ddl_plan(
+            &mysql_def_plan.plan_id,
+            WriteApproval {
+                expected_config_revision: mysql_saved.profile.config_revision,
+                protected_confirmation_text: None,
+                acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: false,
+            },
+            mysql_cred(),
+        )
+        .await
+        .expect("apply mysql default alter")
+    {
+        DdlApplyOutcome::Succeeded {
+            refreshed_snapshot, ..
+        } => refreshed_snapshot,
+        other => panic!("expected MySQL default alter Succeeded, got {other:?}"),
+    };
+
+    // 1c. High-risk MySQL alter (widen column + rename table) must reject without risk_confirmed, succeed with it.
+    let mysql_renamed_tbl = format!("{mysql_tbl}_v2");
+    let mysql_high_draft = TableSchemaDraft {
+        target: mysql_target.clone(),
+        dialect: Dialect::MySql84,
+        base_snapshot_revision: snap_after_def.snapshot_revision,
+        base_schema_digest: snap_after_def.schema_digest.clone(),
+        alter_table: Some(DraftAlterTable {
+            new_name: Some(mysql_renamed_tbl.clone()),
+            ..DraftAlterTable::default()
+        }),
+        add_columns: Vec::new(),
+        alter_columns: vec![DraftAlterColumn {
+            original_name: "remark".to_owned(),
+            new_name: "remark".to_owned(),
+            data_type: "varchar(256)".to_owned(),
+            nullable: true,
+            default_value: ColumnDefaultKind::Null,
+            charset: None,
+            collation: None,
+            comment: Some("已扩容备注".to_owned()),
+            data_type_changed: true,
+            nullable_changed: false,
+            default_changed: false,
+            comment_changed: true,
+            charset_or_collation_changed: false,
+            preserve_auto_increment: false,
+            preserve_on_update: None,
+            is_generated_column: false,
+        }],
+        drop_columns: Vec::new(),
+        add_indexes: Vec::new(),
+        drop_indexes: Vec::new(),
+    };
+    let mysql_high_plan = engine
+        .prepare_single_table_ddl_plan(&mysql_high_draft)
+        .expect("prepare mysql high risk");
+    assert_eq!(
+        mysql_high_plan.eligibility,
+        DdlExecutionEligibility::ConfirmRequired
+    );
+    assert!(
+        engine
+            .apply_single_table_ddl_plan(
+                &mysql_high_plan.plan_id,
+                WriteApproval {
+                    expected_config_revision: mysql_saved.profile.config_revision,
+                    protected_confirmation_text: None,
+                    acknowledged_db_verifications: Vec::new(),
+                    risk_confirmed: false,
+                },
+                mysql_cred(),
+            )
+            .await
+            .is_err(),
+        "ConfirmRequired DDL must reject when risk_confirmed=false"
+    );
+    match engine
+        .apply_single_table_ddl_plan(
+            &mysql_high_plan.plan_id,
+            WriteApproval {
+                expected_config_revision: mysql_saved.profile.config_revision,
+                protected_confirmation_text: None,
+                acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: true,
+            },
+            mysql_cred(),
+        )
+        .await
+        .expect("apply mysql high risk")
+    {
+        DdlApplyOutcome::Succeeded {
+            refreshed_snapshot, ..
+        } => {
+            assert_eq!(refreshed_snapshot.identity.object_name, mysql_renamed_tbl);
+            assert!(
+                refreshed_snapshot
+                    .columns
+                    .iter()
+                    .any(|c| c.name == "remark" && c.data_type == "varchar(256)")
+            );
+        }
+        other => panic!("expected MySQL high-risk Succeeded, got {other:?}"),
     }
 
     let _ = engine
         .execute_sql_multi(
             mysql_sess.session_id,
             Dialect::MySql84,
-            &format!("DROP TABLE IF EXISTS `sales_dev`.`{mysql_tbl}`"),
+            &format!(
+                "DROP TABLE IF EXISTS `sales_dev`.`{mysql_tbl}`, `sales_dev`.`{mysql_renamed_tbl}`"
+            ),
             ExecScope::AllStatements,
             None,
         )
@@ -319,10 +462,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     let pg_plan = engine
         .prepare_single_table_ddl_plan(&pg_draft)
         .expect("prepare pg ddl");
-    assert_eq!(
-        pg_plan.eligibility,
-        DdlExecutionEligibility::ExecutableWhitelist
-    );
+    assert_eq!(pg_plan.eligibility, DdlExecutionEligibility::DirectLowRisk);
     let pg_outcome = engine
         .apply_single_table_ddl_plan(
             &pg_plan.plan_id,
@@ -330,13 +470,14 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
                 expected_config_revision: pg_saved.profile.config_revision,
                 protected_confirmation_text: None,
                 acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: false,
             },
             pg_cred(),
         )
         .await
         .expect("apply pg ddl");
 
-    match pg_outcome {
+    let pg_snap_after = match pg_outcome {
         DdlApplyOutcome::Succeeded {
             refreshed_snapshot, ..
         } => {
@@ -357,8 +498,84 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
                     .iter()
                     .any(|i| i.name == format!("idx_{pg_tbl}_remark"))
             );
+            refreshed_snapshot
         }
         other => panic!("expected PG Succeeded, got {other:?}"),
+    };
+
+    // 2b. PG CONCURRENTLY index (non-tx execution) + string default '1'
+    let pg_conc_draft = TableSchemaDraft {
+        target: pg_target.clone(),
+        dialect: Dialect::Postgres17,
+        base_snapshot_revision: pg_snap_after.snapshot_revision,
+        base_schema_digest: pg_snap_after.schema_digest.clone(),
+        alter_table: None,
+        add_columns: Vec::new(),
+        alter_columns: vec![DraftAlterColumn {
+            original_name: "order_no".to_owned(),
+            new_name: "order_no".to_owned(),
+            data_type: "character varying(64)".to_owned(),
+            nullable: false,
+            default_value: ColumnDefaultKind::Literal("1".to_owned()),
+            charset: None,
+            collation: None,
+            comment: None,
+            data_type_changed: false,
+            nullable_changed: false,
+            default_changed: true,
+            comment_changed: false,
+            charset_or_collation_changed: false,
+            preserve_auto_increment: false,
+            preserve_on_update: None,
+            is_generated_column: false,
+        }],
+        drop_columns: Vec::new(),
+        add_indexes: vec![DraftAddIndex {
+            name: format!("idx_{pg_tbl}_conc"),
+            kind: IndexKind::Regular,
+            method: "btree".to_owned(),
+            key_parts: vec![DraftIndexKeyPart {
+                column_name: "order_no".to_owned(),
+                direction: IndexSortDirection::Asc,
+                prefix_length: None,
+            }],
+            comment: None,
+            concurrently: true,
+        }],
+        drop_indexes: Vec::new(),
+    };
+    let pg_conc_plan = engine
+        .prepare_single_table_ddl_plan(&pg_conc_draft)
+        .expect("prepare pg conc");
+    assert_eq!(
+        pg_conc_plan.eligibility,
+        DdlExecutionEligibility::ConfirmRequired
+    );
+    match engine
+        .apply_single_table_ddl_plan(
+            &pg_conc_plan.plan_id,
+            WriteApproval {
+                expected_config_revision: pg_saved.profile.config_revision,
+                protected_confirmation_text: None,
+                acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: true,
+            },
+            pg_cred(),
+        )
+        .await
+        .expect("apply pg conc")
+    {
+        DdlApplyOutcome::Succeeded {
+            refreshed_snapshot, ..
+        } => {
+            assert!(
+                refreshed_snapshot
+                    .indexes
+                    .iter()
+                    .any(|i| i.name == format!("idx_{pg_tbl}_conc"))
+            );
+        }
+        other => panic!("expected PG conc Succeeded, got {other:?}"),
     }
 
     let _ = engine

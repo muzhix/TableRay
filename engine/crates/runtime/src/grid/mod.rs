@@ -629,6 +629,7 @@ mod tests {
                     expected_config_revision: 1,
                     protected_confirmation_text: None,
                     acknowledged_db_verifications: Vec::new(),
+                    risk_confirmed: false,
                 },
                 EphemeralCredential::new("pw"),
             )
@@ -725,6 +726,7 @@ mod tests {
                         expected_config_revision: 1,
                         protected_confirmation_text: None,
                         acknowledged_db_verifications: Vec::new(),
+                        risk_confirmed: false,
                     },
                     EphemeralCredential::new("pw"),
                 )

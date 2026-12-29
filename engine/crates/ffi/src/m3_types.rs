@@ -100,6 +100,7 @@ pub struct FfiWriteApproval {
     pub expected_config_revision: u64,
     pub protected_confirmation_text: Option<String>,
     pub acknowledged_db_verifications: Vec<String>,
+    pub risk_confirmed: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -520,6 +521,7 @@ impl From<FfiWriteApproval> for WriteApproval {
             expected_config_revision: v.expected_config_revision,
             protected_confirmation_text: v.protected_confirmation_text,
             acknowledged_db_verifications: v.acknowledged_db_verifications,
+            risk_confirmed: v.risk_confirmed,
         }
     }
 }

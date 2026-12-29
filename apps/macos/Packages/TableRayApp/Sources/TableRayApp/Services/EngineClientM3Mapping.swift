@@ -83,7 +83,8 @@ enum EngineM3BridgeMapper {
         FfiWriteApproval(
             expectedConfigRevision: approval.expectedConfigRevision,
             protectedConfirmationText: approval.protectedConfirmationText,
-            acknowledgedDbVerifications: approval.acknowledgedDbVerifications
+            acknowledgedDbVerifications: approval.acknowledgedDbVerifications,
+            riskConfirmed: approval.riskConfirmed
         )
     }
 

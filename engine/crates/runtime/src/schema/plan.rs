@@ -6,7 +6,8 @@ use tableray_domain::{
 };
 
 /// Deterministically compiles a local `TableSchemaDraft` into an immutable `SingleTableDdlPlan`
-/// with dialect-accurate SQL, risk classification, and 1.0 whitelist eligibility (`blueprint.md §7.2`).
+/// with dialect-accurate SQL, tiered risk classification, and in-place confirmation requirements
+/// (`blueprint.md §7.2`).
 pub fn build_single_table_ddl_plan(
     draft: &TableSchemaDraft,
     safety_profile: SafetyProfile,
@@ -20,6 +21,7 @@ pub fn build_single_table_ddl_plan(
     let mut steps: Vec<DdlPlanStep> = Vec::new();
     let mut uncovered_warnings: Vec<String> = Vec::new();
     let mut step_index: u32 = 0;
+    let mut post_apply_target = draft.target.clone();
 
     // 0. Non-rename table-level metadata changes (comment / charset / engine / row_format / auto_increment)
     if let Some(alter_tbl) = &draft.alter_table {
@@ -32,7 +34,7 @@ pub fn build_single_table_ddl_plan(
         )?;
     }
 
-    // 1. Add columns (1.0 whitelist executable)
+    // 1. Add columns
     for col in &draft.add_columns {
         validate_sql_identifier(&col.name, "column")?;
         let data_type = col.data_type.trim();
@@ -47,13 +49,20 @@ pub fn build_single_table_ddl_plan(
             ));
         }
 
-        let risk = if !col.nullable
+        let is_not_null_without_default = !col.nullable
             && matches!(col.default_value, ColumnDefaultKind::None)
-            && !col.auto_increment_or_identity
-        {
-            SchemaRiskLevel::Medium
+            && !col.auto_increment_or_identity;
+        let (risk, requires_confirmation, risk_reason) = if is_not_null_without_default {
+            (
+                SchemaRiskLevel::Medium,
+                true,
+                Some(
+                    "新增非空且无默认值的列在表内已有数据时可能执行失败，请核对后确认执行。"
+                        .to_owned(),
+                ),
+            )
         } else {
-            SchemaRiskLevel::Low
+            (SchemaRiskLevel::Low, false, None)
         };
 
         let sql_list = emit_add_column_sql(draft, col)?;
@@ -70,14 +79,15 @@ pub fn build_single_table_ddl_plan(
                 summary,
                 sql,
                 risk_level: risk,
-                is_whitelist_executable: true,
-                block_reason: None,
+                requires_confirmation,
+                requires_non_tx: false,
+                risk_reason: risk_reason.clone(),
             });
             step_index += 1;
         }
     }
 
-    // 2. Alter existing columns (1.0 PlanOnlyHighRisk)
+    // 2. Alter existing columns (tiered risk: comment/default -> Low, nullability/charset -> Medium, type/rename -> High)
     for col in &draft.alter_columns {
         validate_sql_identifier(&col.original_name, "column")?;
         validate_sql_identifier(&col.new_name, "column")?;
@@ -95,38 +105,31 @@ pub fn build_single_table_ddl_plan(
 
         if col.is_generated_column {
             uncovered_warnings.push(format!(
-                "列 `{}` 为生成列（GENERATED），在线修改可能被数据库拒绝或丢失生成表达式，请先在 SQL 标签人工核对。",
+                "列 `{}` 为生成列（GENERATED），在线修改可能被数据库拒绝或丢失生成表达式，请仔细核对后再确认执行。",
                 col.original_name
             ));
         }
 
+        let (risk, requires_confirmation, risk_reason) = classify_alter_column_risk(col);
         let sql_list = emit_alter_column_sql(draft, col)?;
         for sql in sql_list {
-            let summary = if col.original_name != col.new_name {
-                format!(
-                    "改名并修改列 {} → {} ({})",
-                    col.original_name, col.new_name, data_type
-                )
-            } else {
-                format!("修改列 {} ({})", col.original_name, data_type)
-            };
+            let summary = summarize_alter_column(col, data_type);
             steps.push(DdlPlanStep {
                 step_index,
                 target_kind: DdlStepTargetKind::AlterColumn,
                 target_name: col.original_name.clone(),
                 summary,
                 sql,
-                risk_level: SchemaRiskLevel::High,
-                is_whitelist_executable: false,
-                block_reason: Some(
-                    "1.0 修改或重命名已有列属于高风险变更，请核对后通过 SQL 标签执行。".to_owned(),
-                ),
+                risk_level: risk,
+                requires_confirmation,
+                requires_non_tx: false,
+                risk_reason: risk_reason.clone(),
             });
             step_index += 1;
         }
     }
 
-    // 3. Drop columns (1.0 PlanOnlyHighRisk)
+    // 3. Drop columns (High risk, requires explicit confirmation)
     for col_name in &draft.drop_columns {
         validate_sql_identifier(col_name, "column")?;
         let sql = emit_drop_column_sql(draft, col_name);
@@ -137,15 +140,16 @@ pub fn build_single_table_ddl_plan(
             summary: format!("删除列 {col_name}"),
             sql,
             risk_level: SchemaRiskLevel::High,
-            is_whitelist_executable: false,
-            block_reason: Some(
-                "1.0 删除列属于不可逆高风险变更，请核对后通过 SQL 标签执行。".to_owned(),
+            requires_confirmation: true,
+            requires_non_tx: false,
+            risk_reason: Some(
+                "删除列属于不可逆高风险变更，列内数据将被永久移除，请核对后确认执行。".to_owned(),
             ),
         });
         step_index += 1;
     }
 
-    // 4. Add indexes (Regular/Unique B-Tree without CONCURRENTLY -> 1.0 whitelist; others -> PlanOnly)
+    // 4. Add indexes (Regular B-Tree -> Low; Unique / advanced / CONCURRENTLY -> Medium confirm required)
     for idx in &draft.add_indexes {
         validate_sql_identifier(&idx.name, "index")?;
         if idx.key_parts.is_empty() {
@@ -164,31 +168,41 @@ pub fn build_single_table_ddl_plan(
 
         let method_upper = idx.method.trim().to_ascii_uppercase();
         let is_standard_method = method_upper.is_empty() || method_upper == "BTREE";
-        let is_standard_kind = matches!(idx.kind, IndexKind::Regular | IndexKind::Unique);
-        let whitelist_ok = is_standard_kind && is_standard_method && !idx.concurrently;
+        let is_standard_kind = matches!(idx.kind, IndexKind::Regular);
+        let is_low_risk = is_standard_kind && is_standard_method && !idx.concurrently;
+        let requires_non_tx = draft.dialect == Dialect::Postgres17 && idx.concurrently;
 
-        let risk = if idx.kind == IndexKind::Unique || !whitelist_ok {
-            SchemaRiskLevel::Medium
-        } else {
-            SchemaRiskLevel::Low
-        };
-        let block_reason = if whitelist_ok {
-            None
-        } else if idx.concurrently {
-            Some("CONCURRENTLY 索引构建不能在事务内执行，请发送到 SQL 标签执行。".to_owned())
-        } else {
-            Some(
-                "非常规索引类型或算法（如 FULLTEXT / SPATIAL / GIN / GiST）需通过 SQL 标签执行。"
-                    .to_owned(),
-            )
-        };
-
-        if !whitelist_ok {
+        let (risk, requires_confirmation, risk_reason) = if is_low_risk {
+            (SchemaRiskLevel::Low, false, None)
+        } else if requires_non_tx {
             uncovered_warnings.push(format!(
-                "索引 {} 属于高级/并发索引，已降级为 PlanOnly 预览。",
+                "索引 {} 使用 CONCURRENTLY：将在事务外独立构建，若失败可能遗留 INVALID 索引。",
                 idx.name
             ));
-        }
+            (
+                SchemaRiskLevel::Medium,
+                true,
+                Some(
+                    "CONCURRENTLY 索引将在事务外独立执行，构建失败不会自动回滚且可能遗留 INVALID 索引。"
+                        .to_owned(),
+                ),
+            )
+        } else if idx.kind == IndexKind::Unique {
+            (
+                SchemaRiskLevel::Medium,
+                true,
+                Some("新增唯一索引会校验存量数据唯一性，存在重复值时将执行失败。".to_owned()),
+            )
+        } else {
+            (
+                SchemaRiskLevel::Medium,
+                true,
+                Some(
+                    "非常规索引类型或算法（如 FULLTEXT / SPATIAL / GIN / GiST）可能消耗较多构建时间与锁资源。"
+                        .to_owned(),
+                ),
+            )
+        };
 
         let sql_list = emit_add_index_sql(draft, idx)?;
         for (sub_idx, sql) in sql_list.into_iter().enumerate() {
@@ -204,14 +218,15 @@ pub fn build_single_table_ddl_plan(
                 summary,
                 sql,
                 risk_level: risk,
-                is_whitelist_executable: whitelist_ok,
-                block_reason: block_reason.clone(),
+                requires_confirmation,
+                requires_non_tx: sub_idx == 0 && requires_non_tx,
+                risk_reason: risk_reason.clone(),
             });
             step_index += 1;
         }
     }
 
-    // 5. Drop indexes (1.0 PlanOnlyHighRisk)
+    // 5. Drop indexes (High risk, requires explicit confirmation)
     for idx_name in &draft.drop_indexes {
         validate_sql_identifier(idx_name, "index")?;
         let sql = emit_drop_index_sql(draft, idx_name);
@@ -222,9 +237,10 @@ pub fn build_single_table_ddl_plan(
             summary: format!("删除索引 {idx_name}"),
             sql,
             risk_level: SchemaRiskLevel::High,
-            is_whitelist_executable: false,
-            block_reason: Some(
-                "1.0 删除索引可能影响查询性能或唯一约束，请核对后通过 SQL 标签执行。".to_owned(),
+            requires_confirmation: true,
+            requires_non_tx: false,
+            risk_reason: Some(
+                "删除索引可能影响查询性能或移除唯一约束，请核对后确认执行。".to_owned(),
             ),
         });
         step_index += 1;
@@ -239,6 +255,7 @@ pub fn build_single_table_ddl_plan(
             .filter(|s| !s.is_empty() && *s != draft.target.object_name)
     {
         validate_sql_identifier(new_name, "table")?;
+        post_apply_target.object_name = new_name.to_owned();
         let sql = emit_rename_table_sql(draft, new_name);
         steps.push(DdlPlanStep {
             step_index,
@@ -247,10 +264,10 @@ pub fn build_single_table_ddl_plan(
             summary: format!("重命名表 {} → {new_name}", draft.target.object_name),
             sql,
             risk_level: SchemaRiskLevel::High,
-            is_whitelist_executable: false,
-            block_reason: Some(
-                "1.0 重命名表属于高风险变更（可能影响视图、外键或应用引用），请核对后通过 SQL 标签执行。"
-                    .to_owned(),
+            requires_confirmation: true,
+            requires_non_tx: false,
+            risk_reason: Some(
+                "重命名表可能影响视图、外键或应用查询引用，请核对后确认执行。".to_owned(),
             ),
         });
     }
@@ -274,18 +291,23 @@ pub fn build_single_table_ddl_plan(
 
     let eligibility = if safety_profile == SafetyProfile::ReadOnlyGuard {
         DdlExecutionEligibility::BlockedByPolicy
-    } else if steps.iter().all(|s| s.is_whitelist_executable) {
-        DdlExecutionEligibility::ExecutableWhitelist
+    } else if steps.iter().any(|s| s.requires_confirmation) {
+        DdlExecutionEligibility::ConfirmRequired
     } else {
-        DdlExecutionEligibility::PlanOnlyHighRisk
+        DdlExecutionEligibility::DirectLowRisk
     };
 
+    let has_non_tx_step = steps.iter().any(|s| s.requires_non_tx);
     let transaction_notice = match draft.dialect {
         Dialect::MySql84 => {
             "MySQL DDL 会隐式提交且无法回滚，执行前请仔细核对目标环境与表名。".to_owned()
         }
+        Dialect::Postgres17 if has_non_tx_step => {
+            "包含 CONCURRENTLY 索引构建：常规步骤在短事务内提交，CONCURRENTLY 步骤将在事务外独立执行，失败不会回滚且可能遗留 INVALID 索引。"
+                .to_owned()
+        }
         Dialect::Postgres17 => {
-            "PostgreSQL 常规 DDL 在独立短事务内执行，遇错自动回滚（CONCURRENTLY 除外）。".to_owned()
+            "PostgreSQL 常规 DDL 在独立短事务内执行，遇错自动回滚。".to_owned()
         }
     };
 
@@ -304,6 +326,7 @@ pub fn build_single_table_ddl_plan(
     Ok(SingleTableDdlPlan {
         plan_id: format!("plan_{}", ulid::Ulid::new()),
         target: draft.target.clone(),
+        post_apply_target,
         dialect: draft.dialect,
         base_snapshot_revision: draft.base_snapshot_revision,
         base_schema_digest: draft.base_schema_digest.clone(),
@@ -314,6 +337,66 @@ pub fn build_single_table_ddl_plan(
         combined_sql,
         uncovered_warnings,
     })
+}
+
+fn classify_alter_column_risk(col: &DraftAlterColumn) -> (SchemaRiskLevel, bool, Option<String>) {
+    if col.is_generated_column {
+        return (
+            SchemaRiskLevel::High,
+            true,
+            Some(
+                "生成列（GENERATED）的在线修改可能被服务端拒绝或丢失表达式，请核对后确认执行。"
+                    .to_owned(),
+            ),
+        );
+    }
+    if col.original_name != col.new_name || col.data_type_changed {
+        return (
+            SchemaRiskLevel::High,
+            true,
+            Some(
+                "修改列类型或重命名已有列可能导致数据截断、锁表或影响应用引用，请核对后确认执行。"
+                    .to_owned(),
+            ),
+        );
+    }
+    if col.nullable_changed || col.charset_or_collation_changed {
+        return (
+            SchemaRiskLevel::Medium,
+            true,
+            Some(
+                "修改列可空性或字符集/排序规则可能校验存量数据或触发锁表，请核对后确认执行。"
+                    .to_owned(),
+            ),
+        );
+    }
+    (SchemaRiskLevel::Low, false, None)
+}
+
+fn summarize_alter_column(col: &DraftAlterColumn, data_type: &str) -> String {
+    if col.original_name != col.new_name {
+        return format!(
+            "改名并修改列 {} → {} ({})",
+            col.original_name, col.new_name, data_type
+        );
+    }
+    if !col.data_type_changed
+        && !col.nullable_changed
+        && !col.charset_or_collation_changed
+        && col.default_changed
+        && !col.comment_changed
+    {
+        return format!("修改列 {} 默认值", col.original_name);
+    }
+    if !col.data_type_changed
+        && !col.nullable_changed
+        && !col.charset_or_collation_changed
+        && !col.default_changed
+        && col.comment_changed
+    {
+        return format!("修改列 {} 注释", col.original_name);
+    }
+    format!("修改列 {} ({})", col.original_name, data_type)
 }
 
 fn quote_mysql(ident: &str) -> String {
@@ -346,17 +429,59 @@ fn qualified_table(draft: &TableSchemaDraft) -> String {
     }
 }
 
-fn format_default_clause(dialect: Dialect, def: &ColumnDefaultKind) -> String {
+/// Returns `true` only for numeric or boolean column types whose SQL literal defaults
+/// should remain unquoted (e.g. `int`, `decimal(20,6)`, `boolean`, `bigint unsigned`).
+fn is_numeric_or_bool_type(data_type: &str) -> bool {
+    let trimmed = data_type.trim();
+    let base = trimmed
+        .split(|c: char| c == '(' || c.is_whitespace())
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "tinyint"
+            | "smallint"
+            | "mediumint"
+            | "int"
+            | "integer"
+            | "bigint"
+            | "int2"
+            | "int4"
+            | "int8"
+            | "decimal"
+            | "dec"
+            | "numeric"
+            | "fixed"
+            | "float"
+            | "float4"
+            | "float8"
+            | "double"
+            | "real"
+            | "serial"
+            | "smallserial"
+            | "bigserial"
+            | "bit"
+            | "year"
+            | "money"
+            | "bool"
+            | "boolean"
+    )
+}
+
+fn format_default_clause(dialect: Dialect, data_type: &str, def: &ColumnDefaultKind) -> String {
     match def {
         ColumnDefaultKind::None => String::new(),
         ColumnDefaultKind::Null => " DEFAULT NULL".to_owned(),
         ColumnDefaultKind::Literal(val) => {
             let trimmed = val.trim();
-            if (trimmed.starts_with('\'') && trimmed.ends_with('\''))
-                || trimmed.eq_ignore_ascii_case("true")
-                || trimmed.eq_ignore_ascii_case("false")
-                || trimmed.parse::<f64>().is_ok()
-            {
+            let already_quoted =
+                trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'');
+            let unquoted_numeric_or_bool = is_numeric_or_bool_type(data_type)
+                && (trimmed.eq_ignore_ascii_case("true")
+                    || trimmed.eq_ignore_ascii_case("false")
+                    || trimmed.parse::<f64>().is_ok());
+            if already_quoted || unquoted_numeric_or_bool {
                 format!(" DEFAULT {trimmed}")
             } else {
                 format!(" DEFAULT {}", quote_sql_string(val))
@@ -404,7 +529,11 @@ fn emit_add_column_sql(
             if col.auto_increment_or_identity {
                 sql.push_str(" AUTO_INCREMENT");
             } else {
-                sql.push_str(&format_default_clause(Dialect::MySql84, &col.default_value));
+                sql.push_str(&format_default_clause(
+                    Dialect::MySql84,
+                    data_type,
+                    &col.default_value,
+                ));
             }
             if let Some(comment) = col.comment.as_deref().filter(|c| !c.is_empty()) {
                 sql.push_str(&format!(" COMMENT {}", quote_sql_string(comment)));
@@ -436,6 +565,7 @@ fn emit_add_column_sql(
             if !col.auto_increment_or_identity {
                 sql.push_str(&format_default_clause(
                     Dialect::Postgres17,
+                    data_type,
                     &col.default_value,
                 ));
             }
@@ -460,6 +590,35 @@ fn emit_alter_column_sql(
     let data_type = col.data_type.trim();
     match draft.dialect {
         Dialect::MySql84 => {
+            let is_only_simple_default_change = col.original_name == col.new_name
+                && !col.data_type_changed
+                && !col.nullable_changed
+                && !col.comment_changed
+                && !col.charset_or_collation_changed
+                && col.default_changed
+                && !col.preserve_auto_increment
+                && !col.is_generated_column
+                && matches!(
+                    col.default_value,
+                    ColumnDefaultKind::None
+                        | ColumnDefaultKind::Null
+                        | ColumnDefaultKind::Literal(_)
+                );
+            if is_only_simple_default_change {
+                let col_q = quote_mysql(&col.original_name);
+                let sql = match &col.default_value {
+                    ColumnDefaultKind::None => {
+                        format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} DROP DEFAULT")
+                    }
+                    def => {
+                        let clause = format_default_clause(Dialect::MySql84, data_type, def);
+                        let expr = clause.trim_start_matches(" DEFAULT ");
+                        format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} SET DEFAULT {expr}")
+                    }
+                };
+                return Ok(vec![sql]);
+            }
+
             let mut sql = if col.original_name != col.new_name {
                 format!(
                     "ALTER TABLE {tbl} CHANGE COLUMN {} {} {data_type}",
@@ -482,7 +641,11 @@ fn emit_alter_column_sql(
             if col.preserve_auto_increment {
                 sql.push_str(" AUTO_INCREMENT");
             } else {
-                sql.push_str(&format_default_clause(Dialect::MySql84, &col.default_value));
+                sql.push_str(&format_default_clause(
+                    Dialect::MySql84,
+                    data_type,
+                    &col.default_value,
+                ));
             }
             if let Some(on_upd) = col
                 .preserve_on_update
@@ -507,7 +670,7 @@ fn emit_alter_column_sql(
                     quote_pg(&col.new_name)
                 ));
             }
-            if col.data_type_changed {
+            if col.data_type_changed || col.charset_or_collation_changed {
                 let mut type_sql = format!(
                     "ALTER TABLE {tbl} ALTER COLUMN {} TYPE {data_type}",
                     quote_pg(active_name)
@@ -537,7 +700,7 @@ fn emit_alter_column_sql(
                         ));
                     }
                     def => {
-                        let clause = format_default_clause(Dialect::Postgres17, def);
+                        let clause = format_default_clause(Dialect::Postgres17, data_type, def);
                         let expr = clause.trim_start_matches(" DEFAULT ");
                         out.push(format!(
                             "ALTER TABLE {tbl} ALTER COLUMN {} SET DEFAULT {expr}",
@@ -732,8 +895,9 @@ fn append_table_property_steps(
             summary,
             sql,
             risk_level: SchemaRiskLevel::Low,
-            is_whitelist_executable: true,
-            block_reason: None,
+            requires_confirmation: false,
+            requires_non_tx: false,
+            risk_reason: None,
         });
         *step_index += 1;
     }
@@ -787,9 +951,10 @@ fn append_table_property_steps(
                 summary: format!("转换表与已有列字符集 ({cs_name})"),
                 sql,
                 risk_level: SchemaRiskLevel::High,
-                is_whitelist_executable: false,
-                block_reason: Some(
-                    "CONVERT TO CHARACTER SET 属于全表重建高风险变更，请核对后通过 SQL 标签执行。"
+                requires_confirmation: true,
+                requires_non_tx: false,
+                risk_reason: Some(
+                    "CONVERT TO CHARACTER SET 会重建全表并转换已有字符串列数据，请核对后确认执行。"
                         .to_owned(),
                 ),
             });
@@ -815,8 +980,9 @@ fn append_table_property_steps(
                 summary: format!("修改表默认字符集与排序规则 ({label})"),
                 sql: format!("ALTER TABLE {tbl} {}", clauses.join(" ")),
                 risk_level: SchemaRiskLevel::Low,
-                is_whitelist_executable: true,
-                block_reason: None,
+                requires_confirmation: false,
+                requires_non_tx: false,
+                risk_reason: None,
             });
             *step_index += 1;
         }
@@ -836,10 +1002,10 @@ fn append_table_property_steps(
             summary: format!("修改表存储引擎 ({engine})"),
             sql: format!("ALTER TABLE {tbl} ENGINE = {engine}"),
             risk_level: SchemaRiskLevel::High,
-            is_whitelist_executable: false,
-            block_reason: Some(
-                "修改存储引擎会重建全表并可能改变事务/外键语义，请核对后通过 SQL 标签执行。"
-                    .to_owned(),
+            requires_confirmation: true,
+            requires_non_tx: false,
+            risk_reason: Some(
+                "修改存储引擎会重建全表并可能改变事务/外键语义，请核对后确认执行。".to_owned(),
             ),
         });
         *step_index += 1;
@@ -859,10 +1025,9 @@ fn append_table_property_steps(
             summary: format!("修改表行格式 ({rf})"),
             sql: format!("ALTER TABLE {tbl} ROW_FORMAT = {rf}"),
             risk_level: SchemaRiskLevel::High,
-            is_whitelist_executable: false,
-            block_reason: Some(
-                "修改行格式可能触发全表重建，请核对后通过 SQL 标签执行。".to_owned(),
-            ),
+            requires_confirmation: true,
+            requires_non_tx: false,
+            risk_reason: Some("修改行格式可能触发全表重建，请核对后确认执行。".to_owned()),
         });
         *step_index += 1;
     }
@@ -875,8 +1040,9 @@ fn append_table_property_steps(
             summary: format!("设置表 AUTO_INCREMENT = {next_auto_inc}"),
             sql: format!("ALTER TABLE {tbl} AUTO_INCREMENT = {next_auto_inc}"),
             risk_level: SchemaRiskLevel::Low,
-            is_whitelist_executable: true,
-            block_reason: None,
+            requires_confirmation: false,
+            requires_non_tx: false,
+            risk_reason: None,
         });
         *step_index += 1;
     }

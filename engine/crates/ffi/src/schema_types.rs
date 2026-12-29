@@ -199,6 +199,7 @@ pub struct FfiDraftAlterColumn {
     pub nullable_changed: bool,
     pub default_changed: bool,
     pub comment_changed: bool,
+    pub charset_or_collation_changed: bool,
     pub preserve_auto_increment: bool,
     pub preserve_on_update: Option<String>,
     pub is_generated_column: bool,
@@ -257,8 +258,8 @@ pub enum FfiSchemaRiskLevel {
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum FfiDdlExecutionEligibility {
-    ExecutableWhitelist,
-    PlanOnlyHighRisk,
+    DirectLowRisk,
+    ConfirmRequired,
     BlockedByPolicy,
 }
 
@@ -280,14 +281,16 @@ pub struct FfiDdlPlanStep {
     pub summary: String,
     pub sql: String,
     pub risk_level: FfiSchemaRiskLevel,
-    pub is_whitelist_executable: bool,
-    pub block_reason: Option<String>,
+    pub requires_confirmation: bool,
+    pub requires_non_tx: bool,
+    pub risk_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiSingleTableDdlPlan {
     pub plan_id: String,
     pub target: FfiObjectIdentity,
+    pub post_apply_target: FfiObjectIdentity,
     pub dialect: FfiDialect,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
@@ -623,6 +626,7 @@ impl From<FfiDraftAlterColumn> for DraftAlterColumn {
             nullable_changed: v.nullable_changed,
             default_changed: v.default_changed,
             comment_changed: v.comment_changed,
+            charset_or_collation_changed: v.charset_or_collation_changed,
             preserve_auto_increment: v.preserve_auto_increment,
             preserve_on_update: v.preserve_on_update,
             is_generated_column: v.is_generated_column,
@@ -699,8 +703,8 @@ impl From<SchemaRiskLevel> for FfiSchemaRiskLevel {
 impl From<DdlExecutionEligibility> for FfiDdlExecutionEligibility {
     fn from(v: DdlExecutionEligibility) -> Self {
         match v {
-            DdlExecutionEligibility::ExecutableWhitelist => Self::ExecutableWhitelist,
-            DdlExecutionEligibility::PlanOnlyHighRisk => Self::PlanOnlyHighRisk,
+            DdlExecutionEligibility::DirectLowRisk => Self::DirectLowRisk,
+            DdlExecutionEligibility::ConfirmRequired => Self::ConfirmRequired,
             DdlExecutionEligibility::BlockedByPolicy => Self::BlockedByPolicy,
         }
     }
@@ -728,8 +732,9 @@ impl From<DdlPlanStep> for FfiDdlPlanStep {
             summary: v.summary,
             sql: v.sql,
             risk_level: v.risk_level.into(),
-            is_whitelist_executable: v.is_whitelist_executable,
-            block_reason: v.block_reason,
+            requires_confirmation: v.requires_confirmation,
+            requires_non_tx: v.requires_non_tx,
+            risk_reason: v.risk_reason,
         }
     }
 }
@@ -739,6 +744,7 @@ impl From<SingleTableDdlPlan> for FfiSingleTableDdlPlan {
         Self {
             plan_id: v.plan_id,
             target: v.target.into(),
+            post_apply_target: v.post_apply_target.into(),
             dialect: v.dialect.into(),
             base_snapshot_revision: v.base_snapshot_revision,
             base_schema_digest: v.base_schema_digest,

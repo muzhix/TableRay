@@ -162,6 +162,8 @@ pub struct WriteApproval {
     pub expected_config_revision: u64,
     pub protected_confirmation_text: Option<String>,
     pub acknowledged_db_verifications: Vec<String>,
+    #[serde(default)]
+    pub risk_confirmed: bool,
 }
 
 /// Conflict classification returned by ADR-0001 whole-row verification.

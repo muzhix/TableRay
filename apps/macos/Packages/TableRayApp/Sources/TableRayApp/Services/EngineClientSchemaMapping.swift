@@ -144,7 +144,7 @@ extension EngineSchemaBridgeMapper {
             baseSchemaDigest: snapshot.schemaDigest,
             alterTable: draft.alterTable.flatMap { $0.isEmpty ? nil : toFfiAlterTable($0) },
             addColumns: draft.addColumns.map(toFfiAddColumn),
-            alterColumns: draft.alterColumns.map(toFfiAlterColumn),
+            alterColumns: draft.alterColumns.map { toFfiAlterColumn($0, tableMeta: snapshot.tableMeta) },
             dropColumns: draft.dropColumns,
             addIndexes: draft.addIndexes.map(toFfiAddIndex),
             dropIndexes: draft.dropIndexes
@@ -179,20 +179,30 @@ extension EngineSchemaBridgeMapper {
         )
     }
 
-    private static func toFfiAlterColumn(_ col: AppDraftAlterColumn) -> FfiDraftAlterColumn {
-        FfiDraftAlterColumn(
+    private static func toFfiAlterColumn(
+        _ col: AppDraftAlterColumn,
+        tableMeta: AppDialectTableMeta
+    ) -> FfiDraftAlterColumn {
+        let omitInheritedMySqlCharset = !col.charsetOrCollationChanged
+            && SchemaCharsetCatalog.isColumnCharsetInherited(
+                colCharset: col.charset,
+                colCollation: col.collation,
+                tableMeta: tableMeta
+            )
+        return FfiDraftAlterColumn(
             originalName: col.originalName,
             newName: col.newName,
             dataType: col.dataType,
             nullable: col.nullable,
             defaultValue: toFfiDefault(col.defaultValue),
-            charset: col.charset,
-            collation: col.collation,
+            charset: omitInheritedMySqlCharset ? nil : col.charset,
+            collation: omitInheritedMySqlCharset ? nil : col.collation,
             comment: col.comment,
             dataTypeChanged: col.dataTypeChanged,
             nullableChanged: col.nullableChanged,
             defaultChanged: col.defaultChanged,
             commentChanged: col.commentChanged,
+            charsetOrCollationChanged: col.charsetOrCollationChanged,
             preserveAutoIncrement: col.preserveAutoIncrement,
             preserveOnUpdate: col.preserveOnUpdate,
             isGeneratedColumn: col.isGeneratedColumn
@@ -247,6 +257,7 @@ extension EngineSchemaBridgeMapper {
         AppSingleTableDdlPlan(
             planId: plan.planId,
             target: EngineM2BridgeMapper.fromFfiObjectIdentity(plan.target),
+            postApplyTarget: EngineM2BridgeMapper.fromFfiObjectIdentity(plan.postApplyTarget),
             dialect: EngineBridgeMapper.fromFfiDialect(plan.dialect),
             baseSnapshotRevision: plan.baseSnapshotRevision,
             baseSchemaDigest: plan.baseSchemaDigest,
@@ -261,8 +272,8 @@ extension EngineSchemaBridgeMapper {
 
     private static func fromFfiEligibility(_ val: FfiDdlExecutionEligibility) -> AppDdlExecutionEligibility {
         switch val {
-        case .executableWhitelist: .executableAllowed
-        case .planOnlyHighRisk: .planOnlyHighRisk
+        case .directLowRisk: .directLowRisk
+        case .confirmRequired: .confirmRequired
         case .blockedByPolicy: .blockedByPolicy
         }
     }
@@ -294,8 +305,9 @@ extension EngineSchemaBridgeMapper {
             summary: step.summary,
             sql: step.sql,
             riskLevel: fromFfiRisk(step.riskLevel),
-            isAllowedExecutable: step.isWhitelistExecutable,
-            blockReason: step.blockReason
+            requiresConfirmation: step.requiresConfirmation,
+            requiresNonTx: step.requiresNonTx,
+            riskReason: step.riskReason
         )
     }
 

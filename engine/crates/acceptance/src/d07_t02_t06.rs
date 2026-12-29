@@ -555,6 +555,7 @@ async fn run_dialect_d07(dialect: Dialect, upstream_port: u16) -> Result<(), Str
                 expected_config_revision: profile.config_revision,
                 protected_confirmation_text: None,
                 acknowledged_db_verifications: vec![db_verif_id.clone()],
+                risk_confirmed: false,
             },
             pw(),
         )
@@ -619,6 +620,7 @@ fn default_approval(profile: &ConnectionProfile) -> WriteApproval {
         expected_config_revision: profile.config_revision,
         protected_confirmation_text: None,
         acknowledged_db_verifications: Vec::new(),
+        risk_confirmed: false,
     }
 }
 

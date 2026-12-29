@@ -2998,20 +2998,22 @@ public struct FfiDdlPlanStep {
     public let summary: String
     public let sql: String
     public let riskLevel: FfiSchemaRiskLevel
-    public let isWhitelistExecutable: Bool
-    public let blockReason: String?
+    public let requiresConfirmation: Bool
+    public let requiresNonTx: Bool
+    public let riskReason: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(stepIndex: UInt32, targetKind: FfiDdlStepTargetKind, targetName: String, summary: String, sql: String, riskLevel: FfiSchemaRiskLevel, isWhitelistExecutable: Bool, blockReason: String?) {
+    public init(stepIndex: UInt32, targetKind: FfiDdlStepTargetKind, targetName: String, summary: String, sql: String, riskLevel: FfiSchemaRiskLevel, requiresConfirmation: Bool, requiresNonTx: Bool, riskReason: String?) {
         self.stepIndex = stepIndex
         self.targetKind = targetKind
         self.targetName = targetName
         self.summary = summary
         self.sql = sql
         self.riskLevel = riskLevel
-        self.isWhitelistExecutable = isWhitelistExecutable
-        self.blockReason = blockReason
+        self.requiresConfirmation = requiresConfirmation
+        self.requiresNonTx = requiresNonTx
+        self.riskReason = riskReason
     }
 }
 
@@ -3037,10 +3039,13 @@ extension FfiDdlPlanStep: Equatable, Hashable {
         if lhs.riskLevel != rhs.riskLevel {
             return false
         }
-        if lhs.isWhitelistExecutable != rhs.isWhitelistExecutable {
+        if lhs.requiresConfirmation != rhs.requiresConfirmation {
             return false
         }
-        if lhs.blockReason != rhs.blockReason {
+        if lhs.requiresNonTx != rhs.requiresNonTx {
+            return false
+        }
+        if lhs.riskReason != rhs.riskReason {
             return false
         }
         return true
@@ -3053,8 +3058,9 @@ extension FfiDdlPlanStep: Equatable, Hashable {
         hasher.combine(summary)
         hasher.combine(sql)
         hasher.combine(riskLevel)
-        hasher.combine(isWhitelistExecutable)
-        hasher.combine(blockReason)
+        hasher.combine(requiresConfirmation)
+        hasher.combine(requiresNonTx)
+        hasher.combine(riskReason)
     }
 }
 
@@ -3072,8 +3078,9 @@ public struct FfiConverterTypeFfiDdlPlanStep: FfiConverterRustBuffer {
                 summary: FfiConverterString.read(from: &buf), 
                 sql: FfiConverterString.read(from: &buf), 
                 riskLevel: FfiConverterTypeFfiSchemaRiskLevel.read(from: &buf), 
-                isWhitelistExecutable: FfiConverterBool.read(from: &buf), 
-                blockReason: FfiConverterOptionString.read(from: &buf)
+                requiresConfirmation: FfiConverterBool.read(from: &buf), 
+                requiresNonTx: FfiConverterBool.read(from: &buf), 
+                riskReason: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -3084,8 +3091,9 @@ public struct FfiConverterTypeFfiDdlPlanStep: FfiConverterRustBuffer {
         FfiConverterString.write(value.summary, into: &buf)
         FfiConverterString.write(value.sql, into: &buf)
         FfiConverterTypeFfiSchemaRiskLevel.write(value.riskLevel, into: &buf)
-        FfiConverterBool.write(value.isWhitelistExecutable, into: &buf)
-        FfiConverterOptionString.write(value.blockReason, into: &buf)
+        FfiConverterBool.write(value.requiresConfirmation, into: &buf)
+        FfiConverterBool.write(value.requiresNonTx, into: &buf)
+        FfiConverterOptionString.write(value.riskReason, into: &buf)
     }
 }
 
@@ -3338,13 +3346,14 @@ public struct FfiDraftAlterColumn {
     public let nullableChanged: Bool
     public let defaultChanged: Bool
     public let commentChanged: Bool
+    public let charsetOrCollationChanged: Bool
     public let preserveAutoIncrement: Bool
     public let preserveOnUpdate: String?
     public let isGeneratedColumn: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(originalName: String, newName: String, dataType: String, nullable: Bool, defaultValue: FfiColumnDefaultKind, charset: String?, collation: String?, comment: String?, dataTypeChanged: Bool, nullableChanged: Bool, defaultChanged: Bool, commentChanged: Bool, preserveAutoIncrement: Bool, preserveOnUpdate: String?, isGeneratedColumn: Bool) {
+    public init(originalName: String, newName: String, dataType: String, nullable: Bool, defaultValue: FfiColumnDefaultKind, charset: String?, collation: String?, comment: String?, dataTypeChanged: Bool, nullableChanged: Bool, defaultChanged: Bool, commentChanged: Bool, charsetOrCollationChanged: Bool, preserveAutoIncrement: Bool, preserveOnUpdate: String?, isGeneratedColumn: Bool) {
         self.originalName = originalName
         self.newName = newName
         self.dataType = dataType
@@ -3357,6 +3366,7 @@ public struct FfiDraftAlterColumn {
         self.nullableChanged = nullableChanged
         self.defaultChanged = defaultChanged
         self.commentChanged = commentChanged
+        self.charsetOrCollationChanged = charsetOrCollationChanged
         self.preserveAutoIncrement = preserveAutoIncrement
         self.preserveOnUpdate = preserveOnUpdate
         self.isGeneratedColumn = isGeneratedColumn
@@ -3403,6 +3413,9 @@ extension FfiDraftAlterColumn: Equatable, Hashable {
         if lhs.commentChanged != rhs.commentChanged {
             return false
         }
+        if lhs.charsetOrCollationChanged != rhs.charsetOrCollationChanged {
+            return false
+        }
         if lhs.preserveAutoIncrement != rhs.preserveAutoIncrement {
             return false
         }
@@ -3428,6 +3441,7 @@ extension FfiDraftAlterColumn: Equatable, Hashable {
         hasher.combine(nullableChanged)
         hasher.combine(defaultChanged)
         hasher.combine(commentChanged)
+        hasher.combine(charsetOrCollationChanged)
         hasher.combine(preserveAutoIncrement)
         hasher.combine(preserveOnUpdate)
         hasher.combine(isGeneratedColumn)
@@ -3454,6 +3468,7 @@ public struct FfiConverterTypeFfiDraftAlterColumn: FfiConverterRustBuffer {
                 nullableChanged: FfiConverterBool.read(from: &buf), 
                 defaultChanged: FfiConverterBool.read(from: &buf), 
                 commentChanged: FfiConverterBool.read(from: &buf), 
+                charsetOrCollationChanged: FfiConverterBool.read(from: &buf), 
                 preserveAutoIncrement: FfiConverterBool.read(from: &buf), 
                 preserveOnUpdate: FfiConverterOptionString.read(from: &buf), 
                 isGeneratedColumn: FfiConverterBool.read(from: &buf)
@@ -3473,6 +3488,7 @@ public struct FfiConverterTypeFfiDraftAlterColumn: FfiConverterRustBuffer {
         FfiConverterBool.write(value.nullableChanged, into: &buf)
         FfiConverterBool.write(value.defaultChanged, into: &buf)
         FfiConverterBool.write(value.commentChanged, into: &buf)
+        FfiConverterBool.write(value.charsetOrCollationChanged, into: &buf)
         FfiConverterBool.write(value.preserveAutoIncrement, into: &buf)
         FfiConverterOptionString.write(value.preserveOnUpdate, into: &buf)
         FfiConverterBool.write(value.isGeneratedColumn, into: &buf)
@@ -7206,6 +7222,7 @@ public func FfiConverterTypeFfiSessionStatusSnapshot_lower(_ value: FfiSessionSt
 public struct FfiSingleTableDdlPlan {
     public let planId: String
     public let target: FfiObjectIdentity
+    public let postApplyTarget: FfiObjectIdentity
     public let dialect: FfiDialect
     public let baseSnapshotRevision: UInt64
     public let baseSchemaDigest: String
@@ -7218,9 +7235,10 @@ public struct FfiSingleTableDdlPlan {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(planId: String, target: FfiObjectIdentity, dialect: FfiDialect, baseSnapshotRevision: UInt64, baseSchemaDigest: String, eligibility: FfiDdlExecutionEligibility, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, steps: [FfiDdlPlanStep], combinedSql: String, uncoveredWarnings: [String]) {
+    public init(planId: String, target: FfiObjectIdentity, postApplyTarget: FfiObjectIdentity, dialect: FfiDialect, baseSnapshotRevision: UInt64, baseSchemaDigest: String, eligibility: FfiDdlExecutionEligibility, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, steps: [FfiDdlPlanStep], combinedSql: String, uncoveredWarnings: [String]) {
         self.planId = planId
         self.target = target
+        self.postApplyTarget = postApplyTarget
         self.dialect = dialect
         self.baseSnapshotRevision = baseSnapshotRevision
         self.baseSchemaDigest = baseSchemaDigest
@@ -7241,6 +7259,9 @@ extension FfiSingleTableDdlPlan: Equatable, Hashable {
             return false
         }
         if lhs.target != rhs.target {
+            return false
+        }
+        if lhs.postApplyTarget != rhs.postApplyTarget {
             return false
         }
         if lhs.dialect != rhs.dialect {
@@ -7276,6 +7297,7 @@ extension FfiSingleTableDdlPlan: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(planId)
         hasher.combine(target)
+        hasher.combine(postApplyTarget)
         hasher.combine(dialect)
         hasher.combine(baseSnapshotRevision)
         hasher.combine(baseSchemaDigest)
@@ -7298,6 +7320,7 @@ public struct FfiConverterTypeFfiSingleTableDdlPlan: FfiConverterRustBuffer {
             try FfiSingleTableDdlPlan(
                 planId: FfiConverterString.read(from: &buf), 
                 target: FfiConverterTypeFfiObjectIdentity.read(from: &buf), 
+                postApplyTarget: FfiConverterTypeFfiObjectIdentity.read(from: &buf), 
                 dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
                 baseSnapshotRevision: FfiConverterUInt64.read(from: &buf), 
                 baseSchemaDigest: FfiConverterString.read(from: &buf), 
@@ -7313,6 +7336,7 @@ public struct FfiConverterTypeFfiSingleTableDdlPlan: FfiConverterRustBuffer {
     public static func write(_ value: FfiSingleTableDdlPlan, into buf: inout [UInt8]) {
         FfiConverterString.write(value.planId, into: &buf)
         FfiConverterTypeFfiObjectIdentity.write(value.target, into: &buf)
+        FfiConverterTypeFfiObjectIdentity.write(value.postApplyTarget, into: &buf)
         FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
         FfiConverterUInt64.write(value.baseSnapshotRevision, into: &buf)
         FfiConverterString.write(value.baseSchemaDigest, into: &buf)
@@ -8881,13 +8905,15 @@ public struct FfiWriteApproval {
     public let expectedConfigRevision: UInt64
     public let protectedConfirmationText: String?
     public let acknowledgedDbVerifications: [String]
+    public let riskConfirmed: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(expectedConfigRevision: UInt64, protectedConfirmationText: String?, acknowledgedDbVerifications: [String]) {
+    public init(expectedConfigRevision: UInt64, protectedConfirmationText: String?, acknowledgedDbVerifications: [String], riskConfirmed: Bool) {
         self.expectedConfigRevision = expectedConfigRevision
         self.protectedConfirmationText = protectedConfirmationText
         self.acknowledgedDbVerifications = acknowledgedDbVerifications
+        self.riskConfirmed = riskConfirmed
     }
 }
 
@@ -8904,6 +8930,9 @@ extension FfiWriteApproval: Equatable, Hashable {
         if lhs.acknowledgedDbVerifications != rhs.acknowledgedDbVerifications {
             return false
         }
+        if lhs.riskConfirmed != rhs.riskConfirmed {
+            return false
+        }
         return true
     }
 
@@ -8911,6 +8940,7 @@ extension FfiWriteApproval: Equatable, Hashable {
         hasher.combine(expectedConfigRevision)
         hasher.combine(protectedConfirmationText)
         hasher.combine(acknowledgedDbVerifications)
+        hasher.combine(riskConfirmed)
     }
 }
 
@@ -8924,7 +8954,8 @@ public struct FfiConverterTypeFfiWriteApproval: FfiConverterRustBuffer {
             try FfiWriteApproval(
                 expectedConfigRevision: FfiConverterUInt64.read(from: &buf), 
                 protectedConfirmationText: FfiConverterOptionString.read(from: &buf), 
-                acknowledgedDbVerifications: FfiConverterSequenceString.read(from: &buf)
+                acknowledgedDbVerifications: FfiConverterSequenceString.read(from: &buf), 
+                riskConfirmed: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -8932,6 +8963,7 @@ public struct FfiConverterTypeFfiWriteApproval: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.expectedConfigRevision, into: &buf)
         FfiConverterOptionString.write(value.protectedConfirmationText, into: &buf)
         FfiConverterSequenceString.write(value.acknowledgedDbVerifications, into: &buf)
+        FfiConverterBool.write(value.riskConfirmed, into: &buf)
     }
 }
 
@@ -9730,8 +9762,8 @@ extension FfiDdlApplyOutcome: Equatable, Hashable {}
 
 public enum FfiDdlExecutionEligibility {
     
-    case executableWhitelist
-    case planOnlyHighRisk
+    case directLowRisk
+    case confirmRequired
     case blockedByPolicy
 }
 
@@ -9746,9 +9778,9 @@ public struct FfiConverterTypeFfiDdlExecutionEligibility: FfiConverterRustBuffer
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
-        case 1: return .executableWhitelist
+        case 1: return .directLowRisk
         
-        case 2: return .planOnlyHighRisk
+        case 2: return .confirmRequired
         
         case 3: return .blockedByPolicy
         
@@ -9760,11 +9792,11 @@ public struct FfiConverterTypeFfiDdlExecutionEligibility: FfiConverterRustBuffer
         switch value {
         
         
-        case .executableWhitelist:
+        case .directLowRisk:
             writeInt(&buf, Int32(1))
         
         
-        case .planOnlyHighRisk:
+        case .confirmRequired:
             writeInt(&buf, Int32(2))
         
         

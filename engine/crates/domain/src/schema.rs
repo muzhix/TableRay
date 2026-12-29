@@ -193,7 +193,7 @@ pub struct DraftAddColumn {
     pub position: ColumnPosition,
 }
 
-/// Draft specification for altering an existing column (1.0 `PlanOnlyHighRisk`).
+/// Draft specification for altering an existing column (risk-tiered in-place execution).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftAlterColumn {
     pub original_name: String,
@@ -204,11 +204,13 @@ pub struct DraftAlterColumn {
     pub charset: Option<String>,
     pub collation: Option<String>,
     pub comment: Option<String>,
-    /// Explicit per-field diff flags so PostgreSQL only emits changed clauses (fixes A6).
+    /// Explicit per-field diff flags so risk grading and PG/MySQL SQL generation are exact.
     pub data_type_changed: bool,
     pub nullable_changed: bool,
     pub default_changed: bool,
     pub comment_changed: bool,
+    #[serde(default)]
+    pub charset_or_collation_changed: bool,
     /// Preserved MySQL column attributes so `MODIFY/CHANGE COLUMN` never drops them (fixes A7).
     pub preserve_auto_increment: bool,
     pub preserve_on_update: Option<String>,
@@ -284,11 +286,11 @@ pub enum SchemaRiskLevel {
     High,
 }
 
-/// 1.0 execution eligibility classification (`blueprint.md §7.2`).
+/// Risk-tiered in-place DDL execution eligibility (`blueprint.md §7.2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DdlExecutionEligibility {
-    ExecutableWhitelist,
-    PlanOnlyHighRisk,
+    DirectLowRisk,
+    ConfirmRequired,
     BlockedByPolicy,
 }
 
@@ -312,8 +314,10 @@ pub struct DdlPlanStep {
     pub summary: String,
     pub sql: String,
     pub risk_level: SchemaRiskLevel,
-    pub is_whitelist_executable: bool,
-    pub block_reason: Option<String>,
+    pub requires_confirmation: bool,
+    #[serde(default)]
+    pub requires_non_tx: bool,
+    pub risk_reason: Option<String>,
 }
 
 /// Immutable, identity-bound single-table DDL change plan.
@@ -321,6 +325,7 @@ pub struct DdlPlanStep {
 pub struct SingleTableDdlPlan {
     pub plan_id: String,
     pub target: ObjectIdentity,
+    pub post_apply_target: ObjectIdentity,
     pub dialect: Dialect,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
