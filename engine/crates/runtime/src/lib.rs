@@ -911,6 +911,27 @@ impl CoreEngineFacade {
             .await
     }
 
+    /// Executes an entire multi-statement SQL script statement-by-statement as a `ScriptRun` task
+    /// without wrapping in an implicit transaction (`blueprint.md §5.2`, `M4-05`).
+    pub async fn execute_script_run(
+        &self,
+        session_id: u64,
+        connection_id: ConnectionId,
+        dialect: Dialect,
+        full_sql: &str,
+        row_cap: Option<u64>,
+    ) -> Result<tableray_domain::ScriptRunReport, EngineError> {
+        query::script::execute_script_run(
+            self,
+            session_id,
+            connection_id,
+            dialect,
+            full_sql,
+            row_cap,
+        )
+        .await
+    }
+
     pub async fn commit_tx(&self, session_id: u64) -> Result<TransactionState, EngineError> {
         self.sessions.commit_tx(session_id).await
     }

@@ -59,7 +59,10 @@ pub use schema::{
     SingleTableDdlPlan, TableSchemaDraft, TableSchemaSnapshot, TriggerSummary, UncoveredSchemaItem,
     compute_schema_snapshot_digest,
 };
-pub use session::{DriverDescriptor, RunEvent, RunState, SessionPurpose, TransactionState};
+pub use session::{
+    DriverDescriptor, RunEvent, RunState, ScriptFailedStatement, ScriptRunReport,
+    ScriptSkippedStatement, ScriptStatementOutcome, SessionPurpose, TransactionState,
+};
 pub use spi::{
     BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome,
     DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DriverCancelHandle, DriverSession,

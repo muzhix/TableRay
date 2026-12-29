@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Dialect, SessionGeneration};
+use crate::{Dialect, EngineError, SessionGeneration};
 
 /// Physical session isolation role per blueprint §5.1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,4 +52,51 @@ pub struct DriverDescriptor {
     pub dialect: Dialect,
     pub driver_crate: String,
     pub target_server_baseline: String,
+}
+
+/// First section of a `ScriptRunReport`: one statement that ran to completion (`blueprint.md §5.2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptStatementOutcome {
+    pub index: u32,
+    pub sql_preview: String,
+    pub start_line: u32,
+    pub start_col: u32,
+    pub duration_ms: u64,
+    pub affected_rows: Option<u64>,
+    pub result_row_count: Option<u64>,
+}
+
+/// Second section of a `ScriptRunReport`: the statement where fail-fast execution stopped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptFailedStatement {
+    pub index: u32,
+    pub sql_preview: String,
+    pub start_line: u32,
+    pub start_col: u32,
+    pub error: EngineError,
+}
+
+/// Third section of a `ScriptRunReport`: statements that were never dispatched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptSkippedStatement {
+    pub index: u32,
+    pub sql_preview: String,
+    pub start_line: u32,
+    pub start_col: u32,
+}
+
+/// Three-part fail-fast execution report for multi-statement `ScriptRun` (`blueprint.md §5.2`, `M4-05`).
+/// TableRay NEVER wraps scripts in an implicit transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptRunReport {
+    pub task_id: String,
+    pub total_statements: u32,
+    pub executed: Vec<ScriptStatementOutcome>,
+    pub failed: Option<ScriptFailedStatement>,
+    pub skipped: Vec<ScriptSkippedStatement>,
+    pub cancelled: bool,
+    pub unknown_after_disconnect: bool,
+    pub verification_id: Option<String>,
+    pub final_transaction_state: TransactionState,
+    pub total_duration_ms: u64,
 }
