@@ -1,8 +1,8 @@
 use mysql_async::prelude::*;
 use mysql_async::{Conn, Params, Row, Value};
 use tableray_domain::{
-    EngineError, ErrorCategory, ExecutionPhase, KnownEffect, NamedTypedValue, ObjectIdentity,
-    RowIdentity, TypedValue, validate_sql_identifier,
+    EngineError, ErrorCategory, ExecutionPhase, ImportConflictStrategy, KnownEffect,
+    NamedTypedValue, ObjectIdentity, RowIdentity, TypedValue, validate_sql_identifier,
 };
 
 use crate::decode::decode_row_with_threshold;
@@ -283,4 +283,77 @@ fn map_apply_mysql_error(
         );
     }
     map_mysql_error(err, phase, known_effect)
+}
+
+/// Parameterized multi-row `INSERT [IGNORE]` for CSV import (`M4-04`, zero `LOAD DATA LOCAL`).
+/// Automatically chunks statements so placeholders stay well below MySQL's 65,535 limit.
+pub(crate) async fn execute_batch_insert(
+    conn: &mut Conn,
+    target: &ObjectIdentity,
+    column_names: &[String],
+    rows: &[Vec<TypedValue>],
+    conflict_strategy: ImportConflictStrategy,
+) -> Result<u64, EngineError> {
+    if rows.is_empty() || column_names.is_empty() {
+        return Ok(0);
+    }
+    validate_sql_identifier(&target.database, "database")?;
+    validate_sql_identifier(&target.object_name, "table")?;
+    let mut quoted_cols = Vec::with_capacity(column_names.len());
+    for col in column_names {
+        validate_sql_identifier(col, "column")?;
+        quoted_cols.push(quote_mysql_ident(col));
+    }
+
+    let insert_verb = match conflict_strategy {
+        ImportConflictStrategy::InsertOnly => "INSERT INTO",
+        ImportConflictStrategy::InsertIgnore => "INSERT IGNORE INTO",
+    };
+    let col_count = column_names.len();
+    let max_rows_per_stmt = (60_000 / col_count.max(1)).clamp(1, 500);
+    let mut total_affected = 0u64;
+
+    for chunk in rows.chunks(max_rows_per_stmt) {
+        let mut row_placeholders = Vec::with_capacity(chunk.len());
+        let mut params = Vec::with_capacity(chunk.len() * col_count);
+
+        for row in chunk {
+            if row.len() != col_count {
+                return Err(EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Execute,
+                    KnownEffect::None,
+                    false,
+                    "导入行字段数与映射列数不一致。",
+                    "请重新执行 CSV 预检后再导入。",
+                ));
+            }
+            let mut placeholders = Vec::with_capacity(col_count);
+            for val in row {
+                if matches!(val, TypedValue::DbDefault) {
+                    placeholders.push("DEFAULT");
+                } else {
+                    placeholders.push("?");
+                    params.push(typed_value_to_mysql_write_param(val)?);
+                }
+            }
+            row_placeholders.push(format!("({})", placeholders.join(", ")));
+        }
+
+        let sql = format!(
+            "{insert_verb} {}.{} ({}) VALUES {}",
+            quote_mysql_ident(&target.database),
+            quote_mysql_ident(&target.object_name),
+            quoted_cols.join(", "),
+            row_placeholders.join(", ")
+        );
+        conn.exec_drop(sql, Params::Positional(params))
+            .await
+            .map_err(|err| {
+                map_apply_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None)
+            })?;
+        total_affected += conn.affected_rows();
+    }
+
+    Ok(total_affected)
 }

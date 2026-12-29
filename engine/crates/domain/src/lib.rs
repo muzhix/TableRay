@@ -9,6 +9,7 @@ pub(crate) mod edit;
 pub(crate) mod error;
 pub(crate) mod export;
 pub(crate) mod identity;
+pub(crate) mod import;
 pub(crate) mod metadata;
 pub(crate) mod schema;
 pub(crate) mod session;
@@ -37,6 +38,12 @@ pub use export::{
 pub use identity::{
     CapabilityLevel, ConnectionId, Dialect, EphemeralCredential, ObjectIdentity, ObjectType,
     SafetyProfile, SessionGeneration, TlsPolicy,
+};
+pub use import::{
+    CsvFormatOptions, DEFAULT_IMPORT_BATCH_ROWS, ImportColumnMapping, ImportConflictStrategy,
+    ImportIssueKind, ImportOutcome, ImportPrecheckIssue, ImportPrecheckReport, ImportSpec,
+    MAX_IMPORT_BATCH_ROWS, MAX_PRECHECK_PREVIEW_ROWS, MAX_PRECHECK_SAMPLE_ISSUES,
+    RemainingCsvExportOutcome,
 };
 pub use metadata::{
     BrowsePageResult, BrowseSpec, DatabaseEntry, FilterCondition, FilterOperator,

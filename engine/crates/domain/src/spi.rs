@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     BrowsePageResult, BrowseSpec, CapabilityMatrix, ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES,
     DatabaseEntry, Dialect, DriverDescriptor, EngineError, EphemeralCredential, ErrorCategory,
-    ExecutionPhase, KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary,
-    SafetyProfile, SchemaNamespaceEntry, SessionGeneration, SessionPurpose, SqlStatementSpan,
-    SshPolicy, TableEditCapability, TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState,
-    TypedBatch, TypedValue,
+    ExecutionPhase, ImportConflictStrategy, KnownEffect, MultiResultExecutionReport,
+    ObjectIdentity, ObjectSummary, SafetyProfile, SchemaNamespaceEntry, SessionGeneration,
+    SessionPurpose, SqlStatementSpan, SshPolicy, TableEditCapability, TableKeyInfo,
+    TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedValue,
 };
 
 /// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
@@ -285,6 +285,26 @@ pub trait DriverSession: Send {
         target: &'a ObjectIdentity,
         cells: &'a [NamedTypedValue],
     ) -> BoxFuture<'a, Result<u64, EngineError>>;
+
+    /// Parameterized multi-row batch insert for CSV import (`M4-04`, strictly no server-side local file reads).
+    fn execute_batch_insert<'a>(
+        &'a mut self,
+        _target: &'a ObjectIdentity,
+        _column_names: &'a [String],
+        _rows: &'a [Vec<TypedValue>],
+        _conflict_strategy: ImportConflictStrategy,
+    ) -> BoxFuture<'a, Result<u64, EngineError>> {
+        Box::pin(async {
+            Err(EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Execute,
+                KnownEffect::None,
+                false,
+                "当前驱动会话未实现批量参数化导入。",
+                "请使用支持批量导入的 MySQL 8.4 或 PostgreSQL 17 驱动。",
+            ))
+        })
+    }
 
     /// Sends `COMMIT` and awaits explicit acknowledgement; transport drop MUST return `UnknownCommit`.
     fn commit_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>>;

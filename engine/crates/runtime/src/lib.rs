@@ -815,6 +815,78 @@ impl CoreEngineFacade {
         transfer::export::run_export_task(self, spec, target_path, credential).await
     }
 
+    // --- M4 CSV Full-File Precheck & Fail-Fast Batched Import (`T06` Import) ---
+
+    pub async fn preview_csv_import(
+        &self,
+        session_id: u64,
+        spec: tableray_domain::ImportSpec,
+    ) -> Result<tableray_domain::ImportPrecheckReport, EngineError> {
+        let table_cap = self
+            .describe_table_edit_capability(session_id, spec.target.clone())
+            .await?;
+        let safety_profile = self
+            .store
+            .get_profile(&spec.target.connection_id.0)?
+            .map(|p| p.safety_profile)
+            .unwrap_or(tableray_domain::SafetyProfile::Standard);
+        transfer::import::precheck_csv_file(&spec, &table_cap, safety_profile)
+    }
+
+    pub async fn start_csv_import(
+        &self,
+        spec: tableray_domain::ImportSpec,
+        approval: WriteApproval,
+        credential: EphemeralCredential,
+    ) -> Result<tableray_domain::ImportOutcome, EngineError> {
+        let profile = self
+            .store
+            .get_profile(&spec.target.connection_id.0)?
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!("未找到连接配置 {}。", spec.target.connection_id.0),
+                    "请刷新连接列表后重试。",
+                )
+            })?;
+        let driver = self
+            .sessions
+            .drivers_map()
+            .get(&profile.dialect)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Connect,
+                    KnownEffect::None,
+                    false,
+                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
+                    "请检查核心引擎初始化。",
+                )
+            })?;
+        transfer::import::start_csv_import_inner(
+            &self.store,
+            &self.tasks,
+            driver.as_ref(),
+            &profile,
+            &spec,
+            &approval,
+            credential,
+        )
+        .await
+    }
+
+    pub fn export_import_remaining_csv(
+        &self,
+        task_id: &str,
+        output_path: &str,
+    ) -> Result<tableray_domain::RemainingCsvExportOutcome, EngineError> {
+        transfer::import::export_remaining_csv_for_task(&self.store, task_id, output_path)
+    }
+
     pub async fn browse_table(
         &self,
         session_id: u64,

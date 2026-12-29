@@ -985,6 +985,25 @@ impl DriverSession for PostgresSession {
         Box::pin(async move { crate::apply::execute_row_insert(&self.client, target, cells).await })
     }
 
+    fn execute_batch_insert<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+        column_names: &'a [String],
+        rows: &'a [Vec<TypedValue>],
+        conflict_strategy: tableray_domain::ImportConflictStrategy,
+    ) -> BoxFuture<'a, Result<u64, EngineError>> {
+        Box::pin(async move {
+            crate::apply::execute_batch_insert(
+                &self.client,
+                target,
+                column_names,
+                rows,
+                conflict_strategy,
+            )
+            .await
+        })
+    }
+
     fn commit_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async move {
             let res = crate::apply::commit_apply_tx(&self.client).await;

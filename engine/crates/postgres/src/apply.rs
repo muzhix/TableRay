@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use tableray_domain::{
-    EngineError, ErrorCategory, ExecutionPhase, KnownEffect, NamedTypedValue, ObjectIdentity,
-    RowIdentity, TypedValue, validate_sql_identifier,
+    EngineError, ErrorCategory, ExecutionPhase, ImportConflictStrategy, KnownEffect,
+    NamedTypedValue, ObjectIdentity, RowIdentity, TypedValue, validate_sql_identifier,
 };
 use tokio_postgres::Client;
 use tokio_postgres::types::private::BytesMut;
@@ -377,4 +377,89 @@ fn map_apply_pg_error(
         }
     }
     map_pg_error(err, phase, known_effect)
+}
+
+/// Parameterized multi-row `INSERT ... [ON CONFLICT DO NOTHING]` for CSV import (`M4-04`).
+/// Never uses server-side `COPY ... FROM`; chunks statements under PostgreSQL's 65,535 param cap.
+pub(crate) async fn execute_batch_insert(
+    client: &Client,
+    target: &ObjectIdentity,
+    column_names: &[String],
+    rows: &[Vec<TypedValue>],
+    conflict_strategy: ImportConflictStrategy,
+) -> Result<u64, EngineError> {
+    if rows.is_empty() || column_names.is_empty() {
+        return Ok(0);
+    }
+    let schema = target.schema.as_deref().unwrap_or("public");
+    validate_sql_identifier(schema, "schema")?;
+    validate_sql_identifier(&target.object_name, "table")?;
+    let mut quoted_cols = Vec::with_capacity(column_names.len());
+    for col in column_names {
+        validate_sql_identifier(col, "column")?;
+        quoted_cols.push(quote_pg_ident(col));
+    }
+
+    let conflict_suffix = match conflict_strategy {
+        ImportConflictStrategy::InsertOnly => "",
+        ImportConflictStrategy::InsertIgnore => " ON CONFLICT DO NOTHING",
+    };
+    let col_count = column_names.len();
+    let max_rows_per_stmt = (60_000 / col_count.max(1)).clamp(1, 500);
+    let mut total_affected = 0u64;
+
+    for chunk in rows.chunks(max_rows_per_stmt) {
+        let mut row_placeholders = Vec::with_capacity(chunk.len());
+        let mut owned_params: Vec<PgApplyParam> = Vec::with_capacity(chunk.len() * col_count);
+        let mut param_idx = 1usize;
+
+        for row in chunk {
+            if row.len() != col_count {
+                return Err(EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Execute,
+                    KnownEffect::None,
+                    false,
+                    "导入行字段数与映射列数不一致。",
+                    "请重新执行 CSV 预检后再导入。",
+                ));
+            }
+            let mut placeholders = Vec::with_capacity(col_count);
+            for val in row {
+                match val {
+                    TypedValue::Null => placeholders.push("NULL".to_owned()),
+                    TypedValue::DbDefault => placeholders.push("DEFAULT".to_owned()),
+                    other => {
+                        placeholders.push(format!("${param_idx}"));
+                        owned_params.push(typed_value_to_pg_apply_param(other)?);
+                        param_idx += 1;
+                    }
+                }
+            }
+            row_placeholders.push(format!("({})", placeholders.join(", ")));
+        }
+
+        let sql = format!(
+            "INSERT INTO {}.{} ({}) VALUES {}{conflict_suffix}",
+            quote_pg_ident(schema),
+            quote_pg_ident(&target.object_name),
+            quoted_cols.join(", "),
+            row_placeholders.join(", ")
+        );
+        let param_refs: Vec<&(dyn ToSql + Sync)> = owned_params
+            .iter()
+            .map(|p| p as &(dyn ToSql + Sync))
+            .collect();
+        let stmt = client
+            .prepare(&sql)
+            .await
+            .map_err(|err| map_apply_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
+        let affected = client
+            .execute(&stmt, &param_refs)
+            .await
+            .map_err(|err| map_apply_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
+        total_affected += affected;
+    }
+
+    Ok(total_affected)
 }
