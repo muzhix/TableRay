@@ -97,7 +97,7 @@ extension CreateTableSheet {
             Text("默认值").frame(width: 108, alignment: .leading)
             Text("PK").frame(width: 28, alignment: .center)
             Text(autoLabel).frame(width: 32, alignment: .center)
-            Text("可空").frame(width: 32, alignment: .center)
+            Text("非空").frame(width: 32, alignment: .center)
             Text("注释").frame(maxWidth: .infinity, alignment: .leading)
             Spacer().frame(width: 22)
         }
@@ -193,24 +193,28 @@ extension CreateTableSheet {
                 if isAuto { col.wrappedValue.nullable = false }
             }
         )
+        let notNullBinding = Binding<Bool>(
+            get: { col.wrappedValue.isNotNull },
+            set: { col.wrappedValue.isNotNull = $0 }
+        )
         Toggle("", isOn: pkBinding)
             .labelsHidden()
             .toggleStyle(.checkbox)
             .frame(width: 28)
-            .help("设为主键（自动取消可空）")
+            .help("设为主键（自动勾选非空）")
 
         Toggle("", isOn: autoBinding)
             .labelsHidden()
             .toggleStyle(.checkbox)
             .frame(width: 32)
-            .help("\(autoLabel)（自动取消可空）")
+            .help("\(autoLabel)（自动勾选非空）")
 
-        Toggle("", isOn: col.nullable)
+        Toggle("", isOn: notNullBinding)
             .labelsHidden()
             .toggleStyle(.checkbox)
-            .disabled(col.wrappedValue.isPrimaryKey || col.wrappedValue.autoIncrementOrIdentity)
+            .disabled(col.wrappedValue.isNotNullLocked)
             .frame(width: 32)
-            .help("允许 NULL")
+            .help("非空（NOT NULL）")
     }
 
     var ddlPreviewSection: some View {

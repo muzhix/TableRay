@@ -93,6 +93,15 @@ public struct AppDraftCreateColumn: Sendable, Equatable, Identifiable {
         self.defaultValue = defaultValue
         self.comment = comment
     }
+
+    public var isNotNullLocked: Bool {
+        isPrimaryKey || autoIncrementOrIdentity
+    }
+
+    public var isNotNull: Bool {
+        get { isNotNullLocked || !nullable }
+        set { nullable = isNotNullLocked ? false : !newValue }
+    }
 }
 
 public struct AppCreateTableDraft: Sendable, Equatable {

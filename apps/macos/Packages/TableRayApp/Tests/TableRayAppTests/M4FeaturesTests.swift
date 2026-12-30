@@ -244,4 +244,34 @@ struct M4FeaturesTests {
         #expect(error.localizedDescription.contains("目标表 sales_dev.test_table 已存在"))
         #expect(!error.localizedDescription.contains("TableRayApp.AppEngineError"))
     }
+
+    @Test("AppDraftCreateColumn aligns NOT NULL toggle semantics with structure grid")
+    func createTableColumnNotNullSemantics() {
+        var col = AppDraftCreateColumn(name: "age", dataType: "int")
+        #expect(col.nullable)
+        #expect(!col.isNotNull)
+        #expect(!col.isNotNullLocked)
+
+        col.isNotNull = true
+        #expect(!col.nullable)
+        #expect(col.isNotNull)
+
+        col.isNotNull = false
+        #expect(col.nullable)
+        #expect(!col.isNotNull)
+
+        col.isPrimaryKey = true
+        #expect(col.isNotNullLocked)
+        #expect(col.isNotNull)
+        col.isNotNull = false
+        #expect(!col.nullable)
+        #expect(col.isNotNull)
+
+        var autoCol = AppDraftCreateColumn(name: "seq", dataType: "bigint", autoIncrementOrIdentity: true)
+        #expect(autoCol.isNotNullLocked)
+        #expect(autoCol.isNotNull)
+        autoCol.isNotNull = false
+        #expect(!autoCol.nullable)
+        #expect(autoCol.isNotNull)
+    }
 }
