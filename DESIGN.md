@@ -4,10 +4,10 @@
 
 | 元信息 | 内容 |
 |---|---|
-| **文档版本** | `Design System V1.1` |
-| **编制日期** | `2026-12-26`（同步 `blueprint.md` V1.2：补齐 PostgreSQL 17 三层命名空间展示与 `InTransactionAborted` 事务中止态文案） |
+| **文档版本** | `Design System V1.2` |
+| **编制日期** | `2026-12-29`（同步明暗外观切换体系、四层表面高程与深色对比度规范、统一 SQL 语法色板及设置入口规范） |
 | **权威层级** | `blueprint.md > DESIGN.md > dev-landing.md > plan-*.md > code` |
-| **依据文档** | [blueprint.md](file:///Users/hanbd/Code/project-tableray/TableRay/blueprint.md)（V1.2） · [GLOSSARY.md](file:///Users/hanbd/Code/project-tableray/TableRay/GLOSSARY.md) · [需求.md](file:///Users/hanbd/Code/project-tableray/TableRay/需求.md)（v3 品牌与交互章） |
+| **依据文档** | [blueprint.md](file:///Users/hanbd/Code/project-tableray/TableRay/blueprint.md)（V1.2） · [GLOSSARY.md](file:///Users/hanbd/Code/project-tableray/TableRay/GLOSSARY.md) · [需求.md](file:///Users/hanbd/Code/project-tableray/TableRay/需求.md)（v3 品牌与交互章） · [appearance-and-settings-design.md](file:///Users/hanbd/Code/project-tableray/TableRay/docs/appearance-and-settings-design.md) |
 | **文档状态** | `已定型` |
 
 > 产品语义、状态机与安全契约均以 `blueprint.md` 为准；本文档定义 macOS 原生视觉识别、资产引用、布局度量、界面状态文案与交互验收标准。
@@ -50,17 +50,46 @@
 |---|---|---|
 | [icon/TableRay.icon/](file:///Users/hanbd/Code/project-tableray/TableRay/icon/TableRay.icon) | Icon Composer 双外观应用图标工程（Light / Dark 双层 1024 px） | **首选方案（Xcode 26+）**：独立于 `.xcassets` 加入主 target，App Icons Source 设为 `TableRay`。由系统控制默认/深色/自动外观，**禁止运行时覆写 Dock 图标** |
 | [icon/Classic.xcassets/](file:///Users/hanbd/Code/project-tableray/TableRay/icon/Classic.xcassets) | 传统十槽位双套图标（`AppIconLight`、`AppIconDark`） | **兼容兜底方案**：当构建工具链不支持 `.icon` 时替代上一项加入 target，择一设为 App Icons Source；切勿与 `TableRay.icon` 同时混入主 target |
-| [icon/TableRayUI.xcassets/](file:///Users/hanbd/Code/project-tableray/TableRay/icon/TableRayUI.xcassets) | 应用内与菜单栏共用资产（`TableRayArtwork`、`TableRayMenuTemplate`、`TableRayBusyTemplate`、`TableRayAttentionTemplate`、`TableRayDockLight`、`TableRayDockDark`） | **两种方案均必选加入主 target**：欢迎页与关于窗口使用 `Image("TableRayArtwork")` 自动适配明暗外观；菜单栏引用三套 18 pt 模板；`TableRayDock*` 仅在 Classic 方案下由唯一持久根视图按需切换运行时 Dock |
+| [icon/TableRayUI.xcassets/](file:///Users/hanbd/Code/project-tableray/TableRay/icon/TableRayUI.xcassets) | 应用内与菜单栏共用资产（`TableRayArtwork`、`TableRayMenuTemplate`、`TableRayBusyTemplate`、`TableRayAttentionTemplate`、`TableRayDockLight`、`TableRayDockDark`） | **两种方案均必选加入主 target**：欢迎页、连接中心侧栏顶标与关于窗口必须通过动态外观绑定加载 `TableRayArtwork`（如 SwiftUI `Image("TableRayArtwork", bundle: .main)` 封装视图，禁止用静态 `Image(nsImage:)` 缓存导致运行时切换明暗不刷新）；菜单栏引用三套 18 pt 模板；`TableRayDock*` 仅在 Classic 方案下由唯一持久根视图按需切换运行时 Dock |
 | [icon/Mark/](file:///Users/hanbd/Code/project-tableray/TableRay/icon/Mark) | 无底板矢量标志（`TableRay-Mark.svg`、`TableRay-Mono.svg`、`TableRay-White.svg`） | README、文档与深浅背景品牌展示，不打包进应用运行资源 |
+
+> **应用外观与 Dock 图标边界（ADR-0005）**：当用户在应用内手动切换为固定「浅色」或「深色」外观时，所有应用窗口、菜单、弹层与应用内 `TableRayArtwork` 即时切换；主应用 Dock / Finder 图标（`icon/TableRay.icon`）始终由 macOS 系统按桌面外观托管，严禁运行时覆写 `NSApp.applicationIconImage`。
 
 ---
 
-## 3. 色彩、排版与布局度量
+## 3. 色彩、明暗外观、排版与布局度量
 
-### 3.1 语义色彩与三元表达规则
+### 3.1 外观切换模型、表面高程与语义色彩规范
 
-- **禁用硬编码色值**：业务视图严禁直接使用 RGB/Hex 原始调色板，统一使用 macOS 系统语义色（窗口背景、控件背景、次级填充、分隔线、主/次/弱文本、`accentColor`、`systemGreen` / `systemOrange` / `systemRed` / `systemBlue`），确保原生融入浅色、深色与提高对比度外观。
-- **三元状态表达（禁止纯色表意）**：所有环境、护栏、变更和告警均采用「**符号/图形 + 明确文字 + 系统语义色**」三元组合：
+#### 3.1.1 外观模式与系统无障碍正交规则
+
+- **三档应用外观**：在设置中提供「**跟随系统（默认）** / **浅色** / **深色**」三档切换，按发布渠道隔离持久化于本机偏好；启动最早阶段即应用，杜绝深色冷启动白闪。
+- **双轨同步与提高对比度兼容**：通过应用级 `NSApp.appearance` 统一驱动 SwiftUI 视图、AppKit 高性能控件（`NSTableView` / `NSOutlineView` / TextKit 2 `NSTextView`）、窗口标题栏、右键菜单与系统面板，即时生效无需重启。固定选择「浅色」或「深色」时，必须联动系统「提高对比度（Increase Contrast）」辅助设置分别映射到 `.accessibilityHighContrastAqua` / `.accessibilityHighContrastDarkAqua`，绝不因手动固定主题而剥夺无障碍高对比度。
+- **AppKit 自绘与图层刷新红线**：凡使用 `CALayer`（`.cgColor`）或自定义 `draw(_:)` 的 AppKit 视图（数据/结构/索引单元格、网格行/表、SQL 行号沟槽与 TextKit 2 编辑器），必须覆写 `viewDidChangeEffectiveAppearance()` 并在 `effectiveAppearance.performAsCurrentDrawingAppearance` 内重算色值与触发重绘，禁止外观切换后残留旧外观色值。
+
+#### 3.1.2 四层表面高程体系（浅色靠白+影，深色靠亮度台阶+描边）
+
+- **禁用业务视图硬编码色值**：业务视图严禁直接使用 RGB/Hex 原始调色板，所有动态外观提供器（`NSColor(name: nil) { appearance in ... }`）必须唯一收口于 `DesignSystem/SemanticTokens.swift`。
+- **防止深色“卡片凹陷”铁律**：浅色模式下 `.textBackgroundColor`（纯白）亮于窗口灰底，而深色模式下 `.textBackgroundColor` 反而最暗。业务视图严禁直接拿 `textBackground` 充当浮起卡片或激活标签底色，须统一使用四层高程表面令牌：
+
+| 表面层级 | 语义用途 | 浅色模式策略 | 深色模式策略 | 提高对比度策略 |
+|---|---|---|---|---|
+| **L0 · 内容底布（Canvas）** | 数据/结构/索引网格、SQL 编辑器、只读 DDL 画布 | 系统 `.textBackgroundColor` | 系统 `.textBackgroundColor`（低眩光暗底） | 随系统增强对比 |
+| **L1 · 结构铬层（Chrome）** | 连接中心/工作区侧栏、标签底轨、表格底栏 | 柔和浅灰语义填充 + 细分隔线 | 低于 L2 卡片的稳重暗灰底 | 加实 `1 pt` 分隔线 |
+| **L2 · 浮起卡片 / 激活态（Elevated Card）** | 连接卡片、激活标签页、激活分段项、检查器字段卡、历史卡 | 纯白底 + 柔和外描边（`black 8%`）+ 轻阴影（`black 5%`） | **高于底布半阶的抬升灰（约 `white 7.5%` 叠暗底）+ 清晰内描边（`white 12%`），零黑影** | 描边提至 `black 24%` / `white 28%` |
+| **L3 · 浮动弹层（Floating Overlay）** | 自定义悬停提示气泡与非系统弹层 | 控件亮底 + `black 12%` 描边 + `black 14%` 阴影 | 抬升弹层灰 + `white 18%` 描边 + `black 42%` 深阴影 | 描边提至 `35%` |
+
+#### 3.1.3 明暗对比度、语义染色曲线与色板统一规则
+
+- **语义底色明暗曲线**：浅色白底上的低透明度染色（`8%–14%`）在深色暗底上会被吞没。所有语义底色（网格增/改/删/冲突底纹、环境胶囊、状态徽标、底栏操作胶囊）须按外观分级放大透明度（典型基准：浅色 `8%–14%` → 深色 `14%–22%` → 高对比度 `22%–32%`），并配适度语义描边；网格列竖线在深色下不低于 `white 10%`（高对比度 `24%`）。
+- **高危横幅与底层画布分离**：顶部状态横幅（待核实项、活动事务中止、断线失联、配置修订更新、刷新留旧蒙层）禁止复用与编辑器相同的扁平 `controlBackground`，须使用语义警示/危险横幅底色 + 底部语义分隔线，确保深色下仍一眼跳出。
+- **交互强调色与环境色解耦**：UI 控件激活态（`数据/结构/索引` 切换、`SQL 预览/变更明细`、多结果集标签、工具开关高亮）必须使用独立交互强调色（`interactiveAccent`），禁止借用开发环境色（`environmentDev`）。
+- **实心主按钮对比度红线（WCAG AA $\ge 4.5:1$）**：严禁在深/浅色 `systemOrange` 等高亮度警示实心底上硬编码纯白小字（对比度仅 `~2.1:1`）；警示主按钮（如 `🛡 审查并提交`）必须采用经对比度校验的配对令牌（如浅色深琥珀底配白字、深色 `systemOrange` 底配深黑字，对比度 $\ge 4.5:1$）。
+- **SQL 语法高亮全链路单源色板**：SQL 编辑器、只读 DDL 气泡与行变更 SQL 预览抽屉必须共享唯一语义色板（关键字蓝、普通字符串红、PG 美元引号橙、引号标识符青、数值紫、注释次级灰、未闭合错误红+淡红底纹），禁止多处各自定义配色，且切换外观时须零延迟重绘。
+
+#### 3.1.4 三元状态表达（禁止纯色表意）
+
+所有环境、护栏、变更和告警均采用「**符号/图形 + 明确文字 + 系统语义色**」三元组合：
 
 | 语义类别 | 视觉符号 | 文案示例 | 语义色建议 |
 |---|---|---|---|
@@ -119,7 +148,7 @@
 
 | 状态 | 首屏呈现 | 默认焦点与出口 |
 |---|---|---|
-| **初次启动与连接中心** | 0 连接时居中呈现 `TableRayArtwork` + 品牌标语、新建连接、导入无密码清单；已有连接时切换为紧凑连接启动器（左侧分组与无密码清单导入/导出快捷工具、中央搜索与连接列表、底栏只读摘要与直连主按钮；新建/编辑统一以模态 Sheet 呈现，高危删除须二次确认；打开本地 SQL 文件归属工作窗口 `⌘O`） | 0 连接默认聚焦「新建连接」；已有连接支持单击预览、双击/`↵` 打开或聚焦独立工作窗口、`⌘E` 编辑、`⌘⌫` 确认后删除 |
+| **初次启动与连接中心** | 0 连接时居中呈现 `TableRayArtwork` + 品牌标语、新建连接、导入无密码清单；已有连接时切换为紧凑连接启动器（左侧分组与无密码清单导入/导出快捷工具、中央搜索与连接列表、底栏只读摘要与直连主按钮；新建/编辑统一以模态 Sheet 呈现，高危删除须二次确认；打开本地 SQL 文件归属工作窗口 `⌘O`）。**两种状态均在窗口左下角固定保留齿轮图标按钮（`设置… ⌘,`）且物理位置守恒** | 0 连接默认聚焦「新建连接」；已有连接支持单击预览、双击/`↵` 打开或聚焦独立工作窗口、`⌘E` 编辑、`⌘⌫` 确认后删除、`⌘,` 打开设置 |
 | **表浏览** | 表名、筛选条件、列头与数据网格，右侧检查器收起 | 焦点在网格；`Space` 查看整行，`Esc` 收起并回原格 |
 | **正在编辑** | 变化单元格语义底色、行号沟槽增删改标、底栏固定槽位激活草稿计数与「撤销 / 放弃 / SQL 预览 / 提交修改」（零布局抖动、无逐格确认弹窗） | `Tab` 移动单元格，`Esc` 取消当前格输入，`⌘Z` 撤销上一步，`⌘⇧P` 开关底部非模态 SQL 预览抽屉，`⌘↵` 触发提交（受 `SafetyProfile` 门控） |
 | **审查与冲突** | 非模态底部抽屉实时展示高亮参数化 SQL 与字段 Diff（支持双向定位与单项撤销）；`Protected` 档位或存在未决门控时展示二次目标核对面板；冲突时展示三值对比 | 冲突时默认聚焦「返回修改」，绝不预选强制覆盖 |
@@ -153,6 +182,7 @@
 | 快捷键 | 生效作用域 | 精确行为 |
 |---|---|---|
 | `⌘K` | 工作窗口 | 打开全局快速打开（对象 + 命令）：排序为「当前连接 → 最近 → 其他已授权环境」，同名对象带环境、库与 Schema（PG）标签；后台刷新不改变当前键盘选中；`Esc` 恢复原焦点 |
+| `⌘,` | 全局（应用菜单 / 任意窗口） | 打开或前置单例「设置」窗口（外观风格、菜单栏、窗口行为、网格与编辑器默认值）；亦可由连接中心左下角齿轮、最小化菜单栏「设置…」或 `⌘K` 命令检索进入（不在工作区顶部工具栏重复堆叠齿轮图标） |
 | `⌘⇧0` | 全局（窗口菜单） | 唤起或前置单例「连接中心」窗口（不关闭当前工作窗口，便于并排打开其他环境工作窗口） |
 | `↵` / `⌘E` / `⌘⌫` | 连接中心列表 | `↵` 打开或聚焦选中连接的工作窗口；`⌘E` 打开编辑配置 Sheet；`⌘⌫` 弹出高危删除二次确认（默认聚焦取消） |
 | `⌘T` | 已连接窗口 | 新建独立查询标签（独立 `Query` 会话，不继承其他标签事务） |
