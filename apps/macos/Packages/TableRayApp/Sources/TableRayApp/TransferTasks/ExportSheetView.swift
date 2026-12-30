@@ -129,9 +129,9 @@ public struct ExportSheetView: View {
 private extension ExportSheetView {
     var preferredSheetHeight: CGFloat {
         if scopeChoice == .fullQuery, fullQueryDisplaySql != nil {
-            return 595
+            return 665
         }
-        return 495
+        return 575
     }
 
     var scopeSection: some View {
@@ -221,7 +221,7 @@ private extension ExportSheetView {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 156)
+                .frame(width: 156, alignment: .leading)
                 Spacer(minLength: 0)
             }
 
@@ -285,7 +285,7 @@ private extension ExportSheetView {
             title: "编码语义实时预览",
             subtitle: "含 NULL、空串 \"\"、公式文本、负小数与 UInt64 最大值"
         ) {
-            AppCodePreviewBox(text: sample.previewText, minHeight: 82, maxHeight: 102)
+            AppCodePreviewBox(text: sample.previewText, minHeight: 82, maxHeight: 112)
 
             ForEach(sample.warnings, id: \.self) { warning in
                 AppInlineCallout(

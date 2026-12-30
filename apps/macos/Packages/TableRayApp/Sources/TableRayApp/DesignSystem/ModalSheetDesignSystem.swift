@@ -316,37 +316,6 @@ public struct AppFormRow<Content: View>: View {
     }
 }
 
-/// Bordered monospaced preview box with crisp Light/Dark surface contrast.
-public struct AppCodePreviewBox: View {
-    public let text: String
-    public let minHeight: CGFloat
-    public let maxHeight: CGFloat
-
-    public init(text: String, minHeight: CGFloat = 78, maxHeight: CGFloat = 118) {
-        self.text = text
-        self.minHeight = minHeight
-        self.maxHeight = maxHeight
-    }
-
-    public var body: some View {
-        ScrollView([.vertical, .horizontal]) {
-            Text(verbatim: text)
-                .font(.system(size: 11.5, design: .monospaced))
-                .foregroundStyle(SemanticTokens.primaryText)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-        }
-        .frame(minHeight: minHeight, maxHeight: maxHeight)
-        .background(SemanticTokens.textBackground, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(SemanticTokens.separator.opacity(0.75), lineWidth: 0.75)
-        )
-    }
-}
-
 /// Standardized tinted callout bar for warnings, info notices, read-only guards, and errors.
 public struct AppInlineCallout: View {
     public let message: String
