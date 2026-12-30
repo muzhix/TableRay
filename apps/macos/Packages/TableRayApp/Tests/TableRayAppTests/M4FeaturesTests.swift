@@ -233,4 +233,15 @@ struct M4FeaturesTests {
         #expect(combined.requiresBlockingDecision)
         #expect(combined.primaryConfirmActionTitle.contains("取消运行中任务"))
     }
+
+    @Test("AppEngineError localizedDescription surfaces uiDetail instead of NSError fallback")
+    func appEngineErrorLocalizedDescriptionSurfacesUiDetail() {
+        let error: Error = AppEngineError(
+            category: .conflict,
+            uiDetail: "目标表 sales_dev.test_table 已存在，无法重复创建。",
+            nextAction: "请更换新表名或直接打开已有表进行结构修改。"
+        )
+        #expect(error.localizedDescription.contains("目标表 sales_dev.test_table 已存在"))
+        #expect(!error.localizedDescription.contains("TableRayApp.AppEngineError"))
+    }
 }

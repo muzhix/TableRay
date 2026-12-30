@@ -1,11 +1,12 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tableray_domain::{
-    ColumnDefaultKind, ColumnPosition, ConnectionId, DdlApplyOutcome, DdlExecutionEligibility,
-    Dialect, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftAlterTable, DraftIndexKeyPart,
-    EnvironmentTag, EphemeralCredential, ExecScope, IndexKind, IndexSortDirection, ObjectIdentity,
-    ObjectType, ProfileDraft, SafetyProfile, SessionPurpose, SshPolicy, TableSchemaDraft,
-    TlsPolicy, WriteApproval,
+    ColumnDefaultKind, ColumnPosition, ConnectionId, CreateTableDraft, DdlApplyOutcome,
+    DdlExecutionEligibility, Dialect, DraftAddColumn, DraftAddIndex, DraftAlterColumn,
+    DraftAlterTable, DraftCreateColumn, DraftIndexKeyPart, EnvironmentTag, EphemeralCredential,
+    ErrorCategory, ExecScope, IndexKind, IndexSortDirection, ObjectIdentity, ObjectType,
+    ProfileDraft, SafetyProfile, SessionPurpose, SshPolicy, TableSchemaDraft, TlsPolicy,
+    WriteApproval,
 };
 use tableray_runtime::{CoreEngineConfig, CoreEngineFacade};
 
@@ -578,6 +579,297 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
         other => panic!("expected PG conc Succeeded, got {other:?}"),
     }
 
+    let _ = engine
+        .execute_sql_multi(
+            pg_sess.session_id,
+            Dialect::Postgres17,
+            &format!("DROP TABLE IF EXISTS \"public\".\"{pg_tbl}\""),
+            ExecScope::AllStatements,
+            None,
+        )
+        .await;
+    let _ = engine.close_session(pg_sess.session_id).await;
+}
+
+#[tokio::test]
+#[ignore = "requires local Docker mysql:8.4.4 (13306) and postgres:17.2 (15432)"]
+async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let engine = CoreEngineFacade::initialize_with_drivers(
+        CoreEngineConfig::with_data_dir(tmp.path().to_string_lossy().to_string()),
+        vec![tableray_mysql::driver(), tableray_postgres::driver()],
+    )
+    .expect("engine init");
+
+    let tag = run_tag();
+
+    // --- 1. MySQL 8.4.4: exact table definition from bug report ---
+    let mysql_saved = engine
+        .save_profile(ProfileDraft {
+            connection_id: None,
+            name: "mysql-create-table-test".to_owned(),
+            group_name: "test".to_owned(),
+            environment_tag: EnvironmentTag::dev(),
+            safety_profile: SafetyProfile::Standard,
+            dialect: Dialect::MySql84,
+            host: "127.0.0.1".to_owned(),
+            port: 13306,
+            username: "tableray_rw".to_owned(),
+            default_database: Some("sales_dev".to_owned()),
+            timezone_policy: None,
+            tls_policy: TlsPolicy::Disabled,
+            ssh_policy: SshPolicy::None,
+            credential_ref: Some("test-mysql".to_owned()),
+        })
+        .expect("save mysql profile");
+
+    let mysql_cred = || EphemeralCredential::new("tableray_m0_rw_pass");
+    let mysql_tbl = format!("test_table_{tag}");
+    let mysql_target = ObjectIdentity {
+        connection_id: mysql_saved.profile.connection_id.clone(),
+        config_revision: mysql_saved.profile.config_revision,
+        account_context: "tableray_rw@127.0.0.1:13306".to_owned(),
+        database: "sales_dev".to_owned(),
+        schema: None,
+        object_type: ObjectType::Table,
+        object_name: mysql_tbl.clone(),
+    };
+    let mysql_draft = CreateTableDraft {
+        target: mysql_target.clone(),
+        dialect: Dialect::MySql84,
+        comment: Some("新建表测试".to_owned()),
+        engine: Some("InnoDB".to_owned()),
+        charset: Some("utf8mb4".to_owned()),
+        collation: Some("utf8mb4_general_ci".to_owned()),
+        columns: vec![
+            DraftCreateColumn {
+                name: "id".to_owned(),
+                data_type: "bigint".to_owned(),
+                nullable: false,
+                is_primary_key: true,
+                auto_increment_or_identity: true,
+                default_value: ColumnDefaultKind::None,
+                comment: None,
+            },
+            DraftCreateColumn {
+                name: "name".to_owned(),
+                data_type: "varchar(64)".to_owned(),
+                nullable: false,
+                is_primary_key: false,
+                auto_increment_or_identity: false,
+                default_value: ColumnDefaultKind::None,
+                comment: Some("姓名".to_owned()),
+            },
+            DraftCreateColumn {
+                name: "age".to_owned(),
+                data_type: "int".to_owned(),
+                nullable: false,
+                is_primary_key: false,
+                auto_increment_or_identity: false,
+                default_value: ColumnDefaultKind::None,
+                comment: Some("年龄".to_owned()),
+            },
+            DraftCreateColumn {
+                name: "gender".to_owned(),
+                data_type: "tinyint(1)".to_owned(),
+                nullable: true,
+                is_primary_key: false,
+                auto_increment_or_identity: false,
+                default_value: ColumnDefaultKind::None,
+                comment: Some("性别".to_owned()),
+            },
+        ],
+    };
+
+    let mysql_plan = engine
+        .prepare_create_table_plan(&mysql_draft)
+        .expect("prepare mysql create table plan");
+    let mysql_outcome = engine
+        .apply_single_table_ddl_plan(
+            &mysql_plan.plan_id,
+            WriteApproval {
+                expected_config_revision: mysql_saved.profile.config_revision,
+                protected_confirmation_text: None,
+                acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: true,
+            },
+            mysql_cred(),
+        )
+        .await
+        .expect("apply mysql create table should succeed");
+
+    match mysql_outcome {
+        DdlApplyOutcome::Succeeded {
+            refreshed_snapshot, ..
+        } => {
+            assert_eq!(refreshed_snapshot.identity.object_name, mysql_tbl);
+            assert_eq!(refreshed_snapshot.comment.as_deref(), Some("新建表测试"));
+            assert_eq!(refreshed_snapshot.columns.len(), 4);
+            assert_eq!(refreshed_snapshot.columns[0].name, "id");
+            assert!(refreshed_snapshot.columns[0].is_primary_key);
+            assert_eq!(refreshed_snapshot.columns[3].name, "gender");
+            assert!(refreshed_snapshot.columns[3].nullable);
+        }
+        other => panic!("expected MySQL CreateTable Succeeded, got {other:?}"),
+    }
+
+    // Duplicate create on the same MySQL table must fail with Conflict.
+    let dup_mysql_plan = engine
+        .prepare_create_table_plan(&mysql_draft)
+        .expect("prepare duplicate mysql create plan");
+    let dup_mysql_err = engine
+        .apply_single_table_ddl_plan(
+            &dup_mysql_plan.plan_id,
+            WriteApproval {
+                expected_config_revision: mysql_saved.profile.config_revision,
+                protected_confirmation_text: None,
+                acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: true,
+            },
+            mysql_cred(),
+        )
+        .await
+        .expect_err("duplicate mysql create table must return Conflict");
+    assert_eq!(dup_mysql_err.category, ErrorCategory::Conflict);
+
+    // Cleanup MySQL table
+    let mysql_sess = engine
+        .open_session(tableray_runtime::connect_request_from_profile(
+            &mysql_saved.profile,
+            mysql_cred(),
+            Some("sales_dev".to_owned()),
+            None,
+            SessionPurpose::Query,
+        ))
+        .await
+        .expect("open mysql cleanup");
+    let _ = engine
+        .execute_sql_multi(
+            mysql_sess.session_id,
+            Dialect::MySql84,
+            &format!("DROP TABLE IF EXISTS `sales_dev`.`{mysql_tbl}`"),
+            ExecScope::AllStatements,
+            None,
+        )
+        .await;
+    let _ = engine.close_session(mysql_sess.session_id).await;
+
+    // --- 2. PostgreSQL 17.2 ---
+    let pg_saved = engine
+        .save_profile(ProfileDraft {
+            connection_id: None,
+            name: "pg-create-table-test".to_owned(),
+            group_name: "test".to_owned(),
+            environment_tag: EnvironmentTag::dev(),
+            safety_profile: SafetyProfile::Standard,
+            dialect: Dialect::Postgres17,
+            host: "127.0.0.1".to_owned(),
+            port: 15432,
+            username: "tableray_rw".to_owned(),
+            default_database: Some("tableray_m0".to_owned()),
+            timezone_policy: None,
+            tls_policy: TlsPolicy::Disabled,
+            ssh_policy: SshPolicy::None,
+            credential_ref: Some("test-pg".to_owned()),
+        })
+        .expect("save pg profile");
+
+    let pg_cred = || EphemeralCredential::new("tableray_m0_rw_pass");
+    let pg_tbl = format!("test_table_{tag}");
+    let pg_draft = CreateTableDraft {
+        target: ObjectIdentity {
+            connection_id: pg_saved.profile.connection_id.clone(),
+            config_revision: pg_saved.profile.config_revision,
+            account_context: "tableray_rw@127.0.0.1:15432".to_owned(),
+            database: "tableray_m0".to_owned(),
+            schema: Some("public".to_owned()),
+            object_type: ObjectType::Table,
+            object_name: pg_tbl.clone(),
+        },
+        dialect: Dialect::Postgres17,
+        comment: Some("PG 新建表测试".to_owned()),
+        engine: None,
+        charset: None,
+        collation: None,
+        columns: vec![
+            DraftCreateColumn {
+                name: "id".to_owned(),
+                data_type: "bigint".to_owned(),
+                nullable: false,
+                is_primary_key: true,
+                auto_increment_or_identity: true,
+                default_value: ColumnDefaultKind::None,
+                comment: None,
+            },
+            DraftCreateColumn {
+                name: "name".to_owned(),
+                data_type: "varchar(64)".to_owned(),
+                nullable: false,
+                is_primary_key: false,
+                auto_increment_or_identity: false,
+                default_value: ColumnDefaultKind::None,
+                comment: Some("姓名".to_owned()),
+            },
+        ],
+    };
+
+    let pg_plan = engine
+        .prepare_create_table_plan(&pg_draft)
+        .expect("prepare pg create table plan");
+    let pg_outcome = engine
+        .apply_single_table_ddl_plan(
+            &pg_plan.plan_id,
+            WriteApproval {
+                expected_config_revision: pg_saved.profile.config_revision,
+                protected_confirmation_text: None,
+                acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: true,
+            },
+            pg_cred(),
+        )
+        .await
+        .expect("apply pg create table should succeed");
+
+    match pg_outcome {
+        DdlApplyOutcome::Succeeded {
+            refreshed_snapshot, ..
+        } => {
+            assert_eq!(refreshed_snapshot.identity.object_name, pg_tbl);
+            assert_eq!(refreshed_snapshot.comment.as_deref(), Some("PG 新建表测试"));
+            assert_eq!(refreshed_snapshot.columns.len(), 2);
+        }
+        other => panic!("expected PG CreateTable Succeeded, got {other:?}"),
+    }
+
+    let dup_pg_plan = engine
+        .prepare_create_table_plan(&pg_draft)
+        .expect("prepare duplicate pg create plan");
+    let dup_pg_err = engine
+        .apply_single_table_ddl_plan(
+            &dup_pg_plan.plan_id,
+            WriteApproval {
+                expected_config_revision: pg_saved.profile.config_revision,
+                protected_confirmation_text: None,
+                acknowledged_db_verifications: Vec::new(),
+                risk_confirmed: true,
+            },
+            pg_cred(),
+        )
+        .await
+        .expect_err("duplicate pg create table must return Conflict");
+    assert_eq!(dup_pg_err.category, ErrorCategory::Conflict);
+
+    // Cleanup PG table
+    let pg_sess = engine
+        .open_session(tableray_runtime::connect_request_from_profile(
+            &pg_saved.profile,
+            pg_cred(),
+            Some("tableray_m0".to_owned()),
+            Some("public".to_owned()),
+            SessionPurpose::Query,
+        ))
+        .await
+        .expect("open pg cleanup");
     let _ = engine
         .execute_sql_multi(
             pg_sess.session_id,

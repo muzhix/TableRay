@@ -100,11 +100,12 @@ pub async fn apply_single_table_ddl_plan_inner(
     );
     let mut apply_sess = driver.connect(connect_req, SessionGeneration(1)).await?;
 
-    // Guard 4: For CreateTable plans, verify table does not already exist (without swallowing network/auth/permission errors);
+    // Guard 4: For CreateTable plans, verify table does not already exist via lightweight catalog lookup
+    // (propagating network/auth/permission/protocol errors directly);
     // for AlterTable plans, re-capture TableSchemaSnapshot & verify schema_digest has not drifted.
     let pre_snapshot = if plan.base_schema_digest == CREATE_TABLE_BASE_DIGEST {
-        match apply_sess.capture_table_schema_snapshot(&plan.target).await {
-            Ok(_) => {
+        match apply_sess.table_exists(&plan.target).await {
+            Ok(true) => {
                 let _ = store.update_change_plan_status(&plan.plan_id, "conflict");
                 let _ = apply_sess.close().await;
                 return Err(EngineError::new(
@@ -119,19 +120,11 @@ pub async fn apply_single_table_ddl_plan_inner(
                     "请更换新表名或直接打开已有表进行结构修改。",
                 ));
             }
-            Err(err)
-                if matches!(
-                    err.category,
-                    ErrorCategory::Network
-                        | ErrorCategory::Auth
-                        | ErrorCategory::Permission
-                        | ErrorCategory::Cancelled
-                ) =>
-            {
+            Ok(false) => None,
+            Err(err) => {
                 let _ = apply_sess.close().await;
                 return Err(err);
             }
-            Err(_) => None,
         }
     } else {
         let snap = match apply_sess.capture_table_schema_snapshot(&plan.target).await {

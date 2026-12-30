@@ -1579,6 +1579,13 @@ mod tests {
             })
         }
 
+        fn table_exists<'a>(
+            &'a mut self,
+            _target: &'a ObjectIdentity,
+        ) -> BoxFuture<'a, Result<bool, EngineError>> {
+            Box::pin(async { Ok(false) })
+        }
+
         fn capture_table_schema_snapshot<'a>(
             &'a mut self,
             _target: &'a ObjectIdentity,

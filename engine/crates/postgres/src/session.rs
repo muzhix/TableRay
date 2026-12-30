@@ -595,6 +595,13 @@ impl DriverSession for PostgresSession {
         })
     }
 
+    fn table_exists<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<bool, EngineError>> {
+        Box::pin(async move { crate::schema::table_exists(&self.client, target).await })
+    }
+
     fn capture_table_schema_snapshot<'a>(
         &'a mut self,
         target: &'a ObjectIdentity,

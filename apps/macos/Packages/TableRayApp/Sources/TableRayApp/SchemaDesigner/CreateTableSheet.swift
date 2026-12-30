@@ -162,7 +162,7 @@ public struct CreateTableSheet: View {
                     if isSubmitting {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text("创建到「\(environmentTag.name)」")
+                        Text("创建表")
                     }
                 }
                 .buttonStyle(.borderedProminent)

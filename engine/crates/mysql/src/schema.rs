@@ -13,6 +13,30 @@ use tableray_domain::{
 
 use crate::session::{map_mysql_error, quote_mysql_ident};
 
+pub(crate) async fn table_exists(
+    conn: &mut Conn,
+    target: &ObjectIdentity,
+) -> Result<bool, EngineError> {
+    validate_sql_identifier(&target.database, "database")?;
+    validate_sql_identifier(&target.object_name, "table")?;
+
+    let db_val = Value::Bytes(target.database.as_bytes().to_vec());
+    let tbl_val = Value::Bytes(target.object_name.as_bytes().to_vec());
+
+    let row: Option<i64> = conn
+        .exec_first(
+            "SELECT 1
+             FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+             LIMIT 1",
+            Params::Positional(vec![db_val, tbl_val]),
+        )
+        .await
+        .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
+
+    Ok(row.is_some())
+}
+
 pub(crate) async fn capture_table_schema_snapshot(
     conn: &mut Conn,
     target: &ObjectIdentity,

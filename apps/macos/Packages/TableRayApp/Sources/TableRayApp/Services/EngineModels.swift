@@ -281,11 +281,22 @@ public enum AppErrorCategory: String, Sendable, Equatable {
     case `internal`
 }
 
-public struct AppEngineError: Error, Sendable, Equatable {
+public struct AppEngineError: Error, LocalizedError, Sendable, Equatable {
     public let category: AppErrorCategory
     public let uiDetail: String
     public let nextAction: String
     public let safeToRetry: Bool
+
+    public var errorDescription: String? {
+        if !uiDetail.isEmpty {
+            return uiDetail
+        }
+        return nextAction.isEmpty ? nil : nextAction
+    }
+
+    public var recoverySuggestion: String? {
+        nextAction.isEmpty ? nil : nextAction
+    }
 
     public init(
         category: AppErrorCategory,

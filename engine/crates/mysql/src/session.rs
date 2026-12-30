@@ -590,6 +590,13 @@ impl DriverSession for MySqlSession {
         })
     }
 
+    fn table_exists<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<bool, EngineError>> {
+        Box::pin(async move { crate::schema::table_exists(&mut self.conn, target).await })
+    }
+
     fn capture_table_schema_snapshot<'a>(
         &'a mut self,
         target: &'a ObjectIdentity,

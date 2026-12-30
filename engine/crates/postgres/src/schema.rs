@@ -12,6 +12,30 @@ use tokio_postgres::Client;
 
 use crate::session::{map_pg_error, quote_pg_ident};
 
+pub(crate) async fn table_exists(
+    client: &Client,
+    target: &ObjectIdentity,
+) -> Result<bool, EngineError> {
+    let schema_name = target.schema.as_deref().unwrap_or("public");
+    validate_sql_identifier(schema_name, "schema")?;
+    validate_sql_identifier(&target.object_name, "table")?;
+
+    let row = client
+        .query_opt(
+            "SELECT 1
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             WHERE n.nspname = $1 AND c.relname = $2
+               AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
+             LIMIT 1",
+            &[&schema_name, &target.object_name],
+        )
+        .await
+        .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
+
+    Ok(row.is_some())
+}
+
 pub(crate) async fn capture_table_schema_snapshot(
     client: &Client,
     target: &ObjectIdentity,

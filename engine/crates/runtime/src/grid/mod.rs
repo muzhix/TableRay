@@ -174,6 +174,12 @@ mod tests {
             let cap = sample_capability(t);
             Box::pin(async move { Ok(cap) })
         }
+        fn table_exists<'a>(
+            &'a mut self,
+            _t: &'a ObjectIdentity,
+        ) -> BoxFuture<'a, Result<bool, EngineError>> {
+            Box::pin(async { Ok(true) })
+        }
         fn capture_table_schema_snapshot<'a>(
             &'a mut self,
             _t: &'a ObjectIdentity,

@@ -194,6 +194,13 @@ pub trait DriverSession: Send {
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableEditCapability, EngineError>>;
 
+    /// Lightweight existence check for a table/view (`Ok(true)` if visible in catalog, `Ok(false)` if absent).
+    /// Network, authentication, permission, or cancellation errors MUST be returned as `Err(EngineError)`.
+    fn table_exists<'a>(
+        &'a mut self,
+        target: &'a ObjectIdentity,
+    ) -> BoxFuture<'a, Result<bool, EngineError>>;
+
     /// Captures a complete single-table `TableSchemaSnapshot` (exact dialect DDL types, indexes,
     /// foreign keys, check constraints, triggers, and raw DDL; `blueprint.md §7.1`).
     fn capture_table_schema_snapshot<'a>(

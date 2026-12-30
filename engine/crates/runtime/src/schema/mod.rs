@@ -629,4 +629,396 @@ mod tests {
                 .contains("COMMENT ON COLUMN \"public\".\"audit_events\".\"id\"")
         );
     }
+
+    #[tokio::test]
+    async fn create_table_apply_guard_distinguishes_absent_existing_and_permission_error() {
+        use std::sync::{Arc, Mutex};
+        use tableray_domain::{
+            BatchLimits, BatchSink, BoxFuture, BrowsePageResult, BrowseSpec, CancelDispatchOutcome,
+            CapabilityMatrix, CreateTableDraft, DatabaseDriver, DatabaseEntry, DdlApplyOutcome,
+            DialectTableMeta, DraftCreateColumn, DriverCancelHandle, DriverDescriptor,
+            DriverSession, EngineError, EnvironmentTag, EphemeralCredential, ErrorCategory,
+            ExecutionPhase, KnownEffect, MultiResultExecutionReport, NamedTypedValue,
+            ObjectSummary, ProfileDraft, RowIdentity, SchemaNamespaceEntry, SessionConnectRequest,
+            SessionGeneration, SessionPurpose, SqlStatementSpan, SshPolicy, StreamFinishSummary,
+            TableEditCapability, TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState,
+            TypedValue, WriteApproval,
+        };
+
+        #[derive(Clone)]
+        enum ExistsBehavior {
+            Absent,
+            Exists,
+            PermissionDenied,
+        }
+
+        struct MockState {
+            exists_behavior: ExistsBehavior,
+            executed_sql: Vec<String>,
+        }
+
+        struct MockCancel;
+        impl DriverCancelHandle for MockCancel {
+            fn session_gen(&self) -> SessionGeneration {
+                SessionGeneration(1)
+            }
+            fn backend_id(&self) -> String {
+                "mock-create".to_owned()
+            }
+            fn cancel_in_flight<'a>(
+                &'a self,
+            ) -> BoxFuture<'a, Result<CancelDispatchOutcome, EngineError>> {
+                Box::pin(async { Ok(CancelDispatchOutcome::AlreadyFinished) })
+            }
+        }
+
+        struct MockDriver {
+            state: Arc<Mutex<MockState>>,
+        }
+
+        struct MockSession {
+            state: Arc<Mutex<MockState>>,
+        }
+
+        impl DatabaseDriver for MockDriver {
+            fn descriptor(&self) -> DriverDescriptor {
+                DriverDescriptor {
+                    dialect: Dialect::MySql84,
+                    driver_crate: "mock-create".to_owned(),
+                    target_server_baseline: "mysql:8.4.4".to_owned(),
+                }
+            }
+            fn connect<'a>(
+                &'a self,
+                _req: SessionConnectRequest,
+                _session_gen: SessionGeneration,
+            ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>> {
+                let state = Arc::clone(&self.state);
+                Box::pin(
+                    async move { Ok(Box::new(MockSession { state }) as Box<dyn DriverSession>) },
+                )
+            }
+        }
+
+        impl DriverSession for MockSession {
+            fn dialect(&self) -> Dialect {
+                Dialect::MySql84
+            }
+            fn session_gen(&self) -> SessionGeneration {
+                SessionGeneration(1)
+            }
+            fn purpose(&self) -> SessionPurpose {
+                SessionPurpose::Apply
+            }
+            fn session_tz(&self) -> &str {
+                "UTC"
+            }
+            fn backend_id(&self) -> String {
+                "mock-create".to_owned()
+            }
+            fn transaction_state(&self) -> TransactionState {
+                TransactionState::AutoCommit
+            }
+            fn current_database(&self) -> Option<String> {
+                Some("sales_dev".to_owned())
+            }
+            fn current_search_path(&self) -> Option<String> {
+                None
+            }
+            fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle> {
+                Arc::new(MockCancel)
+            }
+            fn inspect_capabilities<'a>(
+                &'a mut self,
+            ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>> {
+                Box::pin(async { unimplemented!() })
+            }
+            fn list_databases<'a>(
+                &'a mut self,
+            ) -> BoxFuture<'a, Result<Vec<DatabaseEntry>, EngineError>> {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn list_schemas<'a>(
+                &'a mut self,
+                _database: &'a str,
+            ) -> BoxFuture<'a, Result<Vec<SchemaNamespaceEntry>, EngineError>> {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn list_objects<'a>(
+                &'a mut self,
+                _connection_id: &'a ConnectionId,
+                _config_revision: u64,
+                _database: &'a str,
+                _schema: Option<&'a str>,
+            ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, EngineError>> {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn describe_table_keys<'a>(
+                &'a mut self,
+                _target: &'a ObjectIdentity,
+            ) -> BoxFuture<'a, Result<TableKeyInfo, EngineError>> {
+                Box::pin(async { unimplemented!() })
+            }
+            fn describe_table_edit_capability<'a>(
+                &'a mut self,
+                _target: &'a ObjectIdentity,
+            ) -> BoxFuture<'a, Result<TableEditCapability, EngineError>> {
+                Box::pin(async { unimplemented!() })
+            }
+            fn table_exists<'a>(
+                &'a mut self,
+                _target: &'a ObjectIdentity,
+            ) -> BoxFuture<'a, Result<bool, EngineError>> {
+                let behavior = self.state.lock().unwrap().exists_behavior.clone();
+                Box::pin(async move {
+                    match behavior {
+                        ExistsBehavior::Absent => Ok(false),
+                        ExistsBehavior::Exists => Ok(true),
+                        ExistsBehavior::PermissionDenied => Err(EngineError::new(
+                            ErrorCategory::Permission,
+                            ExecutionPhase::Execute,
+                            KnownEffect::None,
+                            false,
+                            "SELECT command denied on information_schema.TABLES",
+                            "请检查账号权限。",
+                        )),
+                    }
+                })
+            }
+            fn capture_table_schema_snapshot<'a>(
+                &'a mut self,
+                target: &'a ObjectIdentity,
+            ) -> BoxFuture<'a, Result<TableSchemaSnapshot, EngineError>> {
+                let target = target.clone();
+                Box::pin(async move {
+                    Ok(TableSchemaSnapshot {
+                        identity: target,
+                        dialect: Dialect::MySql84,
+                        dialect_version: "8.4.4".to_owned(),
+                        captured_at: "2026-12-30T00:00:00Z".to_owned(),
+                        snapshot_revision: 1,
+                        schema_digest: "digest_after_create".to_owned(),
+                        comment: Some("新建表测试".to_owned()),
+                        table_meta: DialectTableMeta::MySql {
+                            engine: Some("InnoDB".to_owned()),
+                            charset: Some("utf8mb4".to_owned()),
+                            collation: Some("utf8mb4_general_ci".to_owned()),
+                            row_format: None,
+                            auto_increment: None,
+                            is_partitioned: false,
+                        },
+                        columns: Vec::new(),
+                        indexes: Vec::new(),
+                        foreign_keys: Vec::new(),
+                        check_constraints: Vec::new(),
+                        triggers: Vec::new(),
+                        raw_ddl: "CREATE TABLE `sales_dev`.`test_table` ...".to_owned(),
+                        uncovered_items: Vec::new(),
+                    })
+                })
+            }
+            fn execute_ddl_step<'a>(
+                &'a mut self,
+                sql: &'a str,
+            ) -> BoxFuture<'a, Result<(), EngineError>> {
+                self.state.lock().unwrap().executed_sql.push(sql.to_owned());
+                Box::pin(async { Ok(()) })
+            }
+            fn browse_table<'a>(
+                &'a mut self,
+                _spec: &'a BrowseSpec,
+                _key_info: &'a TableKeyInfo,
+                _preview_threshold: usize,
+            ) -> BoxFuture<'a, Result<BrowsePageResult, EngineError>> {
+                Box::pin(async { unimplemented!() })
+            }
+            fn execute_statements_multi<'a>(
+                &'a mut self,
+                _statements: &'a [SqlStatementSpan],
+                _row_cap: Option<u64>,
+                _preview_threshold: usize,
+            ) -> BoxFuture<'a, Result<MultiResultExecutionReport, EngineError>> {
+                Box::pin(async { unimplemented!() })
+            }
+            fn commit_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<TransactionState, EngineError>> {
+                Box::pin(async { Ok(TransactionState::AutoCommit) })
+            }
+            fn rollback_tx<'a>(
+                &'a mut self,
+            ) -> BoxFuture<'a, Result<TransactionState, EngineError>> {
+                Box::pin(async { Ok(TransactionState::AutoCommit) })
+            }
+            fn execute_streaming<'a>(
+                &'a mut self,
+                _sql: &'a str,
+                _limits: BatchLimits,
+                _sink: &'a mut dyn BatchSink,
+            ) -> BoxFuture<'a, Result<StreamFinishSummary, EngineError>> {
+                Box::pin(async { unimplemented!() })
+            }
+            fn fetch_cell_full_value<'a>(
+                &'a mut self,
+                _row_id: &'a RowIdentity,
+                _column_name: &'a str,
+                _max_bytes: usize,
+            ) -> BoxFuture<'a, Result<TypedValue, EngineError>> {
+                Box::pin(async { unimplemented!() })
+            }
+            fn begin_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn lock_and_read_row_for_update<'a>(
+                &'a mut self,
+                _target: &'a ObjectIdentity,
+                _row_identity: &'a RowIdentity,
+                _columns_to_read: &'a [String],
+            ) -> BoxFuture<'a, Result<Option<Vec<NamedTypedValue>>, EngineError>> {
+                Box::pin(async { Ok(None) })
+            }
+            fn read_row_by_pk_readonly<'a>(
+                &'a mut self,
+                _target: &'a ObjectIdentity,
+                _row_identity: &'a RowIdentity,
+                _columns_to_read: &'a [String],
+            ) -> BoxFuture<'a, Result<Option<Vec<NamedTypedValue>>, EngineError>> {
+                Box::pin(async { Ok(None) })
+            }
+            fn execute_row_update<'a>(
+                &'a mut self,
+                _target: &'a ObjectIdentity,
+                _row_identity: &'a RowIdentity,
+                _changed_cells: &'a [NamedTypedValue],
+            ) -> BoxFuture<'a, Result<u64, EngineError>> {
+                Box::pin(async { Ok(0) })
+            }
+            fn execute_row_delete<'a>(
+                &'a mut self,
+                _target: &'a ObjectIdentity,
+                _row_identity: &'a RowIdentity,
+            ) -> BoxFuture<'a, Result<u64, EngineError>> {
+                Box::pin(async { Ok(0) })
+            }
+            fn execute_row_insert<'a>(
+                &'a mut self,
+                _target: &'a ObjectIdentity,
+                _cells: &'a [NamedTypedValue],
+            ) -> BoxFuture<'a, Result<u64, EngineError>> {
+                Box::pin(async { Ok(0) })
+            }
+            fn commit_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn rollback_apply_tx<'a>(&'a mut self) -> BoxFuture<'a, Result<(), EngineError>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn probe_reusable<'a>(&'a mut self) -> BoxFuture<'a, bool> {
+                Box::pin(async { true })
+            }
+            fn close(self: Box<Self>) -> BoxFuture<'static, Result<(), EngineError>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state = Arc::new(Mutex::new(MockState {
+            exists_behavior: ExistsBehavior::Absent,
+            executed_sql: Vec::new(),
+        }));
+        let engine = crate::CoreEngineFacade::initialize_with_drivers(
+            crate::CoreEngineConfig::with_data_dir(tmp.path().to_string_lossy().to_string()),
+            vec![Arc::new(MockDriver {
+                state: Arc::clone(&state),
+            })],
+        )
+        .unwrap();
+
+        let saved = engine
+            .save_profile(ProfileDraft {
+                connection_id: None,
+                name: "test-conn".to_owned(),
+                group_name: "test".to_owned(),
+                environment_tag: EnvironmentTag::dev(),
+                safety_profile: SafetyProfile::Standard,
+                dialect: Dialect::MySql84,
+                host: "127.0.0.1".to_owned(),
+                port: 13306,
+                username: "dev".to_owned(),
+                default_database: Some("sales_dev".to_owned()),
+                timezone_policy: None,
+                tls_policy: TlsPolicy::Disabled,
+                ssh_policy: SshPolicy::None,
+                credential_ref: None,
+            })
+            .unwrap();
+
+        let draft = CreateTableDraft {
+            target: ObjectIdentity {
+                connection_id: saved.profile.connection_id.clone(),
+                config_revision: saved.profile.config_revision,
+                account_context: "dev@127.0.0.1:13306".to_owned(),
+                database: "sales_dev".to_owned(),
+                schema: None,
+                object_type: ObjectType::Table,
+                object_name: "test_table".to_owned(),
+            },
+            dialect: Dialect::MySql84,
+            comment: Some("新建表测试".to_owned()),
+            engine: Some("InnoDB".to_owned()),
+            charset: Some("utf8mb4".to_owned()),
+            collation: Some("utf8mb4_general_ci".to_owned()),
+            columns: vec![DraftCreateColumn {
+                name: "id".to_owned(),
+                data_type: "bigint".to_owned(),
+                nullable: false,
+                is_primary_key: true,
+                auto_increment_or_identity: true,
+                default_value: ColumnDefaultKind::None,
+                comment: None,
+            }],
+        };
+
+        let approval = || WriteApproval {
+            expected_config_revision: saved.profile.config_revision,
+            protected_confirmation_text: None,
+            acknowledged_db_verifications: Vec::new(),
+            risk_confirmed: true,
+        };
+
+        // 1. Table absent -> executes CREATE TABLE and succeeds
+        let plan_ok = engine.prepare_create_table_plan(&draft).unwrap();
+        let outcome = engine
+            .apply_single_table_ddl_plan(&plan_ok.plan_id, approval(), EphemeralCredential::new(""))
+            .await
+            .expect("absent table should succeed");
+        assert!(matches!(outcome, DdlApplyOutcome::Succeeded { .. }));
+        assert_eq!(state.lock().unwrap().executed_sql.len(), 1);
+
+        // 2. Table already exists -> returns Conflict without executing DDL
+        state.lock().unwrap().exists_behavior = ExistsBehavior::Exists;
+        let plan_dup = engine.prepare_create_table_plan(&draft).unwrap();
+        let err_dup = engine
+            .apply_single_table_ddl_plan(
+                &plan_dup.plan_id,
+                approval(),
+                EphemeralCredential::new(""),
+            )
+            .await
+            .expect_err("existing table must fail with Conflict");
+        assert_eq!(err_dup.category, ErrorCategory::Conflict);
+        assert_eq!(state.lock().unwrap().executed_sql.len(), 1);
+
+        // 3. Genuine Permission error on catalog query -> propagates Permission without executing DDL
+        state.lock().unwrap().exists_behavior = ExistsBehavior::PermissionDenied;
+        let plan_perm = engine.prepare_create_table_plan(&draft).unwrap();
+        let err_perm = engine
+            .apply_single_table_ddl_plan(
+                &plan_perm.plan_id,
+                approval(),
+                EphemeralCredential::new(""),
+            )
+            .await
+            .expect_err("permission error must propagate");
+        assert_eq!(err_perm.category, ErrorCategory::Permission);
+        assert_eq!(state.lock().unwrap().executed_sql.len(), 1);
+    }
 }
