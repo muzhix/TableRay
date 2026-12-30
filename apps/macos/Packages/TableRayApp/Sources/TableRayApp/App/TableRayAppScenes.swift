@@ -67,6 +67,12 @@ private struct TableRayWindowCommands: Commands {
                 AppRuntime.shared.showConnectionCenter()
             }
             .keyboardShortcut("0", modifiers: [.command, .shift])
+
+            Button("断开并关闭当前连接窗口") {
+                AppRuntime.shared.requestCloseActiveWorkspaceWindow()
+            }
+            .keyboardShortcut("w", modifiers: [.command, .shift])
+            .disabled(AppRuntime.shared.openWorkspaces.isEmpty)
         }
     }
 }
@@ -136,6 +142,9 @@ private struct WorkspaceSceneHost: View {
                             openWindow(id: TableRaySceneID.connectionCenter)
                         }
                         runtime.showConnectionCenter()
+                    },
+                    onCloseWorkspaceWindow: {
+                        runtime.requestCloseWorkspace(instanceId: payload.windowInstanceId)
                     }
                 )
                 .background(
@@ -144,7 +153,7 @@ private struct WorkspaceSceneHost: View {
                     }
                 )
                 .onDisappear {
-                    runtime.unregisterWorkspace(instanceId: payload.windowInstanceId)
+                    runtime.handleWorkspaceWindowWillClose(instanceId: payload.windowInstanceId)
                 }
             } else {
                 // Restored window after restart: never auto-reconnect (DESIGN.md §6.2).

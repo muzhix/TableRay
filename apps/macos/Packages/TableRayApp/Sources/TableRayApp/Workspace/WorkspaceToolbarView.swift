@@ -8,6 +8,7 @@ public struct WorkspaceContextCapsule: View {
     public let activeDatabase: String?
     public let activeTab: WorkspaceTabItem?
     public let isCompact: Bool
+    public let onCloseWorkspaceWindow: (() -> Void)?
 
     @State private var isDetailsPopoverPresented = false
 
@@ -16,13 +17,15 @@ public struct WorkspaceContextCapsule: View {
         capabilityMatrix: AppCapabilityMatrix?,
         activeDatabase: String?,
         activeTab: WorkspaceTabItem?,
-        isCompact: Bool
+        isCompact: Bool,
+        onCloseWorkspaceWindow: (() -> Void)? = nil
     ) {
         self.profile = profile
         self.capabilityMatrix = capabilityMatrix
         self.activeDatabase = activeDatabase
         self.activeTab = activeTab
         self.isCompact = isCompact
+        self.onCloseWorkspaceWindow = onCloseWorkspaceWindow
     }
 
     public var body: some View {
@@ -57,7 +60,13 @@ public struct WorkspaceContextCapsule: View {
                 profile: profile,
                 capabilityMatrix: capabilityMatrix,
                 activeDatabase: activeDatabase,
-                activeTab: activeTab
+                activeTab: activeTab,
+                onCloseWorkspaceWindow: onCloseWorkspaceWindow.map { handler in
+                    {
+                        isDetailsPopoverPresented = false
+                        handler()
+                    }
+                }
             )
         }
         .help("点击查看当前连接与目标身份详情")
@@ -165,6 +174,7 @@ struct WorkspaceConnectionDetailsPopover: View {
     let capabilityMatrix: AppCapabilityMatrix?
     let activeDatabase: String?
     let activeTab: WorkspaceTabItem?
+    let onCloseWorkspaceWindow: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
@@ -198,6 +208,20 @@ struct WorkspaceConnectionDetailsPopover: View {
                     let targetPath = state.target.schema.map { "\($0).\(state.target.objectName)" }
                         ?? state.target.objectName
                     detailRow("目标对象", value: targetPath)
+                }
+            }
+
+            if let onCloseWorkspaceWindow {
+                Divider()
+                HStack {
+                    Button(role: .destructive, action: onCloseWorkspaceWindow) {
+                        Label("断开并关闭窗口", systemImage: "xmark.circle")
+                    }
+                    .controlSize(.small)
+                    Spacer()
+                    Text("⌘⇧W")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(SemanticTokens.tertiaryText)
                 }
             }
         }

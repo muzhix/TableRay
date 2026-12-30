@@ -108,10 +108,15 @@ public extension ConnectedWorkspaceController {
             let handle = try await engine.openSession(
                 makeConnectRequest(purpose: .query, databaseOverride: resolvedDb.isEmpty ? nil : resolvedDb)
             )
+            if isClosing {
+                _ = try? await engine.closeSession(sessionId: handle.sessionId)
+                return ""
+            }
             sqlTab.sessionId = handle.sessionId
         } catch {
             sqlTab.statusMessage = error.localizedDescription
         }
+        guard !isClosing else { return "" }
         let tabId = tabRegistry.appendSqlTab(sqlTab)
         try? engine.touchSavedQueryOpened(savedQueryId: entry.savedQueryId)
         return tabId

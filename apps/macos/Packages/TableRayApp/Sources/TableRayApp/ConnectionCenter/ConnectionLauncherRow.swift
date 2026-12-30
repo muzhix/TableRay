@@ -10,9 +10,11 @@ struct ConnectionLauncherRow: View {
     let probeStatus: ConnectionProbeStatus?
     let onTapCard: () -> Void
     let onOpenWorkspace: () -> Void
+    let onDisconnect: () -> Void
     let onEdit: () -> Void
 
     @State private var isHovering = false
+    @State private var isHoveringDisconnect = false
 
     var body: some View {
         let envColor = SemanticTokens.environmentColor(for: profile.environmentTag.tone)
@@ -188,8 +190,60 @@ struct ConnectionLauncherRow: View {
         }
     }
 
-    private var trailingActions: some View {
+    private var cardBackground: Color {
+        if isSelected {
+            return Color.accentColor.opacity(0.08)
+        }
+        if isHovering {
+            return SemanticTokens.subtleSurface
+        }
+        return SemanticTokens.textBackground
+    }
+
+    private var cardBorderColor: Color {
+        if isSelected {
+            return Color.accentColor.opacity(0.62)
+        }
+        if isHovering {
+            return SemanticTokens.separator.opacity(0.85)
+        }
+        return SemanticTokens.separator.opacity(0.45)
+    }
+}
+
+private extension ConnectionLauncherRow {
+    var trailingActions: some View {
         HStack(spacing: 8) {
+            if isOpenInWorkspace {
+                Button(action: onDisconnect) {
+                    Image(systemName: "xmark.circle")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(
+                            isHoveringDisconnect ? SemanticTokens.dangerAccent : SemanticTokens.secondaryText
+                        )
+                        .frame(width: 30, height: 28)
+                        .background(
+                            isHoveringDisconnect
+                                ? SemanticTokens.dangerAccent.opacity(0.10)
+                                : SemanticTokens.controlBackground,
+                            in: RoundedRectangle(cornerRadius: 7)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(
+                                    isHoveringDisconnect
+                                        ? SemanticTokens.dangerAccent.opacity(0.45)
+                                        : SemanticTokens.separator.opacity(0.65),
+                                    lineWidth: 0.75
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveringDisconnect = $0 }
+                .help("断开并关闭工作窗口")
+                .accessibilityLabel("断开并关闭工作窗口")
+            }
+
             Button(action: onEdit) {
                 Image(systemName: "pencil")
                     .font(.system(size: 13, weight: .medium))
@@ -233,28 +287,6 @@ struct ConnectionLauncherRow: View {
         .opacity(isSelected || isHovering ? 1.0 : 0.78)
     }
 
-    private var cardBackground: Color {
-        if isSelected {
-            return Color.accentColor.opacity(0.08)
-        }
-        if isHovering {
-            return SemanticTokens.subtleSurface
-        }
-        return SemanticTokens.textBackground
-    }
-
-    private var cardBorderColor: Color {
-        if isSelected {
-            return Color.accentColor.opacity(0.62)
-        }
-        if isHovering {
-            return SemanticTokens.separator.opacity(0.85)
-        }
-        return SemanticTokens.separator.opacity(0.45)
-    }
-}
-
-private extension ConnectionLauncherRow {
     var tlsSummaryBadge: some View {
         ConnectionChannelBadge(
             tlsPolicy: profile.tlsPolicy,

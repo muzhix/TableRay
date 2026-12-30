@@ -140,68 +140,32 @@ public final class AppRuntime {
         guard let entry = openWorkspaces[instanceId] else { return }
         entry.window = window
         window.title = Self.workspaceWindowTitle(for: entry.controller.profile)
-        if entry.closeDelegate == nil {
-            let delegate = WorkspaceWindowCloseDelegate(instanceId: instanceId, runtime: self)
+        if let existingProxy = entry.closeDelegate {
+            if window.delegate !== existingProxy {
+                if let current = window.delegate, !(current is WorkspaceWindowCloseDelegate) {
+                    existingProxy.forwardedDelegate = current
+                }
+                window.delegate = existingProxy
+            }
+        } else {
+            let originalDelegate = (window.delegate is WorkspaceWindowCloseDelegate) ? nil : window.delegate
+            let delegate = WorkspaceWindowCloseDelegate(
+                instanceId: instanceId,
+                runtime: self,
+                forwardedDelegate: originalDelegate
+            )
             entry.closeDelegate = delegate
             window.delegate = delegate
         }
     }
 
-    /// Evaluates aggregated close-blocking hazards across every open workspace window (`⌘Q` guard).
-    public func evaluateApplicationTermination() -> NSApplication.TerminateReply {
-        let summaries = openWorkspaces.values.map { entry in
-            WindowCloseGuardSummary.evaluate(
-                tabs: entry.controller.tabRegistry.tabs,
-                runningTasks: entry.controller.taskJobs
-            )
-        }
-        let combined = WindowCloseGuardSummary.aggregate(summaries)
-        guard combined.requiresBlockingDecision else {
-            return .terminateNow
-        }
-
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "确认退出 TableRay？"
-        alert.informativeText = combined.detailLines.joined(separator: "\n")
-        alert.addButton(withTitle: "取消退出")
-        let confirmBtn = alert.addButton(withTitle: combined.primaryConfirmActionTitle)
-        confirmBtn.hasDestructiveAction = true
-
-        let response = alert.runModal()
-        guard response == .alertSecondButtonReturn else {
-            return .terminateCancel
-        }
-
-        let entries = Array(openWorkspaces.values)
-        Task { @MainActor in
-            for entry in entries {
-                entry.bypassCloseGuardOnce = true
-                await self.teardownWorkspaceSafely(entry.controller)
-            }
-            NSApplication.shared.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
-    }
-
-    /// Rolls back all active transactions, cancels running background tasks, and closes sessions cleanly.
-    func teardownWorkspaceSafely(_ controller: ConnectedWorkspaceController) async {
-        let activeJobs = controller.taskJobs.filter {
-            $0.status == .running && ($0.taskKind == .importData || $0.taskKind == .scriptRun)
-        }
-        for job in activeJobs {
-            _ = controller.engine.cancelTask(taskId: job.taskId)
-        }
-        for sql in controller.sqlTabs where sql.transactionState.isActiveOrAborted {
-            if let sid = sql.sessionId {
-                _ = try? await controller.engine.rollbackTx(sessionId: sid)
-            }
-        }
-        await controller.closeAllSessions()
+    func removeWorkspaceEntry(instanceId: UUID) -> ActiveWorkspaceEntry? {
+        openWorkspaces.removeValue(forKey: instanceId)
     }
 
     public func unregisterWorkspace(instanceId: UUID) {
         openWorkspaces.removeValue(forKey: instanceId)
+        refreshGlobalStatusBarActivity()
     }
 
     public func openWorkspaceCount(forConnectionId connectionId: String) -> Int {
@@ -303,7 +267,7 @@ public final class AppRuntime {
         UserDefaults.standard.set(updated, forKey: recentStorageKey)
     }
 
-    private func focusWindow(_ window: NSWindow?) {
+    func focusWindow(_ window: NSWindow?) {
         NSApplication.shared.activate(ignoringOtherApps: true)
         guard let window else { return }
         if window.isMiniaturized {
@@ -340,18 +304,28 @@ struct WindowReferenceAccessor: NSViewRepresentable {
     let onResolve: (NSWindow) -> Void
 
     func makeNSView(context _: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            if let window = view.window {
-                onResolve(window)
-            }
-        }
+        let view = WindowObservingView()
+        view.onWindowAttached = onResolve
         return view
     }
 
     func updateNSView(_ nsView: NSView, context _: Context) {
+        if let observingView = nsView as? WindowObservingView {
+            observingView.onWindowAttached = onResolve
+        }
         if let window = nsView.window {
             onResolve(window)
+        }
+    }
+}
+
+private final class WindowObservingView: NSView {
+    var onWindowAttached: ((NSWindow) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            onWindowAttached?(window)
         }
     }
 }

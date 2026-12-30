@@ -210,6 +210,7 @@ struct ConnectionCenterFooterBar: View {
     let feedback: ConnectionFeedbackBanner?
     let onTest: () -> Void
     let onEdit: () -> Void
+    let onDisconnect: () -> Void
     let onOpenWorkspace: () -> Void
 
     var body: some View {
@@ -233,6 +234,12 @@ struct ConnectionCenterFooterBar: View {
             Button("编辑配置…", action: onEdit)
                 .controlSize(.regular)
                 .disabled(selectedProfile == nil)
+
+            if isSelectedOpen {
+                Button("断开连接", action: onDisconnect)
+                    .controlSize(.regular)
+                    .disabled(selectedProfile == nil)
+            }
 
             Button(isSelectedOpen ? "切换到工作窗口" : "打开工作窗口", action: onOpenWorkspace)
                 .buttonStyle(.borderedProminent)

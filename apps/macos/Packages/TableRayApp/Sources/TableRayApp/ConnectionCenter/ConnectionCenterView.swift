@@ -171,6 +171,9 @@ private extension ConnectionCenterView {
                     onEdit: {
                         if let selected = selectedProfile { beginEdit(selected) }
                     },
+                    onDisconnect: {
+                        if let selected = selectedProfile { disconnectProfile(selected) }
+                    },
                     onOpenWorkspace: {
                         if let selected = selectedProfile { openProfile(selected, forceNewWindow: false) }
                     }
@@ -250,6 +253,10 @@ private extension ConnectionCenterView {
                 selectedProfileId = profile.connectionId
                 openProfile(profile, forceNewWindow: false)
             },
+            onDisconnect: {
+                selectedProfileId = profile.connectionId
+                disconnectProfile(profile)
+            },
             onEdit: {
                 selectedProfileId = profile.connectionId
                 beginEdit(profile)
@@ -267,6 +274,18 @@ private extension ConnectionCenterView {
             openProfile(profile, forceNewWindow: false)
         } label: {
             Label(isOpen ? "切换到工作窗口" : "打开工作窗口", systemImage: "arrow.up.right.square")
+        }
+        if isOpen {
+            let openCount = runtime.openWorkspaceCount(forConnectionId: profile.connectionId)
+            Button {
+                selectedProfileId = profile.connectionId
+                disconnectProfile(profile)
+            } label: {
+                Label(
+                    openCount > 1 ? "断开并关闭全部工作窗口（\(openCount)）" : "断开并关闭工作窗口",
+                    systemImage: "xmark.circle"
+                )
+            }
         }
         Button {
             selectedProfileId = profile.connectionId

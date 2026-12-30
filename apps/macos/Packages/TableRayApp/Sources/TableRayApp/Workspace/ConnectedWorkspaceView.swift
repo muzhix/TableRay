@@ -6,6 +6,7 @@ import SwiftUI
 public struct ConnectedWorkspaceView: View {
     @Bindable public var controller: ConnectedWorkspaceController
     public let onShowConnectionCenter: () -> Void
+    public let onCloseWorkspaceWindow: () -> Void
 
     @State private var clearingVerificationId: String?
     @State private var clearReasonInput = ""
@@ -16,10 +17,12 @@ public struct ConnectedWorkspaceView: View {
 
     public init(
         controller: ConnectedWorkspaceController,
-        onShowConnectionCenter: @escaping () -> Void
+        onShowConnectionCenter: @escaping () -> Void,
+        onCloseWorkspaceWindow: @escaping () -> Void = {}
     ) {
         self.controller = controller
         self.onShowConnectionCenter = onShowConnectionCenter
+        self.onCloseWorkspaceWindow = onCloseWorkspaceWindow
     }
 
     public var body: some View {
@@ -155,7 +158,8 @@ public struct ConnectedWorkspaceView: View {
                 capabilityMatrix: controller.capabilityMatrix,
                 activeDatabase: controller.activeDatabaseName,
                 activeTab: controller.activeTab,
-                isCompact: isCompactWindow
+                isCompact: isCompactWindow,
+                onCloseWorkspaceWindow: onCloseWorkspaceWindow
             )
         }
 
@@ -348,6 +352,8 @@ private extension ConnectedWorkspaceView {
         Button("") {
             if let activeId = controller.tabRegistry.activeTabId {
                 Task { await controller.requestCloseTab(id: activeId) }
+            } else {
+                onCloseWorkspaceWindow()
             }
         }
         .keyboardShortcut("w", modifiers: .command)

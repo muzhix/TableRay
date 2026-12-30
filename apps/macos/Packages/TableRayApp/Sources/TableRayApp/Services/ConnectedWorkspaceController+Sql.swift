@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// and verification-item / menu-bar state synchronization for `ConnectedWorkspaceController`.
 public extension ConnectedWorkspaceController {
     func openNewSqlTab(database: String? = nil, schema: String? = nil, initialSql: String = "") async {
+        guard !isClosing else { return }
         sqlCounter += 1
         let targetDb = database ?? activeDatabaseName ?? profile.defaultDatabase ?? ""
         var sqlTab = SqlTabDocumentState(
@@ -18,10 +19,15 @@ public extension ConnectedWorkspaceController {
             let handle = try await engine.openSession(
                 makeConnectRequest(purpose: .query, databaseOverride: targetDb.isEmpty ? nil : targetDb)
             )
+            if isClosing {
+                _ = try? await engine.closeSession(sessionId: handle.sessionId)
+                return
+            }
             sqlTab.sessionId = handle.sessionId
         } catch {
             sqlTab.statusMessage = error.localizedDescription
         }
+        guard !isClosing else { return }
         _ = tabRegistry.appendSqlTab(sqlTab)
     }
 
@@ -72,10 +78,15 @@ public extension ConnectedWorkspaceController {
             let handle = try await engine.openSession(
                 makeConnectRequest(purpose: .query, databaseOverride: targetDb.isEmpty ? nil : targetDb)
             )
+            if isClosing {
+                _ = try? await engine.closeSession(sessionId: handle.sessionId)
+                return nil
+            }
             sqlTab.sessionId = handle.sessionId
         } catch {
             sqlTab.statusMessage = error.localizedDescription
         }
+        guard !isClosing else { return nil }
         let tabId = tabRegistry.appendSqlTab(sqlTab)
         recordRecentFile(url: standardized)
         return tabId
@@ -290,18 +301,32 @@ public extension ConnectedWorkspaceController {
     }
 
     func closeAllSessions() async {
-        if let metaId = metadataSessionId {
+        markClosing()
+        let metaId = metadataSessionId
+        metadataSessionId = nil
+        if let metaId {
             _ = try? await engine.closeSession(sessionId: metaId)
-            metadataSessionId = nil
         }
-        if let browseId = browseSessionId {
+
+        let browseId = browseSessionId
+        browseSessionId = nil
+        if let browseId {
             _ = try? await engine.closeSession(sessionId: browseId)
-            browseSessionId = nil
         }
+
+        var sqlSessionIds: [UInt64] = []
         for sql in sqlTabs {
+            let tabId = "sql:\(sql.id.uuidString)"
             if let sid = sql.sessionId {
-                _ = try? await engine.closeSession(sessionId: sid)
+                sqlSessionIds.append(sid)
             }
+            tabRegistry.updateSqlTab(id: tabId) { tab in
+                tab.sessionId = nil
+                tab.isRunning = false
+            }
+        }
+        for sid in sqlSessionIds {
+            _ = try? await engine.closeSession(sessionId: sid)
         }
     }
 

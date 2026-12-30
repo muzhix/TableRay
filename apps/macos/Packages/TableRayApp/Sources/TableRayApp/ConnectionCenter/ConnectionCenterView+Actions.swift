@@ -262,6 +262,13 @@ extension ConnectionCenterView {
         return (dbSec, sshSec.isEmpty ? nil : sshSec)
     }
 
+    func disconnectProfile(_ profile: AppConnectionProfile) {
+        let count = runtime.requestCloseWorkspaces(forConnectionId: profile.connectionId)
+        if count > 0, runtime.openWorkspaceCount(forConnectionId: profile.connectionId) == 0 {
+            setFeedback("已断开并关闭「\(profile.name)」工作窗口", tone: .neutral)
+        }
+    }
+
     func openProfile(
         _ profile: AppConnectionProfile,
         typedPassword: String = "",

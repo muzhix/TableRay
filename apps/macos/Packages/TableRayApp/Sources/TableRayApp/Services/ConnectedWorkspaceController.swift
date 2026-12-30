@@ -43,6 +43,7 @@ public final class ConnectedWorkspaceController {
     public var statusMessage: String?
     public var pendingRevisionUpdateBanner: String?
     public var pendingCloseDecision: (tabId: String?, decision: CloseProtectionDecision)?
+    public private(set) var isClosing: Bool = false
 
     // M3 Controlled Editing, Verification Probe, Export & Task Center state
     public var activeCellEdit: ActiveCellEditTarget?
@@ -104,13 +105,28 @@ public final class ConnectedWorkspaceController {
         }
     }
 
+    public func markClosing() {
+        isClosing = true
+    }
+
     public func connectInitialSessions() async {
+        guard !isClosing else { return }
         do {
             let metaHandle = try await engine.openSession(makeConnectRequest(purpose: .metadata))
+            if isClosing {
+                _ = try? await engine.closeSession(sessionId: metaHandle.sessionId)
+                return
+            }
             metadataSessionId = metaHandle.sessionId
             let browseHandle = try await engine.openSession(makeConnectRequest(purpose: .browse))
+            if isClosing {
+                _ = try? await engine.closeSession(sessionId: browseHandle.sessionId)
+                await closeAllSessions()
+                return
+            }
             browseSessionId = browseHandle.sessionId
             capabilityMatrix = try await engine.inspectCapabilities(sessionId: metaHandle.sessionId)
+            guard !isClosing else { return }
             await loadLazyRootTree()
             refreshVerificationsAndMenuBar()
             refreshTasksAndAttention()
@@ -118,7 +134,9 @@ public final class ConnectedWorkspaceController {
             refreshRecentSqlFiles()
             refreshQueryHistory()
         } catch {
-            statusMessage = error.localizedDescription
+            if !isClosing {
+                statusMessage = error.localizedDescription
+            }
         }
     }
 
