@@ -5,12 +5,18 @@ import Foundation
 public extension SqlTextKit2TextView {
     func dismissCompletion() {
         completionDebounceTask?.cancel()
+        completionDebounceTask = nil
         completionPanel.dismiss()
     }
 
     func scheduleCompletion(immediate: Bool) {
         completionDebounceTask?.cancel()
+        completionDebounceTask = nil
         if hasMarkedText() {
+            completionPanel.dismiss()
+            return
+        }
+        if !immediate, !shouldAutoTriggerCompletion(at: selectedRange().location) {
             completionPanel.dismiss()
             return
         }
@@ -27,22 +33,30 @@ public extension SqlTextKit2TextView {
 
     internal func handleCompletionKeyDown(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
         guard completionPanel.isVisible else { return false }
+        if flags.contains(.command) || flags.contains(.control) {
+            dismissCompletion()
+            return false
+        }
         switch event.keyCode {
-        case 125:
+        case 125 where flags.isEmpty:
             completionPanel.moveSelection(delta: 1)
             return true
-        case 126:
+        case 126 where flags.isEmpty:
             completionPanel.moveSelection(delta: -1)
             return true
-        case 48, 36, 76 where flags.isEmpty:
+        case 48 where flags.isEmpty, 36 where flags.isEmpty, 76 where flags.isEmpty:
             if let item = completionPanel.selectedItem {
                 applyCompletion(item)
                 return true
             }
+            dismissCompletion()
             return false
         case 53 where flags.isEmpty:
             dismissCompletion()
             return true
+        case 123, 124, 125, 126, 115, 119, 116, 121:
+            dismissCompletion()
+            return false
         default:
             return false
         }
@@ -50,7 +64,7 @@ public extension SqlTextKit2TextView {
 
     internal func applyCompletion(_ item: SqlCompletionItem) {
         guard !hasMarkedText() else {
-            completionPanel.dismiss()
+            dismissCompletion()
             return
         }
         let nsText = string as NSString
@@ -68,25 +82,28 @@ public extension SqlTextKit2TextView {
         }
         let replaceRange = NSRange(location: tokenStart, length: cursor - tokenStart)
         if shouldChangeText(in: replaceRange, replacementString: item.label) {
+            isApplyingCompletion = true
+            defer { isApplyingCompletion = false }
             replaceCharacters(in: replaceRange, with: item.label)
             didChangeText()
             let newCursor = NSRange(location: tokenStart + (item.label as NSString).length, length: 0)
             setSelectedRange(newCursor)
         }
-        completionPanel.dismiss()
+        dismissCompletion()
     }
 
     private func presentCompletionIfNeeded(allowShortPrefix: Bool) {
         guard !hasMarkedText(),
               let window,
-              window.firstResponder === self
+              window.firstResponder === self,
+              !NSApp.isActive || window.isKeyWindow
         else {
-            completionPanel.dismiss()
+            dismissCompletion()
             return
         }
         let cursor = selectedRange().location
         if !allowShortPrefix, !shouldAutoTriggerCompletion(at: cursor) {
-            completionPanel.dismiss()
+            dismissCompletion()
             return
         }
         let meta = completionMetadataProvider?() ?? SqlCompletionMetadata(schemas: [], tables: [], columnsByTable: [:])
@@ -101,7 +118,7 @@ public extension SqlTextKit2TextView {
             limit: 16
         )
         guard !items.isEmpty else {
-            completionPanel.dismiss()
+            dismissCompletion()
             return
         }
         let caretRect = firstRect(forCharacterRange: NSRange(location: cursor, length: 0), actualRange: nil)

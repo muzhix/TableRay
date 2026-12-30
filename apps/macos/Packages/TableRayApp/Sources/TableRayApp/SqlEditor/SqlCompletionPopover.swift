@@ -8,9 +8,16 @@ import SwiftUI
 final class SqlCompletionPanelController {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<SqlCompletionListView>?
+    private var notificationTokens: [NSObjectProtocol] = []
+    private var localMouseMonitor: Any?
     private(set) var items: [SqlCompletionItem] = []
     private(set) var selectedIndex: Int = 0
     var onSelectItem: ((SqlCompletionItem) -> Void)?
+    var onExternalDismiss: (() -> Void)?
+
+    var panelWindow: NSWindow? {
+        panel
+    }
 
     var isVisible: Bool {
         panel?.isVisible ?? false
@@ -48,10 +55,12 @@ final class SqlCompletionPanelController {
         let targetPanel = ensurePanel()
         updateContentView()
         targetPanel.setFrame(frame, display: true)
+        hostingView?.frame = NSRect(origin: .zero, size: frame.size)
         if targetPanel.parent !== parentWindow {
             targetPanel.parent?.removeChildWindow(targetPanel)
             parentWindow.addChildWindow(targetPanel, ordered: .above)
         }
+        installDismissMonitors(for: parentWindow)
         targetPanel.orderFront(nil)
     }
 
@@ -62,11 +71,77 @@ final class SqlCompletionPanelController {
     }
 
     func dismiss() {
+        tearDownMonitorsAndObservers()
         items = []
         selectedIndex = 0
         if let panel {
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
+        }
+    }
+
+    private func triggerExternalDismiss() {
+        if let onExternalDismiss {
+            onExternalDismiss()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func installDismissMonitors(for parentWindow: NSWindow) {
+        tearDownMonitorsAndObservers()
+        let center = NotificationCenter.default
+        let windowEvents: [Notification.Name] = [
+            NSWindow.didResignKeyNotification,
+            NSWindow.willCloseNotification,
+            NSWindow.willMiniaturizeNotification,
+            NSWindow.didMoveNotification,
+            NSWindow.didResizeNotification,
+        ]
+        notificationTokens = windowEvents.map { name in
+            center.addObserver(forName: name, object: parentWindow, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.triggerExternalDismiss()
+                }
+            }
+        }
+        notificationTokens.append(
+            center.addObserver(
+                forName: NSApplication.didResignActiveNotification,
+                object: NSApplication.shared,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.triggerExternalDismiss()
+                }
+            }
+        )
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.handleLocalMouseDown(in: event.window)
+            }
+            return event
+        }
+    }
+
+    func handleLocalMouseDown(in eventWindow: NSWindow?) {
+        guard isVisible else { return }
+        if eventWindow !== panel {
+            triggerExternalDismiss()
+        }
+    }
+
+    private func tearDownMonitorsAndObservers() {
+        let center = NotificationCenter.default
+        for token in notificationTokens {
+            center.removeObserver(token)
+        }
+        notificationTokens.removeAll()
+        if let monitor = localMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMouseMonitor = nil
         }
     }
 
@@ -102,6 +177,7 @@ final class SqlCompletionPanelController {
             hostingView.rootView = view
         } else {
             let hosting = NSHostingView(rootView: view)
+            hosting.autoresizingMask = [.width, .height]
             panel?.contentView = hosting
             hostingView = hosting
         }
@@ -116,7 +192,7 @@ private struct SqlCompletionListView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 1) {
+                VStack(spacing: 1) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                         let isSelected = idx == selectedIndex
                         Button {
@@ -156,13 +232,14 @@ private struct SqlCompletionListView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .id(idx)
+                        .id(item.id)
                     }
                 }
                 .padding(4)
             }
             .onChange(of: selectedIndex) { _, newIdx in
-                proxy.scrollTo(newIdx, anchor: .center)
+                guard newIdx >= 0, newIdx < items.count else { return }
+                proxy.scrollTo(items[newIdx].id, anchor: .center)
             }
         }
         .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 8))

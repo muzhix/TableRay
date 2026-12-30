@@ -189,6 +189,7 @@ public struct SqlTabWorkspaceView: View {
         )
         return SqlEditorViewRepresentable(
             text: binding,
+            tabId: tabId,
             dialect: controller.profile.dialect,
             fontSize: fontSize,
             jumpTarget: state.jumpTarget,
