@@ -568,9 +568,9 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
  */
 public protocol CoreEngineHandleProtocol : AnyObject {
     
-    func applyRowChanges(planId: String, approval: FfiWriteApproval, password: String) async throws  -> FfiRowApplyOutcome
+    func applyRowChanges(planId: String, approval: FfiWriteApproval, password: String, sshPassword: String?) async throws  -> FfiRowApplyOutcome
     
-    func applySingleTableDdlPlan(planId: String, approval: FfiWriteApproval, passwordOrToken: String) async throws  -> FfiDdlApplyOutcome
+    func applySingleTableDdlPlan(planId: String, approval: FfiWriteApproval, passwordOrToken: String, sshPassword: String?) async throws  -> FfiDdlApplyOutcome
     
     func attentionSummary() throws  -> FfiAttentionSummary
     
@@ -676,7 +676,7 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func previewSingleTableDdlPlan(draft: FfiTableSchemaDraft) throws  -> FfiSingleTableDdlPlan
     
-    func probeVerification(verificationId: String, password: String) async throws  -> FfiVerificationProbeResult
+    func probeVerification(verificationId: String, password: String, sshPassword: String?) async throws  -> FfiVerificationProbeResult
     
     /**
      * Bounded batch transfer (`<= 512 rows` or `<= 1 MiB` whichever comes first) for synthetic streams.
@@ -704,9 +704,9 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func sessionStatus(sessionId: UInt64) async throws  -> FfiSessionStatusSnapshot
     
-    func startCsvImport(spec: FfiImportSpec, approval: FfiWriteApproval, passwordOrToken: String) async throws  -> FfiImportOutcome
+    func startCsvImport(spec: FfiImportSpec, approval: FfiWriteApproval, passwordOrToken: String, sshPassword: String?) async throws  -> FfiImportOutcome
     
-    func startExport(spec: FfiExportSpec, targetPath: String, password: String?) async throws  -> FfiExportOutcome
+    func startExport(spec: FfiExportSpec, targetPath: String, password: String?, sshPassword: String?) async throws  -> FfiExportOutcome
     
     func startQuery(sessionId: UInt64, sql: String, rowCap: UInt64?) throws  -> FfiRunHandle
     
@@ -781,13 +781,13 @@ public convenience init(dataDir: String)throws  {
     
 
     
-open func applyRowChanges(planId: String, approval: FfiWriteApproval, password: String)async throws  -> FfiRowApplyOutcome {
+open func applyRowChanges(planId: String, approval: FfiWriteApproval, password: String, sshPassword: String?)async throws  -> FfiRowApplyOutcome {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_tableray_ffi_fn_method_coreenginehandle_apply_row_changes(
                     self.uniffiClonePointer(),
-                    FfiConverterString.lower(planId),FfiConverterTypeFfiWriteApproval.lower(approval),FfiConverterString.lower(password)
+                    FfiConverterString.lower(planId),FfiConverterTypeFfiWriteApproval.lower(approval),FfiConverterString.lower(password),FfiConverterOptionString.lower(sshPassword)
                 )
             },
             pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
@@ -798,13 +798,13 @@ open func applyRowChanges(planId: String, approval: FfiWriteApproval, password: 
         )
 }
     
-open func applySingleTableDdlPlan(planId: String, approval: FfiWriteApproval, passwordOrToken: String)async throws  -> FfiDdlApplyOutcome {
+open func applySingleTableDdlPlan(planId: String, approval: FfiWriteApproval, passwordOrToken: String, sshPassword: String?)async throws  -> FfiDdlApplyOutcome {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_tableray_ffi_fn_method_coreenginehandle_apply_single_table_ddl_plan(
                     self.uniffiClonePointer(),
-                    FfiConverterString.lower(planId),FfiConverterTypeFfiWriteApproval.lower(approval),FfiConverterString.lower(passwordOrToken)
+                    FfiConverterString.lower(planId),FfiConverterTypeFfiWriteApproval.lower(approval),FfiConverterString.lower(passwordOrToken),FfiConverterOptionString.lower(sshPassword)
                 )
             },
             pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
@@ -1383,13 +1383,13 @@ open func previewSingleTableDdlPlan(draft: FfiTableSchemaDraft)throws  -> FfiSin
 })
 }
     
-open func probeVerification(verificationId: String, password: String)async throws  -> FfiVerificationProbeResult {
+open func probeVerification(verificationId: String, password: String, sshPassword: String?)async throws  -> FfiVerificationProbeResult {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_tableray_ffi_fn_method_coreenginehandle_probe_verification(
                     self.uniffiClonePointer(),
-                    FfiConverterString.lower(verificationId),FfiConverterString.lower(password)
+                    FfiConverterString.lower(verificationId),FfiConverterString.lower(password),FfiConverterOptionString.lower(sshPassword)
                 )
             },
             pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
@@ -1526,13 +1526,13 @@ open func sessionStatus(sessionId: UInt64)async throws  -> FfiSessionStatusSnaps
         )
 }
     
-open func startCsvImport(spec: FfiImportSpec, approval: FfiWriteApproval, passwordOrToken: String)async throws  -> FfiImportOutcome {
+open func startCsvImport(spec: FfiImportSpec, approval: FfiWriteApproval, passwordOrToken: String, sshPassword: String?)async throws  -> FfiImportOutcome {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_tableray_ffi_fn_method_coreenginehandle_start_csv_import(
                     self.uniffiClonePointer(),
-                    FfiConverterTypeFfiImportSpec.lower(spec),FfiConverterTypeFfiWriteApproval.lower(approval),FfiConverterString.lower(passwordOrToken)
+                    FfiConverterTypeFfiImportSpec.lower(spec),FfiConverterTypeFfiWriteApproval.lower(approval),FfiConverterString.lower(passwordOrToken),FfiConverterOptionString.lower(sshPassword)
                 )
             },
             pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
@@ -1543,13 +1543,13 @@ open func startCsvImport(spec: FfiImportSpec, approval: FfiWriteApproval, passwo
         )
 }
     
-open func startExport(spec: FfiExportSpec, targetPath: String, password: String?)async throws  -> FfiExportOutcome {
+open func startExport(spec: FfiExportSpec, targetPath: String, password: String?, sshPassword: String?)async throws  -> FfiExportOutcome {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_tableray_ffi_fn_method_coreenginehandle_start_export(
                     self.uniffiClonePointer(),
-                    FfiConverterTypeFfiExportSpec.lower(spec),FfiConverterString.lower(targetPath),FfiConverterOptionString.lower(password)
+                    FfiConverterTypeFfiExportSpec.lower(spec),FfiConverterString.lower(targetPath),FfiConverterOptionString.lower(password),FfiConverterOptionString.lower(sshPassword)
                 )
             },
             pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
@@ -16033,10 +16033,10 @@ private var initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_apply_row_changes() != 13890) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_apply_row_changes() != 13862) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_apply_single_table_ddl_plan() != 9014) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_apply_single_table_ddl_plan() != 15439) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_attention_summary() != 3005) {
@@ -16186,7 +16186,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_preview_single_table_ddl_plan() != 62111) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_probe_verification() != 59235) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_probe_verification() != 46933) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_read_batch() != 52067) {
@@ -16219,10 +16219,10 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_session_status() != 63768) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_start_csv_import() != 58143) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_start_csv_import() != 5233) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_start_export() != 27351) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_start_export() != 63010) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_start_query() != 40345) {

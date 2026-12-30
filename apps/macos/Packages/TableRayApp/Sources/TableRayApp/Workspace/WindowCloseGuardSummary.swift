@@ -1,18 +1,35 @@
 import Foundation
 
 /// Aggregated window/application close protection summary (`blueprint.md §5.2, §9.1`, `M4-09`).
-/// Prevents nested AppKit sheets when multiple tabs have uncommitted drafts or active transactions.
+/// Prevents nested AppKit sheets when multiple tabs have uncommitted drafts, active transactions,
+/// or running background import/script jobs.
 public struct WindowCloseGuardSummary: Sendable, Equatable {
     public let editDraftTables: [String]
     public let schemaDraftTables: [String]
     public let activeTransactionTabs: [String]
     public let dirtySqlTabs: [String]
+    public let runningBackgroundTasks: [String]
+
+    public init(
+        editDraftTables: [String],
+        schemaDraftTables: [String],
+        activeTransactionTabs: [String],
+        dirtySqlTabs: [String],
+        runningBackgroundTasks: [String] = []
+    ) {
+        self.editDraftTables = editDraftTables
+        self.schemaDraftTables = schemaDraftTables
+        self.activeTransactionTabs = activeTransactionTabs
+        self.dirtySqlTabs = dirtySqlTabs
+        self.runningBackgroundTasks = runningBackgroundTasks
+    }
 
     public var requiresBlockingDecision: Bool {
         !editDraftTables.isEmpty
             || !schemaDraftTables.isEmpty
             || !activeTransactionTabs.isEmpty
             || !dirtySqlTabs.isEmpty
+            || !runningBackgroundTasks.isEmpty
     }
 
     /// True when any SQL tab holds an open or aborted transaction (`InTransaction` / `InTransactionAborted`).
@@ -24,6 +41,9 @@ public struct WindowCloseGuardSummary: Sendable, Equatable {
     public var primaryConfirmActionTitle: String {
         if hasActiveTransaction {
             return "回滚活动事务并放弃暂存关闭"
+        }
+        if !runningBackgroundTasks.isEmpty {
+            return "取消运行中任务并关闭"
         }
         return "放弃未提交内容并关闭"
     }
@@ -45,11 +65,17 @@ public struct WindowCloseGuardSummary: Sendable, Equatable {
         if !dirtySqlTabs.isEmpty {
             lines.append("• 未保存 SQL 标签（\(dirtySqlTabs.count)）：\(dirtySqlTabs.joined(separator: "、"))")
         }
+        if !runningBackgroundTasks.isEmpty {
+            lines.append("• 运行中后台任务（\(runningBackgroundTasks.count)）：\(runningBackgroundTasks.joined(separator: "、"))")
+        }
         return lines
     }
 
-    /// Inspects all open tabs in a workspace window and summarizes every close-blocking hazard.
-    public static func evaluate(tabs: [WorkspaceTabItem]) -> WindowCloseGuardSummary {
+    /// Inspects all open tabs (and optional active background tasks) in a workspace window.
+    public static func evaluate(
+        tabs: [WorkspaceTabItem],
+        runningTasks: [AppTaskJobRecord] = []
+    ) -> WindowCloseGuardSummary {
         var editDrafts: [String] = []
         var schemaDrafts: [String] = []
         var activeTxs: [String] = []
@@ -73,11 +99,28 @@ public struct WindowCloseGuardSummary: Sendable, Equatable {
             }
         }
 
+        let activeBgTasks = runningTasks
+            .filter { $0.status == .running && ($0.taskKind == .importData || $0.taskKind == .scriptRun) }
+            .map(\.scopeSummary)
+
         return WindowCloseGuardSummary(
             editDraftTables: editDrafts,
             schemaDraftTables: schemaDrafts,
             activeTransactionTabs: activeTxs,
-            dirtySqlTabs: dirtySqls
+            dirtySqlTabs: dirtySqls,
+            runningBackgroundTasks: activeBgTasks
+        )
+    }
+
+    /// Combines multiple workspace window summaries for application-wide quit protection
+    /// (`applicationShouldTerminate`).
+    public static func aggregate(_ summaries: [WindowCloseGuardSummary]) -> WindowCloseGuardSummary {
+        WindowCloseGuardSummary(
+            editDraftTables: summaries.flatMap(\.editDraftTables),
+            schemaDraftTables: summaries.flatMap(\.schemaDraftTables),
+            activeTransactionTabs: summaries.flatMap(\.activeTransactionTabs),
+            dirtySqlTabs: summaries.flatMap(\.dirtySqlTabs),
+            runningBackgroundTasks: summaries.flatMap(\.runningBackgroundTasks)
         )
     }
 }

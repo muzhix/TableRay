@@ -102,6 +102,12 @@ public struct WorkspaceSidebarView: View {
                 onEditTableProperties: { summary in
                     Task { await controller.openTablePropertiesSheet(for: summary.identity) }
                 },
+                onCreateTable: { database, schema in
+                    controller.openCreateTableSheet(database: database, schema: schema)
+                },
+                onImportCsv: { summary in
+                    Task { await controller.openImportWizardSheet(for: summary.identity) }
+                },
                 onNewSqlForContext: { database, schema in
                     Task { await controller.openNewSqlTab(database: database, schema: schema) }
                 },
@@ -169,8 +175,10 @@ public struct WorkspaceSidebarView: View {
             controller.rebuildFocusedTreeFromCache()
         }
     }
+}
 
-    private var sidebarFooter: some View {
+private extension WorkspaceSidebarView {
+    var sidebarFooter: some View {
         HStack(spacing: 6) {
             if selectedTab == .history {
                 historyFooterActions
@@ -188,9 +196,13 @@ public struct WorkspaceSidebarView: View {
         .frame(height: SemanticTokens.bottomBarHeight)
     }
 
-    private var defaultFooterActions: some View {
+    var defaultFooterActions: some View {
         HStack(spacing: 6) {
             Menu {
+                Button("新建表…") {
+                    controller.openCreateTableSheet()
+                }
+                Divider()
                 Button("新建独立 SQL 标签 (⌘T)") {
                     Task { await controller.openNewSqlTab() }
                 }
@@ -237,7 +249,7 @@ public struct WorkspaceSidebarView: View {
         }
     }
 
-    private var historyFooterActions: some View {
+    var historyFooterActions: some View {
         HStack(spacing: 6) {
             Button {
                 controller.refreshQueryHistoryPage(resetPagination: true)
@@ -266,7 +278,7 @@ public struct WorkspaceSidebarView: View {
         }
     }
 
-    private var footerCountText: String {
+    var footerCountText: String {
         switch selectedTab {
         case .objects:
             "\(controller.activeDatabaseObjectCount) 个对象"

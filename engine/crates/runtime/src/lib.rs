@@ -38,7 +38,7 @@ use crate::storage::LocalStore;
 use crate::synthetic_stream::SyntheticStreamRegistry;
 use crate::task::manager::TaskManager;
 
-pub use connection::connect_request_from_profile;
+pub use connection::{connect_request_from_profile, connect_request_from_profile_with_ssh};
 pub use query::RunHandle;
 pub use session::{CancelReceipt, CloseOutcome, SessionHandle, SessionStatusSnapshot};
 pub use transfer::{ExportBenchSummary, write_csv_field_rfc4180};
@@ -497,6 +497,17 @@ impl CoreEngineFacade {
         approval: WriteApproval,
         credential: EphemeralCredential,
     ) -> Result<DdlApplyOutcome, EngineError> {
+        self.apply_single_table_ddl_plan_with_ssh(plan_id, approval, credential, None)
+            .await
+    }
+
+    pub async fn apply_single_table_ddl_plan_with_ssh(
+        &self,
+        plan_id: &str,
+        approval: WriteApproval,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
+    ) -> Result<DdlApplyOutcome, EngineError> {
         let (plan, plan_status) = self.store.get_ddl_plan(plan_id)?.ok_or_else(|| {
             EngineError::new(
                 ErrorCategory::Protocol,
@@ -543,6 +554,7 @@ impl CoreEngineFacade {
             &plan_status,
             &approval,
             credential,
+            ssh_credential,
         )
         .await
     }
@@ -633,6 +645,17 @@ impl CoreEngineFacade {
         approval: WriteApproval,
         credential: EphemeralCredential,
     ) -> Result<RowApplyOutcome, EngineError> {
+        self.apply_row_changes_with_ssh(plan_id, approval, credential, None)
+            .await
+    }
+
+    pub async fn apply_row_changes_with_ssh(
+        &self,
+        plan_id: &str,
+        approval: WriteApproval,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
+    ) -> Result<RowApplyOutcome, EngineError> {
         let (plan, plan_status) = self.store.get_row_change_plan(plan_id)?.ok_or_else(|| {
             EngineError::new(
                 ErrorCategory::Protocol,
@@ -656,8 +679,15 @@ impl CoreEngineFacade {
                     "请检查连接配置。",
                 )
             })?;
-        self.apply_row_changes_for_profile(&profile, &plan, &plan_status, &approval, credential)
-            .await
+        self.apply_row_changes_for_profile_with_ssh(
+            &profile,
+            &plan,
+            &plan_status,
+            &approval,
+            credential,
+            ssh_credential,
+        )
+        .await
     }
 
     pub async fn apply_row_changes_for_profile(
@@ -667,6 +697,26 @@ impl CoreEngineFacade {
         plan_status: &str,
         approval: &WriteApproval,
         credential: EphemeralCredential,
+    ) -> Result<RowApplyOutcome, EngineError> {
+        self.apply_row_changes_for_profile_with_ssh(
+            profile,
+            plan,
+            plan_status,
+            approval,
+            credential,
+            None,
+        )
+        .await
+    }
+
+    pub async fn apply_row_changes_for_profile_with_ssh(
+        &self,
+        profile: &ConnectionProfile,
+        plan: &RowChangePlan,
+        plan_status: &str,
+        approval: &WriteApproval,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
     ) -> Result<RowApplyOutcome, EngineError> {
         let driver = self
             .sessions
@@ -691,6 +741,7 @@ impl CoreEngineFacade {
             plan_status,
             approval,
             credential,
+            ssh_credential,
         )
         .await
     }
@@ -706,6 +757,16 @@ impl CoreEngineFacade {
         &self,
         verification_id: &str,
         credential: EphemeralCredential,
+    ) -> Result<VerificationProbeResult, EngineError> {
+        self.probe_verification_with_ssh(verification_id, credential, None)
+            .await
+    }
+
+    pub async fn probe_verification_with_ssh(
+        &self,
+        verification_id: &str,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
     ) -> Result<VerificationProbeResult, EngineError> {
         let item = self
             .store
@@ -736,8 +797,13 @@ impl CoreEngineFacade {
                 "若原连接已删除，请确认后记录原因手动消警。",
             )
         })?;
-        self.probe_verification_for_profile(&profile, verification_id, credential)
-            .await
+        self.probe_verification_for_profile_with_ssh(
+            &profile,
+            verification_id,
+            credential,
+            ssh_credential,
+        )
+        .await
     }
 
     pub async fn probe_verification_for_profile(
@@ -745,6 +811,17 @@ impl CoreEngineFacade {
         profile: &ConnectionProfile,
         verification_id: &str,
         credential: EphemeralCredential,
+    ) -> Result<VerificationProbeResult, EngineError> {
+        self.probe_verification_for_profile_with_ssh(profile, verification_id, credential, None)
+            .await
+    }
+
+    pub async fn probe_verification_for_profile_with_ssh(
+        &self,
+        profile: &ConnectionProfile,
+        verification_id: &str,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
     ) -> Result<VerificationProbeResult, EngineError> {
         let driver = self
             .sessions
@@ -767,6 +844,7 @@ impl CoreEngineFacade {
             profile,
             verification_id,
             credential,
+            ssh_credential,
         )
         .await
     }
@@ -812,7 +890,18 @@ impl CoreEngineFacade {
         target_path: &Path,
         credential: Option<EphemeralCredential>,
     ) -> Result<ExportOutcome, EngineError> {
-        transfer::export::run_export_task(self, spec, target_path, credential).await
+        self.start_export_with_ssh(spec, target_path, credential, None)
+            .await
+    }
+
+    pub async fn start_export_with_ssh(
+        &self,
+        spec: ExportSpec,
+        target_path: &Path,
+        credential: Option<EphemeralCredential>,
+        ssh_credential: Option<EphemeralCredential>,
+    ) -> Result<ExportOutcome, EngineError> {
+        transfer::export::run_export_task(self, spec, target_path, credential, ssh_credential).await
     }
 
     // --- M4 CSV Full-File Precheck & Fail-Fast Batched Import (`T06` Import) ---
@@ -830,7 +919,20 @@ impl CoreEngineFacade {
             .get_profile(&spec.target.connection_id.0)?
             .map(|p| p.safety_profile)
             .unwrap_or(tableray_domain::SafetyProfile::Standard);
-        transfer::import::precheck_csv_file(&spec, &table_cap, safety_profile)
+        tokio::task::spawn_blocking(move || {
+            transfer::import::precheck_csv_file(&spec, &table_cap, safety_profile)
+        })
+        .await
+        .map_err(|join_err| {
+            EngineError::new(
+                ErrorCategory::Internal,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("CSV 预检后台任务异常中断：{join_err}"),
+                "请重试预检。",
+            )
+        })?
     }
 
     pub async fn start_csv_import(
@@ -838,6 +940,17 @@ impl CoreEngineFacade {
         spec: tableray_domain::ImportSpec,
         approval: WriteApproval,
         credential: EphemeralCredential,
+    ) -> Result<tableray_domain::ImportOutcome, EngineError> {
+        self.start_csv_import_with_ssh(spec, approval, credential, None)
+            .await
+    }
+
+    pub async fn start_csv_import_with_ssh(
+        &self,
+        spec: tableray_domain::ImportSpec,
+        approval: WriteApproval,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
     ) -> Result<tableray_domain::ImportOutcome, EngineError> {
         let profile = self
             .store
@@ -875,6 +988,7 @@ impl CoreEngineFacade {
             &spec,
             &approval,
             credential,
+            ssh_credential,
         )
         .await
     }

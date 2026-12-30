@@ -75,6 +75,12 @@ public struct ConnectedQuickOpenSheet: View {
             }
         )
         items.append(contentsOf: [
+            .command(
+                id: "create-table",
+                title: "新建表…",
+                subtitle: "在当前库/Schema 创建简单表",
+                symbol: "tablecells.badge.ellipsis"
+            ),
             .command(id: "new-sql", title: "新建独立 SQL 标签", subtitle: "快捷键 ⌘T", symbol: "terminal"),
             .command(id: "open-sql-file", title: "打开本地 SQL 文件…", subtitle: "快捷键 ⌘O", symbol: "doc.text"),
             .command(id: "refresh", title: "刷新当前视图与对象树", subtitle: "快捷键 ⌘R", symbol: "arrow.clockwise"),
@@ -86,6 +92,16 @@ public struct ConnectedQuickOpenSheet: View {
                 symbol: "rectangle.stack"
             ),
         ])
+        if case let .table(tableTab) = controller.activeTab {
+            items.append(
+                .command(
+                    id: "import-csv",
+                    title: "导入 CSV 到「\(tableTab.target.objectName)」…",
+                    subtitle: "客户端全文件预检 · 分批遇错即停",
+                    symbol: "square.and.arrow.down"
+                )
+            )
+        }
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return items }
@@ -177,14 +193,23 @@ public struct ConnectedQuickOpenSheet: View {
         case let .openSqlTab(tabId, _, _):
             controller.tabRegistry.selectTab(id: tabId)
         case let .command(id, _, _, _):
-            switch id {
-            case "new-sql": Task { await controller.openNewSqlTab() }
-            case "open-sql-file": Task { await controller.openLocalSqlFile() }
-            case "refresh": Task { await controller.refreshActiveTab() }
-            case "inspector": controller.isInspectorOpen.toggle()
-            case "conn-center": onShowConnectionCenter()
-            default: break
+            activateCommand(id: id)
+        }
+    }
+
+    private func activateCommand(id: String) {
+        switch id {
+        case "create-table": controller.openCreateTableSheet()
+        case "import-csv":
+            if case let .table(tableTab) = controller.activeTab {
+                Task { await controller.openImportWizardSheet(for: tableTab.target) }
             }
+        case "new-sql": Task { await controller.openNewSqlTab() }
+        case "open-sql-file": Task { await controller.openLocalSqlFile() }
+        case "refresh": Task { await controller.refreshActiveTab() }
+        case "inspector": controller.isInspectorOpen.toggle()
+        case "conn-center": onShowConnectionCenter()
+        default: break
         }
     }
 }

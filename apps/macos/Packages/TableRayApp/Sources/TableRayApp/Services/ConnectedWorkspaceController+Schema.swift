@@ -85,7 +85,8 @@ public extension ConnectedWorkspaceController {
             let outcome = try await engine.applySingleTableDdlPlan(
                 planId: frozenPlan.planId,
                 approval: approval,
-                password: password
+                password: password,
+                sshPassword: sshPassword
             )
             handleTablePropertiesOutcome(target: snapshot.identity, outcome: outcome)
         } catch {
@@ -282,7 +283,8 @@ public extension ConnectedWorkspaceController {
             let outcome = try await engine.applySingleTableDdlPlan(
                 planId: frozenPlan.planId,
                 approval: approval,
-                password: password
+                password: password,
+                sshPassword: sshPassword
             )
             handleDdlApplyOutcome(tabId: tabId, originalTarget: state.target, outcome: outcome)
         } catch {

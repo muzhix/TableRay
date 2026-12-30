@@ -47,13 +47,15 @@ public extension EngineClient {
     func applySingleTableDdlPlan(
         planId: String,
         approval: AppWriteApproval,
-        password: String
+        password: String,
+        sshPassword: String? = nil
     ) async throws -> AppDdlApplyOutcome {
         do {
             let outcome = try await handle.applySingleTableDdlPlan(
                 planId: planId,
                 approval: EngineM3BridgeMapper.toFfiApproval(approval),
-                passwordOrToken: password
+                passwordOrToken: password,
+                sshPassword: sshPassword
             )
             return EngineSchemaBridgeMapper.fromFfiDdlApplyOutcome(outcome)
         } catch {

@@ -17,7 +17,7 @@ use tableray_domain::{
 use ulid::Ulid;
 
 use crate::TaskManager;
-use crate::connection::connect_request_from_profile;
+use crate::connection::connect_request_from_profile_with_ssh;
 use crate::storage::LocalStore;
 use crate::task::verification::check_apply_gates;
 
@@ -274,15 +274,41 @@ pub(crate) fn parse_csv_cell_to_typed_value(
         | "int8" => {
             let trimmed = cell.raw.trim();
             if dtype.contains("unsigned") {
-                trimmed
+                let val = trimmed
                     .parse::<u64>()
-                    .map(TypedValue::UInt64)
-                    .map_err(|_| format!("期望无符号整数，实际为 '{}'", cell.raw))
+                    .map_err(|_| format!("期望无符号整数，实际为 '{}'", cell.raw))?;
+                let max_val: u64 = match base_type {
+                    "tinyint" => u64::from(u8::MAX),
+                    "smallint" | "int2" => u64::from(u16::MAX),
+                    "mediumint" => 16_777_215,
+                    "int" | "integer" | "int4" => u64::from(u32::MAX),
+                    _ => u64::MAX,
+                };
+                if val > max_val {
+                    return Err(format!(
+                        "无符号整数 '{}' 超出 {base_type} 范围 (0..={max_val})",
+                        cell.raw
+                    ));
+                }
+                Ok(TypedValue::UInt64(val))
             } else {
-                trimmed
+                let val = trimmed
                     .parse::<i64>()
-                    .map(TypedValue::Int64)
-                    .map_err(|_| format!("期望整数，实际为 '{}'", cell.raw))
+                    .map_err(|_| format!("期望整数，实际为 '{}'", cell.raw))?;
+                let (min_val, max_val): (i64, i64) = match base_type {
+                    "tinyint" => (i64::from(i8::MIN), i64::from(i8::MAX)),
+                    "smallint" | "int2" => (i64::from(i16::MIN), i64::from(i16::MAX)),
+                    "mediumint" => (-8_388_608, 8_388_607),
+                    "int" | "integer" | "int4" => (i64::from(i32::MIN), i64::from(i32::MAX)),
+                    _ => (i64::MIN, i64::MAX),
+                };
+                if val < min_val || val > max_val {
+                    return Err(format!(
+                        "整数 '{}' 超出 {base_type} 范围 ({min_val}..={max_val})",
+                        cell.raw
+                    ));
+                }
+                Ok(TypedValue::Int64(val))
             }
         }
         "decimal" | "dec" | "numeric" | "fixed" => {
@@ -315,12 +341,46 @@ pub(crate) fn parse_csv_cell_to_typed_value(
                 .map_err(|_| format!("期望合法 JSON，实际为 '{}'", cell.raw))?;
             Ok(TypedValue::Text(cell.raw.clone()))
         }
-        "date" | "datetime" | "timestamp" | "timestamptz" | "time" => Ok(TypedValue::Temporal {
-            raw: cell.raw.clone(),
-            precision: 0,
-            tz_context: String::new(),
-        }),
+        "date" | "datetime" | "timestamp" | "timestamptz" | "time" => {
+            let trimmed = cell.raw.trim();
+            if !is_plausible_temporal_literal(base_type, trimmed) {
+                return Err(format!(
+                    "期望合法日期/时间格式 ({base_type})，实际为 '{}'",
+                    cell.raw
+                ));
+            }
+            Ok(TypedValue::Temporal {
+                raw: trimmed.to_owned(),
+                precision: 0,
+                tz_context: String::new(),
+            })
+        }
         _ => Ok(TypedValue::Text(cell.raw.clone())),
+    }
+}
+
+fn is_plausible_temporal_literal(base_type: &str, s: &str) -> bool {
+    if s.len() < 4 || !s.as_bytes()[0].is_ascii_digit() {
+        return false;
+    }
+    match base_type {
+        "date" => {
+            let parts: Vec<&str> = s.split('-').collect();
+            parts.len() == 3
+                && parts[0].len() == 4
+                && parts[0].bytes().all(|b| b.is_ascii_digit())
+                && parts[1].len() == 2
+                && parts[1].bytes().all(|b| b.is_ascii_digit())
+                && parts[2].len() == 2
+                && parts[2].bytes().all(|b| b.is_ascii_digit())
+        }
+        "time" => {
+            s.contains(':')
+                && s.bytes().all(|b| {
+                    b.is_ascii_digit() || matches!(b, b':' | b'.' | b'+' | b'-' | b'Z' | b'z')
+                })
+        }
+        _ => s.contains('-') && s.bytes().filter(|b| b.is_ascii_digit()).count() >= 6,
     }
 }
 
@@ -398,7 +458,18 @@ pub fn precheck_csv_file(
             });
             continue;
         }
-        mapped_targets.insert(col_info.meta.name.as_str());
+        if !mapped_targets.insert(col_info.meta.name.as_str()) {
+            push_issue(ImportPrecheckIssue {
+                csv_line_number: 1,
+                column_name: Some(col_info.meta.name.clone()),
+                kind: ImportIssueKind::TargetColumnReadOnly,
+                message: format!(
+                    "目标列 `{}` 被重复映射，每列仅允许映射一次。",
+                    col_info.meta.name
+                ),
+            });
+            continue;
+        }
         resolved_mappings.push((m.csv_column_index, col_info));
     }
 
@@ -476,18 +547,15 @@ pub fn precheck_csv_file(
             };
             match parse_csv_cell_to_typed_value(cell, col_info, &spec.format) {
                 Ok(val) => {
-                    if matches!(val, TypedValue::Null)
-                        && !col_info.meta.nullable
-                        && !col_info.has_default
-                        && !col_info.is_auto_increment_or_identity
-                    {
+                    // Explicit SQL `NULL` in `INSERT (col) VALUES (NULL)` violates `NOT NULL` even when the column has a DEFAULT.
+                    if matches!(val, TypedValue::Null) && !col_info.meta.nullable {
                         row_valid = false;
                         push_issue(ImportPrecheckIssue {
                             csv_line_number: rec.start_line,
                             column_name: Some(col_info.meta.name.clone()),
                             kind: ImportIssueKind::NullInNotNullColumn,
                             message: format!(
-                                "第 {} 行列 `{}` 为 NULL，但目标列不允许为空。",
+                                "第 {} 行列 `{}` 为 NULL，但目标列不允许为空（若需使用列默认值请取消映射该列）。",
                                 rec.start_line, col_info.meta.name
                             ),
                         });
@@ -556,6 +624,7 @@ pub async fn start_csv_import_inner(
     spec: &ImportSpec,
     approval: &WriteApproval,
     credential: EphemeralCredential,
+    ssh_credential: Option<EphemeralCredential>,
 ) -> Result<ImportOutcome, EngineError> {
     if profile.safety_profile == SafetyProfile::ReadOnlyGuard {
         return Err(EngineError::new(
@@ -590,9 +659,10 @@ pub async fn start_csv_import_inner(
     };
 
     let started = Instant::now();
-    let connect_req = connect_request_from_profile(
+    let connect_req = connect_request_from_profile_with_ssh(
         profile,
         credential,
+        ssh_credential,
         Some(spec.target.database.clone()),
         spec.target.schema.clone(),
         SessionPurpose::Apply,
@@ -610,12 +680,30 @@ pub async fn start_csv_import_inner(
         }
     };
 
-    // Re-run fast precheck to guarantee zero schema drift & obtain total row count.
-    let precheck = match precheck_csv_file(spec, &table_cap, profile.safety_profile) {
-        Ok(r) => r,
-        Err(err) => {
+    // Re-run fast precheck off the async executor to guarantee zero schema drift & obtain total row count.
+    let spec_for_precheck = spec.clone();
+    let cap_for_precheck = table_cap.clone();
+    let safety_for_precheck = profile.safety_profile;
+    let precheck = match tokio::task::spawn_blocking(move || {
+        precheck_csv_file(&spec_for_precheck, &cap_for_precheck, safety_for_precheck)
+    })
+    .await
+    {
+        Ok(Ok(r)) => r,
+        Ok(Err(err)) => {
             let _ = apply_sess.close().await;
             return Err(err);
+        }
+        Err(join_err) => {
+            let _ = apply_sess.close().await;
+            return Err(EngineError::new(
+                ErrorCategory::Internal,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("CSV 预检后台任务异常中断：{join_err}"),
+                "请重试预检。",
+            ));
         }
     };
     if !precheck.can_proceed {
@@ -674,20 +762,54 @@ pub async fn start_csv_import_inner(
     )?;
     let cancel_flag = tasks.register_cancellable(task.task_id.clone());
 
-    let file = File::open(&spec.csv_path).map_err(|err| {
-        tasks.unregister(&task.task_id);
-        EngineError::new(
-            ErrorCategory::Internal,
-            ExecutionPhase::Execute,
-            KnownEffect::None,
-            false,
-            format!("无法打开 CSV 文件 '{}': {err}", spec.csv_path),
-            "请确认文件未被移动或删除。",
-        )
-    })?;
+    let file = match File::open(&spec.csv_path) {
+        Ok(f) => f,
+        Err(err) => {
+            return finish_import_failed(
+                store,
+                tasks,
+                &task,
+                spec,
+                apply_sess,
+                0,
+                0,
+                1,
+                1,
+                1,
+                precheck.total_data_rows,
+                started,
+                EngineError::new(
+                    ErrorCategory::Internal,
+                    ExecutionPhase::Execute,
+                    KnownEffect::None,
+                    false,
+                    format!("无法打开 CSV 文件 '{}': {err}", spec.csv_path),
+                    "请确认文件未被移动或删除。",
+                ),
+            )
+            .await;
+        }
+    };
     let mut reader = StreamingCsvReader::new(BufReader::new(file), &spec.format);
-    if spec.format.has_header {
-        let _ = reader.next_record()?;
+    if spec.format.has_header
+        && let Err(err) = reader.next_record()
+    {
+        return finish_import_failed(
+            store,
+            tasks,
+            &task,
+            spec,
+            apply_sess,
+            0,
+            0,
+            1,
+            1,
+            1,
+            precheck.total_data_rows,
+            started,
+            err,
+        )
+        .await;
     }
 
     let mut committed_batches = 0u64;
@@ -711,6 +833,7 @@ pub async fn start_csv_import_inner(
                 resume_from_data_row_index: committed_rows,
             };
             let detail_json = serde_json::to_string(&detail).unwrap_or_default();
+            let _ = store.save_import_resume_metadata(task.task_id.clone(), detail_json);
             store.finish_task_job(
                 &task.task_id,
                 TaskStatus::Cancelled,
@@ -738,7 +861,7 @@ pub async fn start_csv_import_inner(
                 None,
                 None,
                 false,
-                Some(detail_json),
+                Some("可通过导入向导一键原子导出未导入剩余行 CSV 后继续导入。".to_owned()),
             )?;
             return Ok(ImportOutcome::Cancelled {
                 task: final_task,
@@ -755,8 +878,27 @@ pub async fn start_csv_import_inner(
         let mut batch_end_line = 0u64;
 
         while batch_rows.len() < batch_size {
-            let Some(rec) = reader.next_record()? else {
-                break;
+            let rec = match reader.next_record() {
+                Ok(Some(r)) => r,
+                Ok(None) => break,
+                Err(err) => {
+                    return finish_import_failed(
+                        store,
+                        tasks,
+                        &task,
+                        spec,
+                        apply_sess,
+                        committed_batches,
+                        committed_rows,
+                        batch_index + 1,
+                        batch_start_line.max(1),
+                        batch_end_line.max(batch_start_line.max(1)),
+                        precheck.total_data_rows,
+                        started,
+                        err,
+                    )
+                    .await;
+                }
             };
             if batch_start_line == 0 {
                 batch_start_line = rec.start_line;
@@ -765,19 +907,66 @@ pub async fn start_csv_import_inner(
 
             let mut parsed_row = Vec::with_capacity(resolved_mappings.len());
             for &(csv_idx, col_info) in &resolved_mappings {
-                let cell = &rec.cells[csv_idx];
-                let val =
-                    parse_csv_cell_to_typed_value(cell, col_info, &spec.format).map_err(|msg| {
-                        EngineError::new(
+                let Some(cell) = rec.cells.get(csv_idx) else {
+                    let err = EngineError::new(
+                        ErrorCategory::Constraint,
+                        ExecutionPhase::Execute,
+                        KnownEffect::Partial,
+                        false,
+                        format!(
+                            "第 {} 行仅包含 {} 列，缺少映射列索引 {}（文件可能在预检后被修改）。",
+                            rec.start_line,
+                            rec.cells.len(),
+                            csv_idx + 1
+                        ),
+                        "请核对原 CSV 文件是否发生变动，或导出剩余行后重新预检。",
+                    );
+                    return finish_import_failed(
+                        store,
+                        tasks,
+                        &task,
+                        spec,
+                        apply_sess,
+                        committed_batches,
+                        committed_rows,
+                        batch_index + 1,
+                        batch_start_line,
+                        batch_end_line,
+                        precheck.total_data_rows,
+                        started,
+                        err,
+                    )
+                    .await;
+                };
+                match parse_csv_cell_to_typed_value(cell, col_info, &spec.format) {
+                    Ok(val) => parsed_row.push(val),
+                    Err(msg) => {
+                        let err = EngineError::new(
                             ErrorCategory::Constraint,
                             ExecutionPhase::Execute,
                             KnownEffect::Partial,
                             false,
                             format!("第 {} 行解析失败: {msg}", rec.start_line),
                             "请检查 CSV 文件内容是否在预检后被修改。",
+                        );
+                        return finish_import_failed(
+                            store,
+                            tasks,
+                            &task,
+                            spec,
+                            apply_sess,
+                            committed_batches,
+                            committed_rows,
+                            batch_index + 1,
+                            batch_start_line,
+                            batch_end_line,
+                            precheck.total_data_rows,
+                            started,
+                            err,
                         )
-                    })?;
-                parsed_row.push(val);
+                        .await;
+                    }
+                }
             }
             batch_rows.push(parsed_row);
         }
@@ -944,6 +1133,7 @@ pub async fn start_csv_import_inner(
         resume_from_data_row_index: committed_rows,
     };
     let detail_json = serde_json::to_string(&detail).unwrap_or_default();
+    let _ = store.save_import_resume_metadata(task.task_id.clone(), detail_json);
     store.finish_task_job(
         &task.task_id,
         TaskStatus::Succeeded,
@@ -967,7 +1157,7 @@ pub async fn start_csv_import_inner(
         None,
         None,
         false,
-        Some(detail_json),
+        None,
     )?;
 
     Ok(ImportOutcome::Succeeded {
@@ -1010,6 +1200,7 @@ async fn finish_import_failed(
         resume_from_data_row_index: committed_rows,
     };
     let detail_json = serde_json::to_string(&detail).unwrap_or_default();
+    let _ = store.save_import_resume_metadata(task.task_id.clone(), detail_json);
     store.finish_task_job(
         &task.task_id,
         TaskStatus::Failed,
@@ -1037,7 +1228,10 @@ async fn finish_import_failed(
         error.server_code,
         error.sqlstate.clone(),
         false,
-        Some(detail_json),
+        Some(format!(
+            "失败原因：{}。请导出失败批及剩余行 CSV 修复后继续导入，已提交的 {committed_batches} 批请勿重复导入。",
+            error.ui_detail
+        )),
     )?;
 
     Ok(ImportOutcome::FailedPartial {
@@ -1187,25 +1381,33 @@ pub fn export_remaining_csv_for_task(
     task_id: &str,
     output_path: &str,
 ) -> Result<RemainingCsvExportOutcome, EngineError> {
-    let receipts = store.list_task_receipts(task_id)?;
-    let detail = receipts
-        .iter()
-        .rev()
-        .find_map(|r| {
-            r.verification_guide
-                .as_deref()
-                .and_then(|json| serde_json::from_str::<ImportReceiptDetail>(json).ok())
-        })
-        .ok_or_else(|| {
-            EngineError::new(
-                ErrorCategory::Protocol,
-                ExecutionPhase::Prepare,
-                KnownEffect::None,
-                false,
-                format!("未找到导入任务 {task_id} 的续传元数据。"),
-                "仅支持对本机记录的失败或取消导入任务导出剩余行。",
-            )
-        })?;
+    let detail_from_table = store
+        .get_import_resume_metadata(task_id)?
+        .and_then(|json| serde_json::from_str::<ImportReceiptDetail>(&json).ok());
+    let detail = match detail_from_table {
+        Some(d) => d,
+        None => {
+            let receipts = store.list_task_receipts(task_id)?;
+            receipts
+                .iter()
+                .rev()
+                .find_map(|r| {
+                    r.verification_guide
+                        .as_deref()
+                        .and_then(|json| serde_json::from_str::<ImportReceiptDetail>(json).ok())
+                })
+                .ok_or_else(|| {
+                    EngineError::new(
+                        ErrorCategory::Protocol,
+                        ExecutionPhase::Prepare,
+                        KnownEffect::None,
+                        false,
+                        format!("未找到导入任务 {task_id} 的续传元数据。"),
+                        "仅支持对本机记录的失败或取消导入任务导出剩余行。",
+                    )
+                })?
+        }
+    };
     export_remaining_csv_rows(
         &detail.csv_path,
         &detail.format,

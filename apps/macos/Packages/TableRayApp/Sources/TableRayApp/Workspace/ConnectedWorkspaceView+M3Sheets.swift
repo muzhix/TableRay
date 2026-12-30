@@ -142,6 +142,8 @@ struct WorkspaceM3TransferSheetsModifier: ViewModifier {
         ExportSheetView(
             engine: controller.engine,
             targetLabel: exportCtx.targetLabel,
+            environmentTag: controller.profile.environmentTag,
+            safetyProfile: controller.profile.safetyProfile,
             selectionRowCount: exportCtx.selectionRows.count,
             loadedRowCount: exportCtx.loadedRows.count,
             isLoadedTruncated: exportCtx.isLoadedTruncated,
@@ -377,5 +379,6 @@ extension View {
     func withM3WorkspaceSheets(controller: ConnectedWorkspaceController) -> some View {
         modifier(WorkspaceM3EditSheetsModifier(controller: controller))
             .modifier(WorkspaceM3TransferSheetsModifier(controller: controller))
+            .modifier(WorkspaceM4SheetsModifier(controller: controller))
     }
 }

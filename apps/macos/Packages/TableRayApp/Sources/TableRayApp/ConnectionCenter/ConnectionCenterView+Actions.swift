@@ -133,6 +133,7 @@ extension ConnectionCenterView {
         testResult = nil
         draft = AppProfileDraft(name: "")
         passwordInput = ""
+        sshPasswordInput = ""
         formResetToken = UUID()
         editorSheet = .create
     }
@@ -141,6 +142,7 @@ extension ConnectionCenterView {
         testResult = nil
         draft = ConnectionFormHelper.makeDraft(from: profile)
         passwordInput = ""
+        sshPasswordInput = ""
         formResetToken = UUID()
         editorSheet = .edit(profileId: profile.connectionId)
     }
@@ -149,6 +151,7 @@ extension ConnectionCenterView {
         testResult = nil
         draft = ConnectionFormHelper.makeDuplicateDraft(from: profile)
         passwordInput = ""
+        sshPasswordInput = ""
         formResetToken = UUID()
         editorSheet = .duplicate(sourceProfileId: profile.connectionId)
     }
@@ -166,6 +169,9 @@ extension ConnectionCenterView {
     func performConfirmedDelete(_ target: AppConnectionProfile) {
         if let ref = target.credentialRef {
             try? keychain.deleteSecret(forAccount: ref)
+        }
+        if let sshRef = target.sshPolicy.credentialRef {
+            try? keychain.deleteSecret(forAccount: sshRef)
         }
         _ = try? engine.deleteProfile(connectionId: target.connectionId)
         probeStatuses.removeValue(forKey: target.connectionId)
@@ -186,8 +192,10 @@ extension ConnectionCenterView {
                 try keychain.saveSecret(passwordInput, forAccount: credRef)
                 updatedDraft.credentialRef = credRef
             }
+            try persistSshSecretIfNeeded(into: &updatedDraft)
             let saved = try engine.saveProfile(updatedDraft)
             passwordInput = ""
+            sshPasswordInput = ""
             if saved.revisionIncremented {
                 probeStatuses.removeValue(forKey: saved.profile.connectionId)
             }
@@ -209,31 +217,72 @@ extension ConnectionCenterView {
 
     func saveAndConnectFromSheet() {
         let typedPassword = passwordInput
+        let typedSshPassword = sshPasswordInput
         guard let profile = saveDraft() else { return }
         editorSheet = nil
-        openProfile(profile, typedPassword: typedPassword, forceNewWindow: false)
+        openProfile(
+            profile,
+            typedPassword: typedPassword,
+            typedSshPassword: typedSshPassword,
+            forceNewWindow: false
+        )
+    }
+
+    private func persistSshSecretIfNeeded(into draft: inout AppProfileDraft) throws {
+        guard !sshPasswordInput.isEmpty,
+              case let .openSsh(bHost, bPort, bUser, idFile, existingRef) = draft.sshPolicy else { return }
+        let sshRef = existingRef ?? "ssh_cred_\(UUID().uuidString.lowercased())"
+        try keychain.saveSecret(sshPasswordInput, forAccount: sshRef)
+        draft.sshPolicy = .openSsh(
+            bastionHost: bHost,
+            bastionPort: bPort,
+            bastionUser: bUser,
+            identityFile: idFile,
+            credentialRef: sshRef
+        )
+    }
+
+    private nonisolated static func resolveSecrets(
+        dbTyped: String,
+        dbRef: String?,
+        sshTyped: String,
+        sshRef: String?,
+        keychain: any KeychainStoring
+    ) throws -> (db: String, ssh: String?) {
+        let dbSec = try ConnectionFormHelper.resolveActionPassword(
+            typedPassword: dbTyped,
+            credentialRef: dbRef,
+            keychain: keychain
+        )
+        let sshSec = try ConnectionFormHelper.resolveActionPassword(
+            typedPassword: sshTyped,
+            credentialRef: sshRef,
+            keychain: keychain
+        )
+        return (dbSec, sshSec.isEmpty ? nil : sshSec)
     }
 
     func openProfile(
         _ profile: AppConnectionProfile,
         typedPassword: String = "",
+        typedSshPassword: String = "",
         forceNewWindow: Bool
     ) {
-        if !forceNewWindow, runtime.focusFirstWorkspace(forConnectionId: profile.connectionId) {
-            return
-        }
+        if !forceNewWindow, runtime.focusFirstWorkspace(forConnectionId: profile.connectionId) { return }
         let store = keychain
         Task {
             do {
-                let secret = try await Task.detached(priority: .userInitiated) {
-                    try ConnectionFormHelper.resolveActionPassword(
-                        typedPassword: typedPassword,
-                        credentialRef: profile.credentialRef,
+                let secrets = try await Task.detached(priority: .userInitiated) {
+                    try Self.resolveSecrets(
+                        dbTyped: typedPassword,
+                        dbRef: profile.credentialRef,
+                        sshTyped: typedSshPassword,
+                        sshRef: profile.sshPolicy.credentialRef,
                         keychain: store
                     )
                 }.value
                 await MainActor.run {
-                    onOpenWorkspace(profile, secret, forceNewWindow)
+                    onOpenWorkspace(profile, secrets.db, secrets.ssh, forceNewWindow)
                 }
             } catch {
                 await MainActor.run {
@@ -248,22 +297,27 @@ extension ConnectionCenterView {
         isTesting = true
         testResult = nil
         let typedPassword = passwordInput
+        let typedSshPassword = sshPasswordInput
         let currentDraft = draft
         let targetConnectionId = currentDraft.connectionId
         let store = keychain
-        if let targetConnectionId {
-            probeStatuses[targetConnectionId] = .testing
-        }
+        if let targetConnectionId { probeStatuses[targetConnectionId] = .testing }
         Task {
             do {
-                let secret = try await Task.detached(priority: .userInitiated) {
-                    try ConnectionFormHelper.resolveActionPassword(
-                        typedPassword: typedPassword,
-                        credentialRef: currentDraft.credentialRef,
+                let secrets = try await Task.detached(priority: .userInitiated) {
+                    try Self.resolveSecrets(
+                        dbTyped: typedPassword,
+                        dbRef: currentDraft.credentialRef,
+                        sshTyped: typedSshPassword,
+                        sshRef: currentDraft.sshPolicy.credentialRef,
                         keychain: store
                     )
                 }.value
-                let req = ConnectionFormHelper.makeProbeRequest(draft: currentDraft, password: secret)
+                let req = ConnectionFormHelper.makeProbeRequest(
+                    draft: currentDraft,
+                    password: secrets.db,
+                    sshPassword: secrets.ssh
+                )
                 let result = await engine.testConnection(req)
                 await MainActor.run {
                     testResult = result
@@ -295,14 +349,20 @@ extension ConnectionCenterView {
         let store = keychain
         Task {
             do {
-                let secret = try await Task.detached(priority: .userInitiated) {
-                    try ConnectionFormHelper.resolveActionPassword(
-                        typedPassword: "",
-                        credentialRef: profile.credentialRef,
+                let secrets = try await Task.detached(priority: .userInitiated) {
+                    try Self.resolveSecrets(
+                        dbTyped: "",
+                        dbRef: profile.credentialRef,
+                        sshTyped: "",
+                        sshRef: profile.sshPolicy.credentialRef,
                         keychain: store
                     )
                 }.value
-                let req = ConnectionFormHelper.makeProbeRequest(draft: profileDraft, password: secret)
+                let req = ConnectionFormHelper.makeProbeRequest(
+                    draft: profileDraft,
+                    password: secrets.db,
+                    sshPassword: secrets.ssh
+                )
                 let result = await engine.testConnection(req)
                 await MainActor.run {
                     isTesting = false
@@ -325,40 +385,6 @@ extension ConnectionCenterView {
                     probeStatuses[profile.connectionId] = .failed(kind: .auth, summary: error.localizedDescription)
                     setFeedback("「\(profile.name)」读取 Keychain 失败：\(error.localizedDescription)", tone: .error)
                 }
-            }
-        }
-    }
-
-    func exportSanitizedProfiles() {
-        exportSanitizedProfiles(selectedIds: [])
-    }
-
-    func exportSanitizedProfiles(selectedIds: [String]) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "tableray-connections-sanitized.json"
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                let json = try engine.exportProfilesSanitized(selectedIds: selectedIds)
-                try json.write(to: url, atomically: true, encoding: .utf8)
-                setFeedback("已导出无密码连接清单（已剥离全部凭据）", tone: .success)
-            } catch {
-                setFeedback(error.localizedDescription, tone: .error)
-            }
-        }
-    }
-
-    func importSanitizedProfiles() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                let json = try String(contentsOf: url, encoding: .utf8)
-                let imported = try engine.importProfilesSanitized(jsonPayload: json)
-                reloadProfiles()
-                setFeedback("已导入 \(imported.count) 个连接配置（请按需编辑补录 Keychain 密码）", tone: .success)
-            } catch {
-                setFeedback(error.localizedDescription, tone: .error)
             }
         }
     }

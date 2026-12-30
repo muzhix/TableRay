@@ -1,7 +1,57 @@
 import AppKit
 import SwiftUI
 
-/// Four-stage CSV import wizard with full-file precheck, `NULL` vs `""` preview,
+/// Explicit wizard step for the 4-stage CSV import workflow (`plan-m4.md §3.6.2`).
+public enum ImportWizardStep: Int, CaseIterable, Identifiable, Sendable {
+    case selectFileAndFormat = 1
+    case mapColumnsAndStrategy = 2
+    case precheckReview = 3
+    case executeAndReceipt = 4
+
+    public var id: Int { rawValue }
+
+    public var title: String {
+        switch self {
+        case .selectFileAndFormat: "1. 文件与格式"
+        case .mapColumnsAndStrategy: "2. 列映射与策略"
+        case .precheckReview: "3. 全文件预检"
+        case .executeAndReceipt: "4. 执行与结果"
+        }
+    }
+}
+
+/// Supported CSV field delimiters in `ImportWizardSheet`.
+enum CsvDelimiterOption: UInt8, CaseIterable, Identifiable {
+    case comma = 44 // ,
+    case tab = 9 // \t
+    case semicolon = 59 // ;
+
+    var id: UInt8 { rawValue }
+
+    var label: String {
+        switch self {
+        case .comma: "逗号 (,)"
+        case .tab: "制表符 (Tab)"
+        case .semicolon: "分号 (;)"
+        }
+    }
+
+    var character: Character {
+        Character(UnicodeScalar(rawValue))
+    }
+}
+
+/// Interactive column mapping row allowing users to toggle (include/skip) individual CSV columns.
+struct ImportEditableColumnMapping: Identifiable, Equatable {
+    let csvColumnIndex: UInt32
+    let csvHeaderName: String
+    var targetColumnName: String
+    var isIncluded: Bool
+
+    var id: UInt32 { csvColumnIndex }
+}
+
+/// Four-stage CSV import wizard with full-file precheck, aligned `NULL` vs `""` tabular preview,
 /// fail-fast batched execution, and one-click atomic export of remaining rows (`T06` import, `M4-08`).
 public struct ImportWizardSheet: View {
     public let target: AppObjectIdentity
@@ -11,15 +61,19 @@ public struct ImportWizardSheet: View {
     public let onPrecheck: (AppImportSpec) async -> Result<AppImportPrecheckReport, Error>
     public let onStartImport: (AppImportSpec, String?) async -> Result<AppImportOutcome, Error>
     public let onExportRemaining: (String, String) -> Result<AppRemainingCsvExportOutcome, Error>
+    public let onCancelActiveImport: (() -> Void)?
     public let onDismiss: () -> Void
 
+    @State var currentStep: ImportWizardStep = .selectFileAndFormat
+    @State var csvUrl: URL?
     @State var csvPath = ""
+    @State var delimiter: CsvDelimiterOption = .comma
     @State var hasHeader = true
     @State var unquotedEmptyIsNull = true
     @State var nullSentinel = ""
     @State var conflictStrategy: AppImportConflictStrategy = .insertOnly
     @State var batchSizeText = "500"
-    @State var mappings: [AppImportColumnMapping] = []
+    @State var editableMappings: [ImportEditableColumnMapping] = []
 
     @State var isPrechecking = false
     @State var precheckReport: AppImportPrecheckReport?
@@ -27,6 +81,7 @@ public struct ImportWizardSheet: View {
     @State var importOutcome: AppImportOutcome?
     @State var protectedConfirmText = ""
     @State var statusMessage: String?
+    @State var statusIsError = false
 
     public init(
         target: AppObjectIdentity,
@@ -36,6 +91,7 @@ public struct ImportWizardSheet: View {
         onPrecheck: @escaping (AppImportSpec) async -> Result<AppImportPrecheckReport, Error>,
         onStartImport: @escaping (AppImportSpec, String?) async -> Result<AppImportOutcome, Error>,
         onExportRemaining: @escaping (String, String) -> Result<AppRemainingCsvExportOutcome, Error>,
+        onCancelActiveImport: (() -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
         self.target = target
@@ -45,29 +101,50 @@ public struct ImportWizardSheet: View {
         self.onPrecheck = onPrecheck
         self.onStartImport = onStartImport
         self.onExportRemaining = onExportRemaining
+        self.onCancelActiveImport = onCancelActiveImport
         self.onDismiss = onDismiss
     }
 
-    private var currentSpec: AppImportSpec {
+    var activeMappings: [AppImportColumnMapping] {
+        editableMappings
+            .filter(\.isIncluded)
+            .map {
+                AppImportColumnMapping(
+                    csvColumnIndex: $0.csvColumnIndex,
+                    csvHeaderName: $0.csvHeaderName,
+                    targetColumnName: $0.targetColumnName
+                )
+            }
+    }
+
+    var currentSpec: AppImportSpec {
         let sentinel = nullSentinel.trimmingCharacters(in: .whitespacesAndNewlines)
         let batch = UInt32(batchSizeText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 500
         return AppImportSpec(
             target: target,
             csvPath: csvPath,
             format: AppCsvFormatOptions(
-                delimiter: UInt8(ascii: ","),
+                delimiter: delimiter.rawValue,
                 hasHeader: hasHeader,
                 nullSentinel: sentinel.isEmpty ? nil : sentinel,
                 unquotedEmptyIsNull: unquotedEmptyIsNull,
                 trimBom: true
             ),
-            mappings: mappings,
+            mappings: activeMappings,
             conflictStrategy: conflictStrategy,
             batchSize: max(1, min(batch, 2000))
         )
     }
 
-    private var canStartImport: Bool {
+    var canAdvanceFromStep1: Bool {
+        !csvPath.isEmpty && !editableMappings.isEmpty
+    }
+
+    var canRunPrecheck: Bool {
+        !csvPath.isEmpty && !activeMappings.isEmpty && !isPrechecking
+    }
+
+    var canStartImport: Bool {
         guard !isImporting, safetyProfile != .readOnlyGuard,
               let report = precheckReport, report.canProceed
         else { return false }
@@ -78,195 +155,112 @@ public struct ImportWizardSheet: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
-                    fileAndFormatSection
-                    if !mappings.isEmpty {
-                        mappingSection
-                    }
-                    if let report = precheckReport {
-                        precheckReportSection(report)
-                    }
-                    if let outcome = importOutcome {
-                        outcomeSection(outcome)
-                    }
-                    if safetyProfile == .protected, precheckReport?.canProceed == true {
-                        protectedConfirmRow
-                    }
-                    if let statusMessage {
-                        Text(statusMessage)
-                            .font(.caption)
-                            .foregroundStyle(SemanticTokens.secondaryText)
-                    }
+        AppModalSheetScaffold(
+            title: "CSV 流式导入向导",
+            subtitle: targetQualifiedPath,
+            systemImage: "square.and.arrow.down",
+            headerTrailing: {
+                EnvironmentBadge(
+                    tag: environmentTag,
+                    safetyProfile: safetyProfile,
+                    isDemoData: false
+                )
+            },
+            content: {
+                stepIndicatorBar
+                if safetyProfile == .readOnlyGuard {
+                    AppInlineCallout(
+                        "当前连接启用了「只读护栏」，仅可进行本地 CSV 预检，已阻断一切写入提交。",
+                        systemImage: "lock.fill",
+                        color: SemanticTokens.warningAccent
+                    )
                 }
-                .padding(16)
+                stepBodyContent
+            },
+            footerLeading: {
+                footerStatusView
+            },
+            footerTrailing: {
+                footerActionButtons
             }
-            Divider()
-            footerBar
+        )
+        .frame(width: 780, height: preferredHeight)
+        .onChange(of: hasHeader) { _, _ in
+            if let csvUrl {
+                rebuildInitialMappings(from: csvUrl)
+            }
         }
-        .frame(width: 800, height: 600)
-        .background(SemanticTokens.windowBackground)
+        .onChange(of: delimiter) { _, _ in
+            if let csvUrl {
+                rebuildInitialMappings(from: csvUrl)
+            }
+        }
+    }
+
+    private var preferredHeight: CGFloat {
+        switch currentStep {
+        case .selectFileAndFormat: 430
+        case .mapColumnsAndStrategy: 530
+        case .precheckReview: 580
+        case .executeAndReceipt: 430
+        }
+    }
+
+    private var targetQualifiedPath: String {
+        target.schema.map { "\(target.database).\($0).\(target.objectName)" }
+            ?? "\(target.database).\(target.objectName)"
     }
 }
 
 extension ImportWizardSheet {
-    private var headerBar: some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
-            Label("CSV 导入", systemImage: "square.and.arrow.down")
-                .font(.headline)
-            EnvironmentBadge(tag: environmentTag, safetyProfile: safetyProfile, isDemoData: false)
-            Text(
-                target.schema.map { "\(target.database).\($0).\(target.objectName)" }
-                    ?? "\(target.database).\(target.objectName)"
-            )
-            .font(.caption.monospaced())
-            .foregroundStyle(SemanticTokens.secondaryText)
-            Spacer()
-            Text("参数化分批 · 遇错即停 · 禁服务端读本地文件")
-                .font(.caption)
-                .foregroundStyle(SemanticTokens.tertiaryText)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-
-    private var fileAndFormatSection: some View {
-        VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
-            HStack(spacing: SemanticTokens.spacingSM) {
-                TextField("请选择本地 CSV 文件（经系统面板授权）", text: $csvPath)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(true)
-                Button("选择 CSV…", action: pickCsvFile)
-            }
-
-            HStack(spacing: SemanticTokens.spacingMD) {
-                Toggle("首行为表头", isOn: $hasHeader)
-                    .toggleStyle(.checkbox)
-                Toggle("未加引号空字段视为 NULL（\"\" 视为空串）", isOn: $unquotedEmptyIsNull)
-                    .toggleStyle(.checkbox)
-                HStack(spacing: 4) {
-                    Text("NULL 哨兵").font(.caption).foregroundStyle(SemanticTokens.secondaryText)
-                    TextField("如 \\N", text: $nullSentinel)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 72)
-                }
-            }
-
-            HStack(spacing: SemanticTokens.spacingMD) {
-                Picker("冲突策略", selection: $conflictStrategy) {
-                    ForEach(AppImportConflictStrategy.allCases) { strategy in
-                        Text(strategy.rawValue).tag(strategy)
-                    }
-                }
-                .pickerStyle(.menu)
-                .frame(maxWidth: 380)
-
-                HStack(spacing: 4) {
-                    Text("每批行数").font(.caption).foregroundStyle(SemanticTokens.secondaryText)
-                    TextField("500", text: $batchSizeText)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 68)
-                }
-                Spacer()
-                Button {
-                    runPrecheck()
-                } label: {
-                    if isPrechecking {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("全文件预检", systemImage: "checkmark.shield")
-                    }
-                }
-                .disabled(csvPath.isEmpty || isPrechecking)
-            }
-        }
-        .padding(12)
-        .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private var protectedConfirmRow: some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
-            Image(systemName: "shield.lefthalf.filled")
-                .foregroundStyle(SemanticTokens.warningAccent)
-            Text("Protected 环境二次核对：请输入目标库名「\(target.database)」")
-                .font(.caption)
-            TextField(target.database, text: $protectedConfirmText)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 180)
-        }
-        .padding(10)
-        .background(SemanticTokens.warningAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    private var footerBar: some View {
-        HStack {
-            Spacer()
-            Button("关闭", action: onDismiss)
-                .keyboardShortcut(.cancelAction)
-            Button {
-                runImport()
-            } label: {
-                if isImporting {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Text("导入到「\(environmentTag.name)」")
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!canStartImport)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
-    private func pickCsvFile() {
+    func pickCsvFile() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
+            csvUrl = url
             csvPath = url.path
             precheckReport = nil
             importOutcome = nil
-            autoBuildInitialMappings(from: url)
+            statusMessage = nil
+            statusIsError = false
+            rebuildInitialMappings(from: url)
         }
     }
 
-    private func autoBuildInitialMappings(from url: URL) {
+    func rebuildInitialMappings(from url: URL) {
         guard let handle = try? FileHandle(forReadingFrom: url),
-              let data = try? handle.read(upToCount: 8192),
+              let data = try? handle.read(upToCount: 16384),
               let text = String(data: data, encoding: .utf8)
         else { return }
-        let firstLine = text
-            .replacingOccurrences(of: "\u{FEFF}", with: "")
-            .split(whereSeparator: \.isNewline)
-            .first
-            .map(String.init) ?? ""
-        let headers = firstLine.split(separator: ",", omittingEmptySubsequences: false).map {
-            $0.trimmingCharacters(in: CharacterSet(charactersIn: " \""))
-        }
+        let cleaned = text.replacingOccurrences(of: "\u{FEFF}", with: "")
+        let firstLine = cleaned.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let parsedCells = Self.parseCsvLineRespectingQuotes(firstLine, delimiter: delimiter.character)
         let targetLookup = Dictionary(
             uniqueKeysWithValues: targetColumns.map { ($0.lowercased(), $0) }
         )
-        mappings = headers.enumerated().compactMap { idx, rawHeader in
-            let header = hasHeader ? rawHeader : "col_\(idx + 1)"
-            let matched = targetLookup[header.lowercased()]
-                ?? (idx < targetColumns.count ? targetColumns[idx] : nil)
-            guard let targetCol = matched else { return nil }
-            return AppImportColumnMapping(
+        editableMappings = parsedCells.enumerated().map { idx, rawHeader in
+            let trimmed = rawHeader.trimmingCharacters(in: .whitespacesAndNewlines)
+            let header = hasHeader ? (trimmed.isEmpty ? "col_\(idx + 1)" : trimmed) : "col_\(idx + 1)"
+            let exactMatch = targetLookup[header.lowercased()]
+            let positionalFallback = idx < targetColumns.count ? targetColumns[idx] : targetColumns.first
+            let targetCol = exactMatch ?? positionalFallback ?? ""
+            return ImportEditableColumnMapping(
                 csvColumnIndex: UInt32(idx),
                 csvHeaderName: header,
-                targetColumnName: targetCol
+                targetColumnName: targetCol,
+                isIncluded: exactMatch != nil || idx < targetColumns.count
             )
         }
+        precheckReport = nil
     }
 
-    private func runPrecheck() {
+    func runPrecheckAndAdvance() {
+        currentStep = .precheckReview
         isPrechecking = true
         statusMessage = nil
+        statusIsError = false
         let spec = currentSpec
         Task {
             let res = await onPrecheck(spec)
@@ -275,14 +269,18 @@ extension ImportWizardSheet {
             case let .success(report):
                 precheckReport = report
             case let .failure(err):
+                statusIsError = true
                 statusMessage = "预检失败：\(err.localizedDescription)"
             }
         }
     }
 
-    private func runImport() {
+    func runImportAndAdvance() {
+        currentStep = .executeAndReceipt
         isImporting = true
+        importOutcome = nil
         statusMessage = nil
+        statusIsError = false
         let spec = currentSpec
         let confirm = safetyProfile == .protected ? protectedConfirmText : nil
         Task {
@@ -292,6 +290,7 @@ extension ImportWizardSheet {
             case let .success(out):
                 importOutcome = out
             case let .failure(err):
+                statusIsError = true
                 statusMessage = "导入失败：\(err.localizedDescription)"
             }
         }
@@ -303,10 +302,46 @@ extension ImportWizardSheet {
         if panel.runModal() == .OK, let url = panel.url {
             switch onExportRemaining(taskId, url.path) {
             case let .success(out):
-                statusMessage = "已原子导出 \(out.exportedDataRows) 行至 \(out.outputPath)"
+                statusIsError = false
+                statusMessage = "已原子导出 \(out.exportedDataRows) 行至 \(url.lastPathComponent)"
             case let .failure(err):
+                statusIsError = true
                 statusMessage = "导出剩余行失败：\(err.localizedDescription)"
             }
         }
+    }
+
+    /// Minimal RFC 4180 single-line parser so quoted headers containing delimiters stay intact.
+    static func parseCsvLineRespectingQuotes(_ line: String, delimiter: Character) -> [String] {
+        var cells: [String] = []
+        var current = ""
+        var inQuotes = false
+        let chars = Array(line)
+        var idx = 0
+        while idx < chars.count {
+            let char = chars[idx]
+            if inQuotes {
+                if char == "\"" {
+                    if idx + 1 < chars.count, chars[idx + 1] == "\"" {
+                        current.append("\"")
+                        idx += 2
+                        continue
+                    }
+                    inQuotes = false
+                } else {
+                    current.append(char)
+                }
+            } else if char == "\"", current.isEmpty {
+                inQuotes = true
+            } else if char == delimiter {
+                cells.append(current)
+                current = ""
+            } else {
+                current.append(char)
+            }
+            idx += 1
+        }
+        cells.append(current)
+        return cells
     }
 }

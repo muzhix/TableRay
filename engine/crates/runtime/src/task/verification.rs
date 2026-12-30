@@ -8,7 +8,7 @@ use tableray_domain::{
     VerificationScope, VerificationStatus, WriteApproval,
 };
 
-use crate::connection::connect_request_from_profile;
+use crate::connection::connect_request_from_profile_with_ssh;
 use crate::grid::compare::typed_values_match_for_conflict;
 use crate::storage::LocalStore;
 
@@ -126,6 +126,7 @@ pub async fn probe_verification_inner(
     profile: &ConnectionProfile,
     verification_id: &str,
     credential: EphemeralCredential,
+    ssh_credential: Option<EphemeralCredential>,
 ) -> Result<VerificationProbeResult, EngineError> {
     let item = store.get_verification(verification_id)?.ok_or_else(|| {
         EngineError::new(
@@ -176,9 +177,10 @@ pub async fn probe_verification_inner(
         });
     }
 
-    let connect_req = connect_request_from_profile(
+    let connect_req = connect_request_from_profile_with_ssh(
         profile,
         credential,
+        ssh_credential,
         Some(target.database.clone()),
         target.schema.clone(),
         SessionPurpose::Browse,

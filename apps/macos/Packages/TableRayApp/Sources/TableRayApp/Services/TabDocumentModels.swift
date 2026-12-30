@@ -195,6 +195,8 @@ public struct SqlTabDocumentState: Sendable, Identifiable {
     public var isRunning: Bool = false
     public var selectionUTF16Range = NSRange(location: 0, length: 0)
     public var lastReport: AppMultiResultExecutionReport?
+    public var lastScriptReport: AppScriptRunReport?
+    public var showingScriptReport: Bool = false
     public var activeResultSetIndex: UInt32 = 0
     public var selectedResultRowIndex: Int?
     public var selectedResultColumnIndex: Int = 0

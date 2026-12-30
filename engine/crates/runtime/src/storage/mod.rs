@@ -16,12 +16,14 @@ use tableray_domain::{
     VerificationStatus, WorkspaceLayoutRecord,
 };
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_SCHEMA_VERSION: u32 = 4;
 pub(super) const MIGRATION_V001_SQL: &str = include_str!("../../migrations/V001__init.sql");
 pub(super) const MIGRATION_V002_SQL: &str =
     include_str!("../../migrations/V002__sidebar_queries_and_history_enrichment.sql");
 const MIGRATION_V003_SQL: &str =
     include_str!("../../migrations/V003__m3_plan_and_receipt_indexes.sql");
+const MIGRATION_V004_SQL: &str =
+    include_str!("../../migrations/V004__m4_import_resume_metadata.sql");
 const MAX_HISTORY_ROWS_PER_CONNECTION: i64 = 1000;
 const DEFAULT_MAX_RECENT_SQL_FILES: i64 = 10;
 
@@ -1048,6 +1050,27 @@ fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
             })?;
         }
 
+        if db_version < 4 {
+            tx.execute_batch(MIGRATION_V004_SQL).map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Connect,
+                    format!("Failed to apply V004__m4_import_resume_metadata.sql: {err}"),
+                )
+            })?;
+            let checksum = sha256_hex(MIGRATION_V004_SQL.as_bytes());
+            tx.execute(
+                "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![4_i64, utc_rfc3339_now(), backup_uri, checksum],
+            )
+            .map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Connect,
+                    format!("Failed to record V004 migration metadata: {err}"),
+                )
+            })?;
+        }
+
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
             .map_err(|err| {
                 storage_err(
@@ -1495,8 +1518,8 @@ mod tests {
                 Ok(count)
             })
             .expect("query tables");
-        // V001 (9 tables) + V002 (saved_queries, recent_sql_files) = 11 tables.
-        assert_eq!(table_count, 11);
+        // V001 (9 tables) + V002 (saved_queries, recent_sql_files) + V004 (import_resume_metadata) = 12 tables.
+        assert_eq!(table_count, 12);
 
         #[cfg(unix)]
         {

@@ -13,14 +13,14 @@ public enum ExportScopeChoice: String, CaseIterable, Identifiable, Sendable {
 
 /// CSV / JSON streaming atomic export configuration sheet (`T06` export).
 ///
-/// Enforces:
-/// - Explicit natural-language scope labels (never labels truncated buffers as full).
-/// - Never silently re-runs arbitrary hand-written SQL (displays full SQL + requires explicit confirmation).
-/// - Live preview of `NULL`, `""`, formula escaping, and negative decimal fidelity.
-/// - System `NSSavePanel` path authorization before passing path to Rust engine.
+/// Built on `AppModalSheetScaffold` + `AppFormGroupCard` + `AppFormRow` so labels align strictly
+/// on a single right-aligned column, preview boxes remain crisp in Light & Dark modes, and no
+/// vertical dead whitespace appears.
 public struct ExportSheetView: View {
     public let engine: EngineClient
     public let targetLabel: String
+    public let environmentTag: EnvironmentTag?
+    public let safetyProfile: AppSafetyProfile
     public let selectionRowCount: Int
     public let loadedRowCount: Int
     public let isLoadedTruncated: Bool
@@ -55,6 +55,8 @@ public struct ExportSheetView: View {
     public init(
         engine: EngineClient,
         targetLabel: String,
+        environmentTag: EnvironmentTag? = nil,
+        safetyProfile: AppSafetyProfile = .standard,
         selectionRowCount: Int,
         loadedRowCount: Int,
         isLoadedTruncated: Bool,
@@ -65,6 +67,8 @@ public struct ExportSheetView: View {
     ) {
         self.engine = engine
         self.targetLabel = targetLabel
+        self.environmentTag = environmentTag
+        self.safetyProfile = safetyProfile
         self.selectionRowCount = selectionRowCount
         self.loadedRowCount = loadedRowCount
         self.isLoadedTruncated = isLoadedTruncated
@@ -79,31 +83,36 @@ public struct ExportSheetView: View {
         let format = currentExportFormat
         let sample = engine.previewExportSample(format: format)
 
-        VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("导出数据（流式原子落盘）")
-                        .font(.headline)
-                    Text(verbatim: targetLabel)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(SemanticTokens.secondaryText)
+        AppModalSheetScaffold(
+            title: "导出数据（流式原子落盘）",
+            subtitle: targetLabel,
+            systemImage: "square.and.arrow.up",
+            headerTrailing: {
+                if let environmentTag {
+                    EnvironmentBadge(
+                        tag: environmentTag,
+                        safetyProfile: safetyProfile,
+                        isDemoData: false
+                    )
                 }
-                Spacer()
-            }
-
-            Divider()
-
-            scopeSection
-            formatSection
-            previewSection(sample: sample)
-
-            Divider()
-
-            HStack {
-                Text("导出先写入同目录 0600 临时文件，完成后原子更名；取消或磁盘满零损毁已有文件")
-                    .font(.caption)
-                    .foregroundStyle(SemanticTokens.tertiaryText)
-                Spacer()
+            },
+            content: {
+                scopeSection
+                formatSection
+                previewSection(sample: sample)
+            },
+            footerLeading: {
+                HStack(spacing: 5) {
+                    Image(systemName: "lock.doc")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SemanticTokens.tertiaryText)
+                    Text("同目录 0600 临时文件原子更名，取消或磁盘满零损毁")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SemanticTokens.tertiaryText)
+                        .lineLimit(1)
+                }
+            },
+            footerTrailing: {
                 Button("取消", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Button("选择路径并导出…") {
@@ -112,123 +121,183 @@ public struct ExportSheetView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(!canExport)
             }
+        )
+        .frame(width: 620, height: preferredSheetHeight)
+    }
+}
+
+private extension ExportSheetView {
+    var preferredSheetHeight: CGFloat {
+        if scopeChoice == .fullQuery, fullQueryDisplaySql != nil {
+            return 595
         }
-        .padding(SemanticTokens.spacingLG)
-        .frame(width: 640, height: 590)
+        return 495
     }
 
-    private var scopeSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("导出范围（三选一互斥）")
-                .font(.callout.weight(.semibold))
-            Picker("", selection: $scopeChoice) {
-                Text("当前选中 \(selectionRowCount) 行")
-                    .tag(ExportScopeChoice.selection)
-                Text(
-                    isLoadedTruncated
-                        ? "当前已读 \(loadedRowCount) 行（结果已截断，非全量）"
-                        : "当前已读结果 \(loadedRowCount) 行"
+    var scopeSection: some View {
+        AppFormGroupCard(title: "导出范围", subtitle: "三选一互斥") {
+            VStack(alignment: .leading, spacing: 8) {
+                scopeOptionRow(
+                    choice: .selection,
+                    title: "当前选中 \(selectionRowCount) 行",
+                    detail: selectionRowCount == 0 ? "未选中行" : nil,
+                    disabled: selectionRowCount == 0
                 )
-                .tag(ExportScopeChoice.loadedBuffer)
+                scopeOptionRow(
+                    choice: .loadedBuffer,
+                    title: isLoadedTruncated
+                        ? "当前已读 \(loadedRowCount) 行（结果已截断，非全量）"
+                        : "当前已读结果 \(loadedRowCount) 行",
+                    detail: loadedRowCount == 0 ? "无已读结果" : nil,
+                    disabled: loadedRowCount == 0
+                )
                 if supportsFullExport {
-                    Text("发起全量流式读取导出（无分页上限）")
-                        .tag(ExportScopeChoice.fullQuery)
+                    scopeOptionRow(
+                        choice: .fullQuery,
+                        title: "发起全量流式读取导出（无分页上限）",
+                        detail: fullQueryDisplaySql == nil ? "只读游标流式拉取" : "需核对 SQL",
+                        disabled: false
+                    )
                 }
             }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
 
             if scopeChoice == .fullQuery, let sql = fullQueryDisplaySql {
+                Divider().opacity(0.6)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("全量导出将重新向目标库执行以下只读 SQL，请核对后显式确认：")
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(SemanticTokens.warningAccent)
-                    ScrollView {
-                        Text(verbatim: sql)
-                            .font(.caption.monospaced())
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(6)
-                    }
-                    .frame(maxHeight: 68)
-                    .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+                    AppCodePreviewBox(text: sql, minHeight: 54, maxHeight: 74)
                     Toggle("我已核对目标环境与上述 SQL，确认发起全量只读流式导出", isOn: $confirmedSqlReexec)
-                        .font(.caption)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11.5))
                 }
             }
         }
     }
 
-    private var formatSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("格式", selection: $formatKind) {
-                ForEach(FormatKind.allCases) { kind in
-                    Text(kind.rawValue).tag(kind)
+    func scopeOptionRow(
+        choice: ExportScopeChoice,
+        title: String,
+        detail: String?,
+        disabled: Bool
+    ) -> some View {
+        let isSelected = scopeChoice == choice
+        return Button {
+            guard !disabled else { return }
+            scopeChoice = choice
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(
+                        disabled
+                            ? SemanticTokens.tertiaryText
+                            : (isSelected ? Color.accentColor : SemanticTokens.secondaryText)
+                    )
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(disabled ? SemanticTokens.tertiaryText : SemanticTokens.primaryText)
+                Spacer(minLength: 4)
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(SemanticTokens.tertiaryText)
                 }
             }
-            .pickerStyle(.segmented)
-            .frame(width: 180)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    var formatSection: some View {
+        AppFormGroupCard(title: "格式与编码") {
+            AppFormRow("导出格式", labelWidth: 76) {
+                Picker("导出格式", selection: $formatKind) {
+                    ForEach(FormatKind.allCases) { kind in
+                        Text(kind.rawValue).tag(kind)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 156)
+                Spacer(minLength: 0)
+            }
 
             if formatKind == .csv {
-                HStack(spacing: SemanticTokens.spacingMD) {
+                AppFormRow("CSV 模式", labelWidth: 76) {
                     Picker("CSV 模式", selection: $csvMode) {
                         Text("RFC 4180 原始无损交换（默认）").tag(AppCsvExportMode.rfc4180Lossless)
                         Text("电子表格安全转义（防公式注入）").tag(AppCsvExportMode.spreadsheetSafe)
                     }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
                     Toggle("包含表头", isOn: $includeHeader)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12))
+                        .fixedSize()
                 }
-                HStack(spacing: SemanticTokens.spacingMD) {
+
+                AppFormRow("NULL 哨兵", labelWidth: 76) {
                     Picker("NULL 哨兵", selection: $nullSentinelKind) {
                         ForEach(NullSentinelChoice.allCases) { item in
                             Text(item.rawValue).tag(item)
                         }
                     }
-                    .frame(width: 240)
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 172, alignment: .leading)
+
                     if nullSentinelKind == .custom {
                         TextField("例如 \\N 或 NULL", text: $customNullToken)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 120)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 124)
                     }
+                    Spacer(minLength: 0)
                 }
             } else {
-                HStack(spacing: SemanticTokens.spacingMD) {
+                AppFormRow("JSON 布局", labelWidth: 76) {
                     Picker("JSON 布局", selection: $jsonStyle) {
                         Text("标准 JSON 数组 ([...])").tag(AppJsonExportStyle.jsonArray)
-                        Text("NDJSON (每行一条 JSON)").tag(AppJsonExportStyle.ndjson)
+                        Text("NDJSON（每行一条 JSON）").tag(AppJsonExportStyle.ndjson)
                     }
-                    Toggle("大整数/高精度小数字符串保真", isOn: $preserveBigNumbers)
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                AppFormRow("精度保真", labelWidth: 76) {
+                    Toggle("大整数与高精度小数转为字符串保真", isOn: $preserveBigNumbers)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12))
+                    Spacer(minLength: 0)
                 }
             }
         }
     }
 
-    private func previewSection(sample: AppExportPreviewSample) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("编码语义实时预览（含 NULL、空串 \"\"、公式文本、负小数与 UInt64 最大值）")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(SemanticTokens.secondaryText)
-            ScrollView {
-                Text(verbatim: sample.previewText)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-            }
-            .frame(height: 108)
-            .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+    func previewSection(sample: AppExportPreviewSample) -> some View {
+        AppFormGroupCard(
+            title: "编码语义实时预览",
+            subtitle: "含 NULL、空串 \"\"、公式文本、负小数与 UInt64 最大值"
+        ) {
+            AppCodePreviewBox(text: sample.previewText, minHeight: 82, maxHeight: 102)
 
             ForEach(sample.warnings, id: \.self) { warning in
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundStyle(SemanticTokens.warningAccent)
-                    Text(warning)
-                        .font(.caption)
-                        .foregroundStyle(SemanticTokens.secondaryText)
-                }
+                AppInlineCallout(
+                    warning,
+                    systemImage: "info.circle.fill",
+                    color: SemanticTokens.warningAccent
+                )
             }
         }
     }
 
-    private var currentExportFormat: AppExportFormat {
+    var currentExportFormat: AppExportFormat {
         switch formatKind {
         case .csv:
             let sentinel: AppCsvNullSentinel = switch nullSentinelKind {
@@ -247,7 +316,7 @@ public struct ExportSheetView: View {
         }
     }
 
-    private var canExport: Bool {
+    var canExport: Bool {
         switch scopeChoice {
         case .selection: selectionRowCount > 0
         case .loadedBuffer: loadedRowCount > 0
@@ -256,7 +325,7 @@ public struct ExportSheetView: View {
         }
     }
 
-    private func presentSavePanel(format: AppExportFormat) {
+    func presentSavePanel(format: AppExportFormat) {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         let ext = formatKind == .csv ? "csv" : (jsonStyle == .ndjson ? "ndjson" : "json")

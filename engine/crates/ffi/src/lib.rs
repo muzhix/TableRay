@@ -838,13 +838,15 @@ impl CoreEngineHandle {
         plan_id: String,
         approval: FfiWriteApproval,
         password: String,
+        ssh_password: Option<String>,
     ) -> Result<FfiRowApplyOutcome, FfiError> {
         let out = self
             .facade
-            .apply_row_changes(
+            .apply_row_changes_with_ssh(
                 &plan_id,
                 approval.into(),
                 EphemeralCredential::new(password),
+                ssh_password.map(EphemeralCredential::new),
             )
             .await
             .map_err(FfiError::from)?;
@@ -866,10 +868,15 @@ impl CoreEngineHandle {
         &self,
         verification_id: String,
         password: String,
+        ssh_password: Option<String>,
     ) -> Result<FfiVerificationProbeResult, FfiError> {
         let res = self
             .facade
-            .probe_verification(&verification_id, EphemeralCredential::new(password))
+            .probe_verification_with_ssh(
+                &verification_id,
+                EphemeralCredential::new(password),
+                ssh_password.map(EphemeralCredential::new),
+            )
             .await
             .map_err(FfiError::from)?;
         Ok(res.into())
@@ -921,11 +928,13 @@ impl CoreEngineHandle {
         spec: FfiExportSpec,
         target_path: String,
         password: Option<String>,
+        ssh_password: Option<String>,
     ) -> Result<FfiExportOutcome, FfiError> {
         let cred = password.map(EphemeralCredential::new);
+        let ssh_cred = ssh_password.map(EphemeralCredential::new);
         let out = self
             .facade
-            .start_export(spec.into(), Path::new(&target_path), cred)
+            .start_export_with_ssh(spec.into(), Path::new(&target_path), cred, ssh_cred)
             .await
             .map_err(FfiError::from)?;
         Ok(out.into())
@@ -973,11 +982,13 @@ impl CoreEngineHandle {
         plan_id: String,
         approval: FfiWriteApproval,
         password_or_token: String,
+        ssh_password: Option<String>,
     ) -> Result<FfiDdlApplyOutcome, FfiError> {
         let cred = EphemeralCredential::new(password_or_token);
+        let ssh_cred = ssh_password.map(EphemeralCredential::new);
         let outcome = self
             .facade
-            .apply_single_table_ddl_plan(&plan_id, approval.into(), cred)
+            .apply_single_table_ddl_plan_with_ssh(&plan_id, approval.into(), cred, ssh_cred)
             .await
             .map_err(FfiError::from)?;
         Ok(outcome.into())
@@ -1027,11 +1038,13 @@ impl CoreEngineHandle {
         spec: FfiImportSpec,
         approval: FfiWriteApproval,
         password_or_token: String,
+        ssh_password: Option<String>,
     ) -> Result<FfiImportOutcome, FfiError> {
         let cred = EphemeralCredential::new(password_or_token);
+        let ssh_cred = ssh_password.map(EphemeralCredential::new);
         let out = self
             .facade
-            .start_csv_import(spec.into(), approval.into(), cred)
+            .start_csv_import_with_ssh(spec.into(), approval.into(), cred, ssh_cred)
             .await
             .map_err(FfiError::from)?;
         Ok(out.into())

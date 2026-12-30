@@ -45,6 +45,10 @@ final class TableRayShellAppDelegate: NSObject, NSApplicationDelegate {
         TableRayBootstrap.handleDockReopen(hasVisibleWindows: flag)
     }
 
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        TableRayBootstrap.shouldTerminateApplication()
+    }
+
     private static func currentPhysicalFootprintMiB() -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(

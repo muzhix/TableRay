@@ -397,6 +397,41 @@ impl LocalStore {
         })
     }
 
+    pub fn save_import_resume_metadata(
+        &self,
+        task_id: String,
+        payload_json: String,
+    ) -> Result<(), EngineError> {
+        self.exec_sync(move |conn| {
+            let now = utc_rfc3339_now();
+            conn.execute(
+                "INSERT OR REPLACE INTO import_resume_metadata (task_id, payload_json, updated_at)
+                 VALUES (?1, ?2, ?3)",
+                params![task_id, payload_json, now],
+            )
+            .map_err(|e| {
+                storage_err(
+                    ExecutionPhase::Execute,
+                    format!("Failed to persist import resume metadata: {e}"),
+                )
+            })?;
+            Ok(())
+        })
+    }
+
+    pub fn get_import_resume_metadata(&self, task_id: &str) -> Result<Option<String>, EngineError> {
+        let id = task_id.to_owned();
+        self.exec_sync(move |conn| {
+            conn.query_row(
+                "SELECT payload_json FROM import_resume_metadata WHERE task_id = ?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))
+        })
+    }
+
     // --- Verification Items Extended (M3-03) ---
 
     pub fn get_verification(

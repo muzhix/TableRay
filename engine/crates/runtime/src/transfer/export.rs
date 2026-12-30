@@ -15,7 +15,7 @@ use tableray_domain::{
 };
 
 use crate::CoreEngineFacade;
-use crate::connection::connect_request_from_profile;
+use crate::connection::connect_request_from_profile_with_ssh;
 
 const JS_MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
 const JS_MAX_SAFE_UINT: u64 = 9_007_199_254_740_991;
@@ -131,6 +131,7 @@ pub async fn run_export_task(
     spec: ExportSpec,
     target_path: &Path,
     credential: Option<EphemeralCredential>,
+    ssh_credential: Option<EphemeralCredential>,
 ) -> Result<ExportOutcome, EngineError> {
     let parent = target_path.parent().ok_or_else(|| {
         EngineError::new(
@@ -177,6 +178,7 @@ pub async fn run_export_task(
         &spec,
         &tmp_path,
         credential,
+        ssh_credential,
         Arc::clone(&cancel_flag),
         started,
     )
@@ -273,12 +275,14 @@ pub async fn run_export_task(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_export_to_temp(
     facade: &CoreEngineFacade,
     task_id: &str,
     spec: &ExportSpec,
     tmp_path: &Path,
     credential: Option<EphemeralCredential>,
+    ssh_credential: Option<EphemeralCredential>,
     cancel_flag: Arc<AtomicBool>,
     started: Instant,
 ) -> Result<(u64, u64, bool), EngineError> {
@@ -331,6 +335,7 @@ async fn execute_export_to_temp(
                 sql,
                 &spec.format,
                 cred,
+                ssh_credential,
                 cancel_flag,
                 started,
                 writer,
@@ -355,6 +360,7 @@ async fn execute_export_to_temp(
                 confirmed_sql.clone(),
                 &spec.format,
                 cred,
+                ssh_credential,
                 cancel_flag,
                 started,
                 writer,
@@ -374,13 +380,15 @@ async fn stream_sql_into_writer(
     sql: String,
     format: &ExportFormat,
     credential: EphemeralCredential,
+    ssh_credential: Option<EphemeralCredential>,
     cancel_flag: Arc<AtomicBool>,
     started: Instant,
     mut writer: CountingBufWriter<File>,
 ) -> Result<(u64, u64, bool), EngineError> {
-    let connect_req = connect_request_from_profile(
+    let connect_req = connect_request_from_profile_with_ssh(
         profile,
         credential,
+        ssh_credential,
         Some(database),
         schema,
         SessionPurpose::Browse,

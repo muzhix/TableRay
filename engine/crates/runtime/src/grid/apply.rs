@@ -10,7 +10,7 @@ use tableray_domain::{
     VerificationSourceKind, WriteApproval,
 };
 
-use crate::connection::connect_request_from_profile;
+use crate::connection::connect_request_from_profile_with_ssh;
 use crate::grid::compare::typed_values_match_for_conflict;
 use crate::storage::LocalStore;
 use crate::task::verification::check_apply_gates;
@@ -18,6 +18,7 @@ use crate::task::verification::check_apply_gates;
 /// Applies an immutable `RowChangePlan` inside a dedicated short `Apply` transaction,
 /// enforcing ADR-0001 whole-row loaded-column verification and ADR-0002 write-before-act
 /// unknown-commit persistence.
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_row_changes_inner(
     store: &LocalStore,
     driver: &dyn DatabaseDriver,
@@ -26,6 +27,7 @@ pub async fn apply_row_changes_inner(
     plan_status: &str,
     approval: &WriteApproval,
     credential: EphemeralCredential,
+    ssh_credential: Option<EphemeralCredential>,
 ) -> Result<RowApplyOutcome, EngineError> {
     // 1. Refuse re-executing any plan that is no longer `prepared`.
     if plan_status != "prepared" {
@@ -96,9 +98,10 @@ pub async fn apply_row_changes_inner(
     store.update_change_plan_status(&plan.plan_id, "applying")?;
 
     // 4. Open isolated `SessionPurpose::Apply` connection to the target database.
-    let connect_req = connect_request_from_profile(
+    let connect_req = connect_request_from_profile_with_ssh(
         profile,
         credential,
+        ssh_credential,
         Some(plan.target.database.clone()),
         plan.target.schema.clone(),
         SessionPurpose::Apply,

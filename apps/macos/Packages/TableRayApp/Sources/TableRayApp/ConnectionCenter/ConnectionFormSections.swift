@@ -25,7 +25,6 @@ struct ConnectionFormHeader: View {
         } else {
             trimmedName.isEmpty ? "编辑连接配置" : "编辑连接 · \(trimmedName)"
         }
-        let tlsWarn = previewTlsWarning
 
         HStack(alignment: .center, spacing: SemanticTokens.spacingMD) {
             VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
@@ -56,8 +55,19 @@ struct ConnectionFormHeader: View {
                         safetyProfile: draft.safetyProfile,
                         isDemoData: false
                     )
-                    if let tlsWarn {
-                        tlsWarningPill(tlsWarn)
+                    let posture = AppChannelPosture.evaluate(
+                        tlsPolicy: draft.tlsPolicy,
+                        sshPolicy: draft.sshPolicy,
+                        isLocalHost: ConnectionFormHelper.isLocalHost(draft.host)
+                    )
+                    if posture.isWarningOrInfoPill {
+                        ConnectionChannelBadge(
+                            tlsPolicy: draft.tlsPolicy,
+                            sshPolicy: draft.sshPolicy,
+                            isLocalHost: ConnectionFormHelper.isLocalHost(draft.host),
+                            compact: false,
+                            pillStyle: true
+                        )
                     }
                 }
             }
@@ -67,31 +77,6 @@ struct ConnectionFormHeader: View {
         .padding(.horizontal, 20)
         .padding(.vertical, SemanticTokens.spacingMD)
         .background(SemanticTokens.windowBackground)
-    }
-
-    private var previewTlsWarning: (label: String, isDanger: Bool)? {
-        switch draft.tlsPolicy {
-        case .verifyFull, .verifyCa:
-            nil
-        case .requiredNoVerify:
-            ("证书未校验", false)
-        case .disabled:
-            ConnectionFormHelper.isLocalHost(draft.host) ? nil : ("明文传输", true)
-        }
-    }
-
-    private func tlsWarningPill(_ warn: (label: String, isDanger: Bool)) -> some View {
-        let color = warn.isDanger ? SemanticTokens.dangerAccent : SemanticTokens.warningAccent
-        return HStack(spacing: SemanticTokens.spacingXS) {
-            Image(systemName: warn.isDanger ? "lock.open.fill" : "exclamationmark.triangle.fill")
-                .font(.caption2)
-            Text(warn.label)
-                .font(.caption.weight(.medium))
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(color.opacity(0.14), in: Capsule())
     }
 }
 
@@ -234,6 +219,30 @@ struct ConnectionTestResultBanner: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(accent.opacity(0.35), lineWidth: 1)
+        )
+    }
+}
+
+/// Shared Keychain storage indicator pill aligned with the secondary field track.
+struct ConnectionKeychainPill: View {
+    let hasStoredSecret: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: hasStoredSecret ? "key.fill" : "lock.shield")
+                .font(.caption)
+                .foregroundStyle(hasStoredSecret ? SemanticTokens.successAccent : SemanticTokens.secondaryText)
+            Text(hasStoredSecret ? "已存于 Keychain" : "独占存 Keychain")
+                .font(.caption)
+                .foregroundStyle(hasStoredSecret ? SemanticTokens.primaryText : SemanticTokens.secondaryText)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .frame(width: ConnectionFormLayout.secondaryFieldWidth, height: 22)
+        .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 5))
+        .overlay(
+            RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(SemanticTokens.separator.opacity(0.45), lineWidth: 0.75)
         )
     }
 }

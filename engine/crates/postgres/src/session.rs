@@ -103,6 +103,7 @@ pub struct PostgresSession {
     safety_profile: SafetyProfile,
     tx_state: TransactionState,
     protocol_dirty: bool,
+    remote_host: String,
     _tunnel_lease: Option<TunnelLease>,
 }
 
@@ -356,6 +357,7 @@ impl PostgresSession {
             safety_profile: params.safety_profile,
             tx_state: TransactionState::AutoCommit,
             protocol_dirty: false,
+            remote_host: params.host,
             _tunnel_lease: tunnel_lease,
         })
     }
@@ -387,9 +389,15 @@ impl PostgresSession {
 
     #[must_use]
     pub fn cancel_handle(&self) -> PostgresCancelHandle {
+        let tunnel_endpoint = self
+            ._tunnel_lease
+            .as_ref()
+            .map(|l| (l.endpoint().local_host.clone(), l.endpoint().local_port));
         PostgresCancelHandle {
             token: self.client.cancel_token(),
             tls_plan: self.tls_plan.clone(),
+            remote_host: self.remote_host.clone(),
+            tunnel_endpoint,
             session_gen: self.session_gen,
             backend_pid: self.backend_pid,
         }
@@ -1052,25 +1060,69 @@ impl DriverSession for PostgresSession {
     }
 }
 
-/// Protocol-level PostgreSQL cancel handle sending `(backend_pid, secret_key)` over the matching TLS policy.
+/// Protocol-level PostgreSQL cancel handle sending `(backend_pid, secret_key)` over the matching TLS policy
+/// and SSH tunnel endpoint when connected through OpenSSH forwarding (`M4-02`).
 #[derive(Clone)]
 pub struct PostgresCancelHandle {
     token: CancelToken,
     tls_plan: TlsClientPlan,
+    remote_host: String,
+    tunnel_endpoint: Option<(String, u16)>,
     session_gen: SessionGeneration,
     backend_pid: i32,
 }
 
 impl PostgresCancelHandle {
     pub async fn cancel_query(&self) -> Result<(), EngineError> {
-        match &self.tls_plan {
-            TlsClientPlan::Disabled => self.token.cancel_query(NoTls).await,
-            TlsClientPlan::Enabled { client_config, .. } => {
-                let tls = MakeRustlsConnect::new((**client_config).clone());
-                self.token.cancel_query(tls).await
+        if let Some((local_host, local_port)) = &self.tunnel_endpoint {
+            let stream = tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::net::TcpStream::connect((local_host.as_str(), *local_port)),
+            )
+            .await
+            .map_err(|_| connect_timeout_err())?
+            .map_err(|err| {
+                EngineError::new(
+                    ErrorCategory::Network,
+                    ExecutionPhase::Cancel,
+                    KnownEffect::Unknown,
+                    true,
+                    format!("无法通过本地 SSH 隧道发送 PostgreSQL 取消请求: {err}"),
+                    "请检查 SSH 隧道连通性后重试。",
+                )
+            })?;
+            match &self.tls_plan {
+                TlsClientPlan::Disabled => self.token.cancel_query_raw(stream, NoTls).await,
+                TlsClientPlan::Enabled { client_config, .. } => {
+                    let mut make_tls = MakeRustlsConnect::new((**client_config).clone());
+                    let tls = tokio_postgres::tls::MakeTlsConnect::<tokio::net::TcpStream>::make_tls_connect(
+                        &mut make_tls,
+                        &self.remote_host,
+                    )
+                    .map_err(|err| {
+                        EngineError::new(
+                            ErrorCategory::Auth,
+                            ExecutionPhase::Cancel,
+                            KnownEffect::Unknown,
+                            false,
+                            format!("Invalid TLS target hostname '{}' for cancel: {err}", self.remote_host),
+                            "Check target hostname or TLS policy.",
+                        )
+                    })?;
+                    self.token.cancel_query_raw(stream, tls).await
+                }
             }
+            .map_err(|err| map_pg_error(&err, ExecutionPhase::Cancel, KnownEffect::Unknown))
+        } else {
+            match &self.tls_plan {
+                TlsClientPlan::Disabled => self.token.cancel_query(NoTls).await,
+                TlsClientPlan::Enabled { client_config, .. } => {
+                    let tls = MakeRustlsConnect::new((**client_config).clone());
+                    self.token.cancel_query(tls).await
+                }
+            }
+            .map_err(|err| map_pg_error(&err, ExecutionPhase::Cancel, KnownEffect::Unknown))
         }
-        .map_err(|err| map_pg_error(&err, ExecutionPhase::Cancel, KnownEffect::Unknown))
     }
 }
 

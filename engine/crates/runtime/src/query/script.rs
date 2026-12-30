@@ -2,7 +2,7 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use tableray_domain::{
-    Dialect, EngineError, ErrorCategory, ExecScope, ExecutionPhase, KnownEffect,
+    Dialect, EngineError, ErrorCategory, ExecScope, ExecutionPhase, KnownEffect, SafetyProfile,
     ScriptFailedStatement, ScriptRunReport, ScriptSkippedStatement, ScriptStatementOutcome,
     SqlStatementSpan, TaskKind, TaskProgress, TaskStatus, TransactionState,
     VerificationExpectedSummary, VerificationScope, VerificationSourceKind, split_sql_statements,
@@ -65,15 +65,22 @@ pub async fn execute_script_run(
     }
 
     let status_snap = facade.sessions.session_status(session_id).await?;
+    let safety_profile = facade
+        .store
+        .get_profile(&connection_id.0)?
+        .map(|p| p.safety_profile)
+        .unwrap_or(SafetyProfile::Standard);
+    let mut active_database = status_snap.current_database.clone().unwrap_or_default();
     let total_statements = spans.len() as u32;
     let started = Instant::now();
     let scope_summary = format!(
         "SQL 脚本执行（{} 条语句，数据库 {}）",
         total_statements,
-        status_snap
-            .current_database
-            .as_deref()
-            .unwrap_or("(default)")
+        if active_database.is_empty() {
+            "(default)"
+        } else {
+            active_database.as_str()
+        }
     );
 
     let task = facade.store.create_task_job(
@@ -150,6 +157,11 @@ pub async fn execute_script_run(
         match exec_res {
             Ok(multi) => {
                 last_tx_state = multi.transaction_state;
+                if let Some(ref db) = multi.current_database
+                    && !db.is_empty()
+                {
+                    active_database = db.clone();
+                }
                 if let Some(err) = multi.error {
                     let is_unknown =
                         multi.disconnected_unknown || err.category == ErrorCategory::UnknownCommit;
@@ -157,7 +169,8 @@ pub async fn execute_script_run(
                         facade,
                         &task.task_id,
                         &connection_id,
-                        status_snap.current_database.as_deref(),
+                        &active_database,
+                        safety_profile,
                         total_statements,
                         executed,
                         &spans,
@@ -218,7 +231,8 @@ pub async fn execute_script_run(
                     facade,
                     &task.task_id,
                     &connection_id,
-                    status_snap.current_database.as_deref(),
+                    &active_database,
+                    safety_profile,
                     total_statements,
                     executed,
                     &spans,
@@ -277,7 +291,8 @@ fn finish_script_error(
     facade: &CoreEngineFacade,
     task_id: &str,
     connection_id: &tableray_domain::ConnectionId,
-    current_database: Option<&str>,
+    active_database: &str,
+    safety_profile: SafetyProfile,
     total_statements: u32,
     executed: Vec<ScriptStatementOutcome>,
     spans: &[SqlStatementSpan],
@@ -298,15 +313,24 @@ fn finish_script_error(
         let vid = if let Some(existing) = existing_verification_id {
             existing
         } else {
-            let expected = VerificationExpectedSummary {
-                schema_v: 1,
-                target: None,
-                sql_preview: Some(format!(
+            let preview = if safety_profile == SafetyProfile::Standard {
+                format!(
                     "脚本第 {stmt_index}/{total_statements} 条语句（行 {} 列 {}）在收到终态前断线：{}",
                     span.start.line,
                     span.start.column,
                     sql_preview_snippet(&span.text)
-                )),
+                )
+            } else {
+                let kw = span.leading_keyword.as_deref().unwrap_or("SQL");
+                format!(
+                    "脚本第 {stmt_index}/{total_statements} 条语句（行 {} 列 {}，首词 {kw}）在收到终态前断线（受保护档位已脱敏原文）",
+                    span.start.line, span.start.column
+                )
+            };
+            let expected = VerificationExpectedSummary {
+                schema_v: 1,
+                target: None,
+                sql_preview: Some(preview),
                 rows: Vec::new(),
             };
             let expected_json = serde_json::to_string(&expected).unwrap_or_default();
@@ -315,7 +339,7 @@ fn finish_script_error(
                 task_id.to_owned(),
                 VerificationScope::Database {
                     connection_id: connection_id.clone(),
-                    database: current_database.unwrap_or("").to_owned(),
+                    database: active_database.to_owned(),
                 },
                 expected_json,
             )?;
@@ -390,4 +414,34 @@ fn finish_script_error(
         final_transaction_state: final_tx_state,
         total_duration_ms: elapsed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sql_preview_snippet_compacts_whitespace_and_truncates() {
+        let long_sql = format!("SELECT   {}\nFROM   orders", "a,".repeat(80));
+        let preview = sql_preview_snippet(&long_sql);
+        assert!(preview.starts_with("SELECT a,"));
+        assert!(preview.ends_with('…'));
+        assert!(preview.chars().count() <= 121);
+    }
+
+    #[test]
+    fn to_skipped_preserves_one_based_indices_and_coordinates() {
+        let spans = split_sql_statements(
+            Dialect::Postgres17,
+            "SELECT 1;\nINSERT INTO t VALUES (2);\nSELECT 3;",
+            ExecScope::AllStatements,
+        )
+        .expect("split");
+        let skipped = to_skipped(&spans, 1);
+        assert_eq!(skipped.len(), 2);
+        assert_eq!(skipped[0].index, 2);
+        assert_eq!(skipped[0].start_line, 2);
+        assert_eq!(skipped[1].index, 3);
+        assert_eq!(skipped[1].start_line, 3);
+    }
 }

@@ -5,9 +5,15 @@ import SwiftUI
 @MainActor
 public final class SqlTextKit2TextView: NSTextView {
     public var onRunShortcut: (() -> Void)?
+    public var onRunScriptShortcut: (() -> Void)?
     public var onCancelShortcut: (() -> Void)?
     public var onEscapeShortcut: (() -> Void)?
     public var onSelectionOrCursorChanged: ((NSRange) -> Void)?
+    public var completionDialect: AppDialect = .mysql84
+    public var completionMetadataProvider: (() -> SqlCompletionMetadata)?
+
+    let completionPanel = SqlCompletionPanelController()
+    var completionDebounceTask: Task<Void, Never>?
 
     public static func makeTextKit2Editor(frame: NSRect) -> SqlTextKit2TextView {
         let textView = SqlTextKit2TextView(usingTextLayoutManager: true)
@@ -39,6 +45,9 @@ public final class SqlTextKit2TextView: NSTextView {
             .foregroundColor: SemanticTokens.sqlPlainNSColor,
             .paragraphStyle: paragraph,
         ]
+        textView.completionPanel.onSelectItem = { [weak textView] item in
+            textView?.applyCompletion(item)
+        }
         return textView
     }
 
@@ -49,28 +58,52 @@ public final class SqlTextKit2TextView: NSTextView {
     override public func keyDown(with event: NSEvent) {
         // Never intercept keys while Chinese/Japanese IME is composing candidate text (DESIGN.md §6.2).
         if hasMarkedText() {
+            dismissCompletion()
             super.keyDown(with: event)
             return
         }
 
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        // Cmd+Return runs selection or current statement
-        if flags == .command, event.keyCode == 36 || event.keyCode == 76 {
+        if flags == .control, event.keyCode == 49 {
+            scheduleCompletion(immediate: true)
+            return
+        }
+        if handleCompletionKeyDown(event, flags: flags) {
+            return
+        }
+        if handleCommandShortcut(event, flags: flags) {
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    private func handleCommandShortcut(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if flags == [.command, .shift], isReturn {
+            dismissCompletion()
+            onRunScriptShortcut?()
+            return true
+        }
+        if flags == .command, isReturn {
+            dismissCompletion()
             onRunShortcut?()
-            return
+            return true
         }
-        // Cmd+. cancels active run
         if flags == .command, event.charactersIgnoringModifiers == "." {
+            dismissCompletion()
             onCancelShortcut?()
-            return
+            return true
         }
-        // Esc dismisses top layer when not composing IME
         if event.keyCode == 53, flags.isEmpty {
             onEscapeShortcut?()
-            return
+            return true
         }
+        return false
+    }
 
-        super.keyDown(with: event)
+    override public func resignFirstResponder() -> Bool {
+        dismissCompletion()
+        return super.resignFirstResponder()
     }
 
     override public func setSelectedRange(
@@ -137,48 +170,6 @@ public final class SqlTextKit2TextView: NSTextView {
         }
     }
 
-    /// Computes approximate UTF-16 range currently visible in the enclosing scroll view.
-    public func visibleUTF16Range() -> NSRange? {
-        let len = (string as NSString).length
-        guard len > 0 else { return nil }
-        guard let layoutManager = textLayoutManager,
-              let contentStorage = textContentStorage
-        else {
-            return NSRange(location: 0, length: len)
-        }
-        let visible = visibleRect
-        guard let startFragment = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, visible.minY))),
-              let endFragment = layoutManager.textLayoutFragment(for: CGPoint(x: 0, y: max(0, visible.maxY)))
-        else {
-            return NSRange(location: 0, length: len)
-        }
-        let docStart = contentStorage.documentRange.location
-        let startOffset = contentStorage.offset(from: docStart, to: startFragment.rangeInElement.location)
-        let endOffset = contentStorage.offset(from: docStart, to: endFragment.rangeInElement.endLocation)
-        let clampedStart = max(0, min(len, startOffset))
-        let clampedEnd = max(clampedStart, min(len, endOffset))
-        return NSRange(location: clampedStart, length: clampedEnd - clampedStart)
-    }
-
-    /// Moves cursor to 1-based `(line, column)` and scrolls it into view (used for clickable SQL error jump).
-    public func jumpTo(line: Int, column: Int) {
-        let targetLine = max(1, line)
-        let targetCol = max(1, column)
-        let nsText = string as NSString
-        var currentLine = 1
-        var offset = 0
-        while currentLine < targetLine, offset < nsText.length {
-            let lineRange = nsText.lineRange(for: NSRange(location: offset, length: 0))
-            offset = NSMaxRange(lineRange)
-            currentLine += 1
-        }
-        let clamped = min(nsText.length, offset + targetCol - 1)
-        let range = NSRange(location: clamped, length: 0)
-        setSelectedRange(range)
-        scrollRangeToVisible(range)
-        window?.makeFirstResponder(self)
-    }
-
     private static func nsColor(for kind: SqlHighlightKind) -> NSColor {
         switch kind {
         case .keyword: SemanticTokens.sqlKeywordNSColor
@@ -211,8 +202,10 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
     public let dialect: AppDialect
     public let fontSize: CGFloat
     public let jumpTarget: SqlJumpTarget?
+    public let completionMetadataProvider: (() -> SqlCompletionMetadata)?
     public let onSelectionChange: (NSRange) -> Void
     public let onRunShortcut: () -> Void
+    public let onRunScriptShortcut: () -> Void
     public let onCancelShortcut: () -> Void
     public let onEscapeShortcut: () -> Void
 
@@ -221,8 +214,10 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
         dialect: AppDialect,
         fontSize: CGFloat = 13,
         jumpTarget: SqlJumpTarget? = nil,
+        completionMetadataProvider: (() -> SqlCompletionMetadata)? = nil,
         onSelectionChange: @escaping (NSRange) -> Void,
         onRunShortcut: @escaping () -> Void,
+        onRunScriptShortcut: @escaping () -> Void = {},
         onCancelShortcut: @escaping () -> Void,
         onEscapeShortcut: @escaping () -> Void
     ) {
@@ -230,8 +225,10 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
         self.dialect = dialect
         self.fontSize = fontSize
         self.jumpTarget = jumpTarget
+        self.completionMetadataProvider = completionMetadataProvider
         self.onSelectionChange = onSelectionChange
         self.onRunShortcut = onRunShortcut
+        self.onRunScriptShortcut = onRunScriptShortcut
         self.onCancelShortcut = onCancelShortcut
         self.onEscapeShortcut = onEscapeShortcut
     }
@@ -246,7 +243,10 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.string = text
         textView.font = SemanticTokens.sqlEditorNSFont(size: fontSize)
+        textView.completionDialect = dialect
+        textView.completionMetadataProvider = completionMetadataProvider
         textView.onRunShortcut = onRunShortcut
+        textView.onRunScriptShortcut = onRunScriptShortcut
         textView.onCancelShortcut = onCancelShortcut
         textView.onEscapeShortcut = onEscapeShortcut
         textView.onSelectionOrCursorChanged = { [weak container] range in
@@ -266,7 +266,10 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
         context.coordinator.parent = self
         guard let container = nsView as? SqlEditorContainerNSView else { return }
         let textView = container.textView
+        textView.completionDialect = dialect
+        textView.completionMetadataProvider = completionMetadataProvider
         textView.onRunShortcut = onRunShortcut
+        textView.onRunScriptShortcut = onRunScriptShortcut
         textView.onCancelShortcut = onCancelShortcut
         textView.onEscapeShortcut = onEscapeShortcut
         textView.onSelectionOrCursorChanged = { [weak container] range in
@@ -334,6 +337,9 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
             guard let textView = notification.object as? SqlTextKit2TextView else { return }
             if !textView.hasMarkedText() {
                 parent.text = textView.string
+                textView.scheduleCompletion(immediate: false)
+            } else {
+                textView.dismissCompletion()
             }
             containerView?.updateGutterMetrics(fontSize: parent.fontSize)
             scheduleHighlight(immediate: false)

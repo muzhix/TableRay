@@ -105,7 +105,7 @@ public struct ConnectionFormView: View {
 private extension ConnectionFormView {
     var hasUnsavedChanges: Bool {
         guard let initial = initialDraftSnapshot else { return false }
-        return draft != initial || !passwordInput.isEmpty
+        return draft != initial || !passwordInput.isEmpty || !sshPasswordInput.isEmpty
     }
 
     func handleCancelTap() {
@@ -218,7 +218,7 @@ private extension ConnectionFormView {
                 )
                 .textFieldStyle(.roundedBorder)
 
-                keychainIndicatorPill(hasStoredSecret: hasStoredSecret)
+                ConnectionKeychainPill(hasStoredSecret: hasStoredSecret)
             }
 
             ConnectionFormRow("默认数据库") {
@@ -237,33 +237,10 @@ private extension ConnectionFormView {
                 sshPolicy: $draft.sshPolicy,
                 sshPasswordInput: $sshPasswordInput,
                 host: draft.host,
+                formResetToken: formResetToken,
                 onApplyPolicy: applyTlsSelectionToDraft
             )
         }
-    }
-
-    func keychainIndicatorPill(hasStoredSecret: Bool) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: hasStoredSecret ? "key.fill" : "lock.shield")
-                .font(.caption)
-                .foregroundStyle(hasStoredSecret ? SemanticTokens.successAccent : SemanticTokens.secondaryText)
-            Text(hasStoredSecret ? "已存于 Keychain" : "独占存 Keychain")
-                .font(.caption)
-                .foregroundStyle(hasStoredSecret ? SemanticTokens.primaryText : SemanticTokens.secondaryText)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 10)
-        .frame(width: ConnectionFormLayout.secondaryFieldWidth, height: 22)
-        .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 5))
-        .overlay(
-            RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(SemanticTokens.separator.opacity(0.45), lineWidth: 0.75)
-        )
-        .help(
-            hasStoredSecret
-                ? "密码已独占保存于本机 Keychain（留空保持不变，输入新密码可覆盖）"
-                : "密码独占存入本机 Keychain，绝不落本地库"
-        )
     }
 
     var actionBar: some View {
@@ -317,10 +294,22 @@ private extension ConnectionFormView {
             && !ConnectionFormHelper.isLocalHost(draft.host) && !confirmedRemotePlaintext
     }
 
+    var sshFieldsValid: Bool {
+        switch draft.sshPolicy {
+        case .none:
+            true
+        case let .openSsh(host, port, user, _, _):
+            !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && port > 0
+        }
+    }
+
     var canProbeConnection: Bool {
         !draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && parsedPort != nil
             && !draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && sshFieldsValid
             && !remotePlaintextBlocked
     }
 
@@ -330,6 +319,7 @@ private extension ConnectionFormView {
 
     var validationHint: String? {
         if parsedPort == nil { return "请填写有效端口号（1 – 65535）" }
+        if !sshFieldsValid { return "请填写 SSH 跳板机地址、端口与用户名" }
         if remotePlaintextBlocked { return "远程明文连接需先勾选上方风险确认" }
         if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写连接名称" }
         if draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写主机地址" }

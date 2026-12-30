@@ -52,13 +52,15 @@ public extension EngineClient {
     func applyRowChanges(
         planId: String,
         approval: AppWriteApproval,
-        password: String
+        password: String,
+        sshPassword: String? = nil
     ) async throws -> AppRowApplyOutcome {
         do {
             let out = try await handle.applyRowChanges(
                 planId: planId,
                 approval: EngineM3BridgeMapper.toFfiApproval(approval),
-                password: password
+                password: password,
+                sshPassword: sshPassword
             )
             return EngineM3BridgeMapper.fromFfiRowApplyOutcome(out)
         } catch {
@@ -77,12 +79,14 @@ public extension EngineClient {
 
     func probeVerification(
         verificationId: String,
-        password: String
+        password: String,
+        sshPassword: String? = nil
     ) async throws -> AppVerificationProbeResult {
         do {
             let res = try await handle.probeVerification(
                 verificationId: verificationId,
-                password: password
+                password: password,
+                sshPassword: sshPassword
             )
             return EngineM3BridgeMapper.fromFfiProbeResult(res)
         } catch {
@@ -148,13 +152,15 @@ public extension EngineClient {
     func startExport(
         spec: AppExportSpec,
         targetPath: String,
-        password: String?
+        password: String?,
+        sshPassword: String? = nil
     ) async throws -> AppExportOutcome {
         do {
             let out = try await handle.startExport(
                 spec: EngineM3BridgeMapper.toFfiExportSpec(spec),
                 targetPath: targetPath,
-                password: password
+                password: password,
+                sshPassword: sshPassword
             )
             return AppExportOutcome(
                 taskId: out.taskId,

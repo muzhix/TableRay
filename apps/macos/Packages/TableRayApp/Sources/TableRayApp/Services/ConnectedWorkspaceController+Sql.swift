@@ -105,6 +105,7 @@ public extension ConnectedWorkspaceController {
             tabRegistry.updateSqlTab(id: tabId) { tab in
                 tab.isRunning = false
                 tab.lastReport = report
+                tab.showingScriptReport = false
                 tab.activeResultSetIndex = 0
                 tab.selectedResultRowIndex = report.resultSets.first?.rows.isEmpty == false ? 0 : nil
                 tab.selectedResultColumnIndex = 0

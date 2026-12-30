@@ -2,13 +2,13 @@ use std::time::Instant;
 
 use tableray_domain::{
     CREATE_TABLE_BASE_DIGEST, ConnectionProfile, DatabaseDriver, DdlApplyOutcome,
-    DdlExecutionEligibility, Dialect, EngineError, EphemeralCredential, ErrorCategory,
-    ExecutionPhase, KnownEffect, SafetyProfile, SessionGeneration, SessionPurpose,
-    SingleTableDdlPlan, TaskKind, TaskProgress, TaskStatus, VerificationExpectedSummary,
-    VerificationScope, VerificationSourceKind, WriteApproval,
+    DdlExecutionEligibility, Dialect, DialectTableMeta, EngineError, EphemeralCredential,
+    ErrorCategory, ExecutionPhase, KnownEffect, SafetyProfile, SessionGeneration, SessionPurpose,
+    SingleTableDdlPlan, TableSchemaSnapshot, TaskKind, TaskProgress, TaskStatus,
+    VerificationExpectedSummary, VerificationScope, VerificationSourceKind, WriteApproval,
 };
 
-use crate::connection::connect_request_from_profile;
+use crate::connection::connect_request_from_profile_with_ssh;
 use crate::storage::LocalStore;
 use crate::task::verification::check_apply_gates;
 
@@ -16,6 +16,7 @@ use crate::task::verification::check_apply_gates;
 /// `SafetyProfile`, risk confirmation, `VerificationItem` gates, `schema_digest` drift re-check,
 /// PG transactional vs `CONCURRENTLY` non-transactional execution, write-before-act persistence,
 /// and post-apply snapshot refresh using `post_apply_target` (`blueprint.md §7.2`).
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_single_table_ddl_plan_inner(
     store: &LocalStore,
     driver: &dyn DatabaseDriver,
@@ -24,6 +25,7 @@ pub async fn apply_single_table_ddl_plan_inner(
     plan_status: &str,
     approval: &WriteApproval,
     credential: EphemeralCredential,
+    ssh_credential: Option<EphemeralCredential>,
 ) -> Result<DdlApplyOutcome, EngineError> {
     if plan_status != "prepared" {
         return Err(EngineError::new(
@@ -88,38 +90,49 @@ pub async fn apply_single_table_ddl_plan_inner(
     );
 
     // Connect isolated Apply session first to perform pre-apply drift check before committing task state.
-    let connect_req = connect_request_from_profile(
+    let connect_req = connect_request_from_profile_with_ssh(
         profile,
         credential,
+        ssh_credential,
         Some(plan.target.database.clone()),
         plan.target.schema.clone(),
         SessionPurpose::Apply,
     );
     let mut apply_sess = driver.connect(connect_req, SessionGeneration(1)).await?;
 
-    // Guard 4: For CreateTable plans, verify table does not already exist;
+    // Guard 4: For CreateTable plans, verify table does not already exist (without swallowing network/auth/permission errors);
     // for AlterTable plans, re-capture TableSchemaSnapshot & verify schema_digest has not drifted.
     let pre_snapshot = if plan.base_schema_digest == CREATE_TABLE_BASE_DIGEST {
-        if apply_sess
-            .capture_table_schema_snapshot(&plan.target)
-            .await
-            .is_ok()
-        {
-            let _ = store.update_change_plan_status(&plan.plan_id, "conflict");
-            let _ = apply_sess.close().await;
-            return Err(EngineError::new(
-                ErrorCategory::Conflict,
-                ExecutionPhase::Prepare,
-                KnownEffect::None,
-                false,
-                format!(
-                    "目标表 {}.{} 已存在，无法重复创建。",
-                    plan.target.database, plan.target.object_name
-                ),
-                "请更换新表名或直接打开已有表进行结构修改。",
-            ));
+        match apply_sess.capture_table_schema_snapshot(&plan.target).await {
+            Ok(_) => {
+                let _ = store.update_change_plan_status(&plan.plan_id, "conflict");
+                let _ = apply_sess.close().await;
+                return Err(EngineError::new(
+                    ErrorCategory::Conflict,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "目标表 {}.{} 已存在，无法重复创建。",
+                        plan.target.database, plan.target.object_name
+                    ),
+                    "请更换新表名或直接打开已有表进行结构修改。",
+                ));
+            }
+            Err(err)
+                if matches!(
+                    err.category,
+                    ErrorCategory::Network
+                        | ErrorCategory::Auth
+                        | ErrorCategory::Permission
+                        | ErrorCategory::Cancelled
+                ) =>
+            {
+                let _ = apply_sess.close().await;
+                return Err(err);
+            }
+            Err(_) => None,
         }
-        None
     } else {
         let snap = match apply_sess.capture_table_schema_snapshot(&plan.target).await {
             Ok(snap) => snap,
@@ -262,28 +275,62 @@ pub async fn apply_single_table_ddl_plan_inner(
     }
 
     // Re-capture snapshot after DDL succeeds using `post_apply_target` (handles table renames & create table).
-    let refreshed_snapshot = match apply_sess
+    // Never leave `change_plans` stuck in `applying` or `task_jobs` stuck in `running` if readback fails after commit.
+    let (refreshed_snapshot, readback_failed_note) = match apply_sess
         .capture_table_schema_snapshot(&plan.post_apply_target)
         .await
     {
-        Ok(snap) => snap,
-        Err(err) => match pre_snapshot {
-            Some(fallback) => fallback,
-            None => {
-                let _ = apply_sess.close().await;
-                return Err(err);
-            }
-        },
+        Ok(snap) => (snap, None),
+        Err(err) => {
+            let fallback = pre_snapshot.unwrap_or_else(|| TableSchemaSnapshot {
+                identity: plan.post_apply_target.clone(),
+                dialect: plan.dialect,
+                dialect_version: String::new(),
+                captured_at: crate::storage::utc_rfc3339_now(),
+                snapshot_revision: 1,
+                schema_digest: "post-create-readback-failed".to_owned(),
+                comment: None,
+                table_meta: match plan.dialect {
+                    Dialect::MySql84 => DialectTableMeta::MySql {
+                        engine: None,
+                        charset: None,
+                        collation: None,
+                        row_format: None,
+                        auto_increment: None,
+                        is_partitioned: false,
+                    },
+                    Dialect::Postgres17 => DialectTableMeta::Postgres {
+                        tablespace: None,
+                        relkind: "r".to_owned(),
+                        has_rls: false,
+                        is_partitioned: false,
+                    },
+                },
+                columns: Vec::new(),
+                indexes: Vec::new(),
+                foreign_keys: Vec::new(),
+                check_constraints: Vec::new(),
+                triggers: Vec::new(),
+                raw_ddl: plan.combined_sql.clone(),
+                uncovered_items: Vec::new(),
+            });
+            (fallback, Some(err.ui_detail))
+        }
     };
     let _ = apply_sess.close().await;
 
     let _ = store.update_change_plan_status(&plan.plan_id, "succeeded");
+    let phase_label = if readback_failed_note.is_some() {
+        "已提交，暂时无法刷新表结构快照（请手动刷新）".to_owned()
+    } else {
+        "结构变更已提交并完成快照核验".to_owned()
+    };
     let final_progress = TaskProgress {
         rows_processed: total_steps,
         total_rows_estimate: Some(total_steps),
         bytes_written: 0,
         elapsed_ms: started.elapsed().as_millis() as u64,
-        phase_label: "结构变更已提交并完成快照核验".to_owned(),
+        phase_label,
     };
     store.finish_task_job(&task.task_id, TaskStatus::Succeeded, final_progress.clone())?;
     let mut finished_task = task;
@@ -293,15 +340,23 @@ pub async fn apply_single_table_ddl_plan_inner(
         finished_task.task_id.clone(),
         plan.steps.len() as u32,
         "commit".to_owned(),
-        format!(
-            "已成功执行 {} 条 DDL 语句并刷新表结构快照",
-            plan.steps.len()
-        ),
+        if let Some(note) = &readback_failed_note {
+            format!(
+                "已成功执行 {} 条 DDL 语句，但回读最新结构失败：{note}",
+                plan.steps.len()
+            )
+        } else {
+            format!(
+                "已成功执行 {} 条 DDL 语句并刷新表结构快照",
+                plan.steps.len()
+            )
+        },
         None,
         None,
         None,
         false,
-        None,
+        readback_failed_note
+            .map(|_| "DDL 已在服务端生效，请仅重试只读刷新，切勿重复执行计划。".to_owned()),
     )?;
 
     Ok(DdlApplyOutcome::Succeeded {

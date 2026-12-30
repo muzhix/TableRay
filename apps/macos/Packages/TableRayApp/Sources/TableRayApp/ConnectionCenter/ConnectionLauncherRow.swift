@@ -255,28 +255,13 @@ struct ConnectionLauncherRow: View {
 }
 
 private extension ConnectionLauncherRow {
-    @ViewBuilder
     var tlsSummaryBadge: some View {
-        if let warn = profile.tlsWarningLabel {
-            HStack(spacing: 3) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9.5))
-                Text(warn)
-                    .font(.caption2.weight(.medium))
-            }
-            .foregroundStyle(
-                profile.tlsPolicy == .disabled
-                    ? SemanticTokens.dangerAccent
-                    : SemanticTokens.warningAccent
-            )
-        } else if profile.tlsPolicy != .disabled {
-            HStack(spacing: 2) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 9))
-                Text("TLS")
-                    .font(.system(size: 10.5, design: .monospaced))
-            }
-            .foregroundStyle(SemanticTokens.tertiaryText)
-        }
+        ConnectionChannelBadge(
+            tlsPolicy: profile.tlsPolicy,
+            sshPolicy: profile.sshPolicy,
+            isLocalHost: profile.isLocalHost,
+            compact: false,
+            pillStyle: false
+        )
     }
 }

@@ -10,6 +10,7 @@ public final class ConnectedWorkspaceController {
     public var profile: AppConnectionProfile
     public let engine: EngineClient
     let password: String
+    let sshPassword: String?
 
     public var metadataSessionId: UInt64?
     public var browseSessionId: UInt64?
@@ -63,11 +64,22 @@ public final class ConnectedWorkspaceController {
     public var isApplyingTableProperties: Bool = false
     public var tablePropertiesApplyError: String?
 
+    // M4 CreateTable & CSV Import presentation state
+    public var activeCreateTablePresentation: ActiveCreateTablePresentation?
+    public var activeImportPresentation: ActiveImportPresentation?
+    public var activeImportTaskId: String?
+
     var sqlCounter = 0
 
-    public init(profile: AppConnectionProfile, password: String, engine: EngineClient) {
+    public init(
+        profile: AppConnectionProfile,
+        password: String,
+        sshPassword: String? = nil,
+        engine: EngineClient
+    ) {
         self.profile = profile
         self.password = password
+        self.sshPassword = sshPassword
         self.engine = engine
     }
 
@@ -178,7 +190,7 @@ public final class ConnectedWorkspaceController {
             schema: nil,
             tlsPolicy: profile.tlsPolicy,
             sshPolicy: profile.sshPolicy,
-            sshPassword: nil,
+            sshPassword: sshPassword,
             safetyProfile: profile.safetyProfile,
             purpose: purpose
         )

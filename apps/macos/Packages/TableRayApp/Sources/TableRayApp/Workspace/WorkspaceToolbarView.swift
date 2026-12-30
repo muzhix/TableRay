@@ -98,29 +98,14 @@ public struct WorkspaceContextCapsule: View {
         }
     }
 
-    @ViewBuilder
     private var tlsChip: some View {
-        if let warning = profile.tlsWarningLabel {
-            HStack(spacing: 3) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9.5))
-                Text(warning)
-                    .font(.system(size: 10.5, weight: .medium))
-            }
-            .foregroundStyle(
-                profile.tlsPolicy == .disabled
-                    ? SemanticTokens.dangerAccent
-                    : SemanticTokens.warningAccent
-            )
-        } else if profile.tlsPolicy != .disabled {
-            HStack(spacing: 2) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 9))
-                Text("TLS")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-            }
-            .foregroundStyle(SemanticTokens.secondaryText)
-        }
+        ConnectionChannelBadge(
+            tlsPolicy: profile.tlsPolicy,
+            sshPolicy: profile.sshPolicy,
+            isLocalHost: profile.isLocalHost,
+            compact: isCompact,
+            pillStyle: false
+        )
     }
 
     private var technicalPathText: String {
@@ -203,6 +188,9 @@ struct WorkspaceConnectionDetailsPopover: View {
                 detailRow("账号", value: profile.username)
                 detailRow("方言引擎", value: versionSummary)
                 detailRow("TLS 策略", value: tlsSummary)
+                if case let .openSsh(bastionHost, bastionPort, bastionUser, _, _) = profile.sshPolicy {
+                    detailRow("SSH 隧道", value: "\(bastionUser)@\(bastionHost):\(String(bastionPort))")
+                }
                 if let dbName = activeDatabase ?? profile.defaultDatabase, !dbName.isEmpty {
                     detailRow("当前库", value: dbName)
                 }
@@ -240,7 +228,14 @@ struct WorkspaceConnectionDetailsPopover: View {
         case .verifyFull: "VerifyFull（完整校验证书与主机名）"
         case .verifyCa: "VerifyCa（校验 CA 证书链）"
         case .requiredNoVerify: "RequiredNoVerify（加密但不校验证书）"
-        case .disabled: profile.isLocalHost ? "Disabled（本机明文）" : "Disabled（明文传输 · 高风险）"
+        case .disabled:
+            if profile.sshPolicy.isEnabled {
+                "Disabled（SSH 隧道加密，隧道内明文）"
+            } else if profile.isLocalHost {
+                "Disabled（本机明文）"
+            } else {
+                "Disabled（明文传输 · 高风险）"
+            }
         }
     }
 }

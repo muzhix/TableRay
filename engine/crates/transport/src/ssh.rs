@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use tableray_domain::{
     SshTunnelSpec, TunnelEndpoint, TunnelProvider,
 };
 use tokio::net::TcpStream;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use ulid::Ulid;
 
 #[cfg(unix)]
@@ -77,6 +78,18 @@ mod unix_pgid {
             Ok(())
         }
     }
+
+    pub(super) fn open_fifo_write_nonblock(path: &Path) -> std::io::Result<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(target_os = "macos")]
+        const O_NONBLOCK: i32 = 0x0004;
+        #[cfg(not(target_os = "macos"))]
+        const O_NONBLOCK: i32 = 0o0004000;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(O_NONBLOCK)
+            .open(path)
+    }
 }
 
 /// Canonical pool key ensuring sessions for the same `(connection_id, config_revision)` share one tunnel.
@@ -114,12 +127,64 @@ struct ActiveTunnel {
     pid: u32,
     child: Child,
     ref_count: usize,
-    _askpass_cleanup: Option<AskpassBundle>,
+    reaped: bool,
+}
+
+impl Drop for ActiveTunnel {
+    fn drop(&mut self) {
+        if self.reaped {
+            return;
+        }
+        self.reaped = true;
+        #[cfg(unix)]
+        if self.pid > 0 {
+            unix_pgid::terminate_process_group(self.pid, false);
+            unix_pgid::terminate_process_group(self.pid, true);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 struct TunnelPoolState {
     tunnels: HashMap<TunnelPoolKey, ActiveTunnel>,
     lease_to_key: HashMap<String, TunnelPoolKey>,
+    in_flight: HashMap<TunnelPoolKey, Arc<Notify>>,
+}
+
+/// Ensures an `in_flight` pool slot is always removed and waiters notified, even on error or cancel.
+struct InFlightGuard {
+    pool: Arc<Mutex<TunnelPoolState>>,
+    key: Option<TunnelPoolKey>,
+    notify: Arc<Notify>,
+}
+
+impl InFlightGuard {
+    fn disarm(&mut self) {
+        self.key = None;
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        let Some(key) = self.key.take() else {
+            return;
+        };
+        let pool = Arc::clone(&self.pool);
+        let notify = Arc::clone(&self.notify);
+        if let Ok(mut guard) = pool.try_lock() {
+            guard.in_flight.remove(&key);
+            notify.notify_waiters();
+        } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let mut guard = pool.lock().await;
+                guard.in_flight.remove(&key);
+                notify.notify_waiters();
+            });
+        } else {
+            notify.notify_waiters();
+        }
+    }
 }
 
 /// Ephemeral `0700` directory + `0600` FIFO + POSIX `/bin/sh` helper for zero-leak `SSH_ASKPASS`.
@@ -127,6 +192,7 @@ struct AskpassBundle {
     dir: PathBuf,
     fifo_path: PathBuf,
     script_path: PathBuf,
+    cancelled: Arc<AtomicBool>,
     writer_task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -164,7 +230,8 @@ impl AskpassBundle {
         })?;
 
         let script_path = dir.join("askpass.sh");
-        let script = "#!/bin/sh\nexec /bin/cat \"$TABLERAY_ASKPASS_FIFO\"\n";
+        // Check `-p` first so a second prompt (e.g. 2FA / wrong password) fails fast instead of hanging.
+        let script = "#!/bin/sh\n[ -p \"$TABLERAY_ASKPASS_FIFO\" ] || exit 1\nexec /bin/cat \"$TABLERAY_ASKPASS_FIFO\"\n";
         std::fs::write(&script_path, script).map_err(|err| {
             let _ = std::fs::remove_dir_all(&dir);
             EngineError::new(
@@ -183,16 +250,41 @@ impl AskpassBundle {
         }
 
         let writer_fifo = fifo_path.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let writer_cancelled = Arc::clone(&cancelled);
         let writer_task = tokio::task::spawn_blocking(move || {
-            // Opening a FIFO for write blocks until `askpass.sh` opens the read end.
-            // We hold `credential` in memory and immediately drop (zeroize) it once written.
-            if let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(&writer_fifo) {
-                let mut payload = credential.expose_secret().as_bytes().to_vec();
-                payload.push(b'\n');
-                let _ = file.write_all(&payload);
-                let _ = file.flush();
-                // Zeroize temporary byte buffer immediately after writing to the kernel pipe.
-                payload.fill(0);
+            // Non-blocking `O_WRONLY | O_NONBLOCK` loop guarantees zero stuck kernel threads if
+            // `ssh` exits early, times out, or authenticates via `ssh-agent` without calling askpass.
+            let deadline = Instant::now() + Duration::from_secs(15);
+            loop {
+                if writer_cancelled.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                    break;
+                }
+                #[cfg(unix)]
+                let open_res = unix_pgid::open_fifo_write_nonblock(&writer_fifo);
+                #[cfg(not(unix))]
+                let open_res = std::fs::OpenOptions::new().write(true).open(&writer_fifo);
+
+                match open_res {
+                    Ok(mut file) => {
+                        if !writer_cancelled.load(Ordering::SeqCst) {
+                            let mut payload = credential.expose_secret().as_bytes().to_vec();
+                            payload.push(b'\n');
+                            let _ = file.write_all(&payload);
+                            let _ = file.flush();
+                            payload.fill(0);
+                        }
+                        drop(file);
+                        // Immediately unlink FIFO after single delivery so a second askpass call fails fast.
+                        let _ = std::fs::remove_file(&writer_fifo);
+                        break;
+                    }
+                    Err(err) if err.raw_os_error() == Some(6) => {
+                        // ENXIO (6 on both macOS & Linux): no reader has opened the FIFO yet.
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
             }
             drop(credential);
         });
@@ -201,6 +293,7 @@ impl AskpassBundle {
             dir,
             fifo_path,
             script_path,
+            cancelled,
             writer_task: Some(writer_task),
         })
     }
@@ -216,12 +309,11 @@ impl AskpassBundle {
 
 impl Drop for AskpassBundle {
     fn drop(&mut self) {
-        if let Some(handle) = self.writer_task.take() {
-            handle.abort();
-        }
+        self.cancelled.store(true, Ordering::SeqCst);
         let _ = std::fs::remove_file(&self.fifo_path);
         let _ = std::fs::remove_file(&self.script_path);
         let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = self.writer_task.take();
     }
 }
 
@@ -245,6 +337,7 @@ impl OpenSshTunnelProvider {
             pool: Arc::new(Mutex::new(TunnelPoolState {
                 tunnels: HashMap::new(),
                 lease_to_key: HashMap::new(),
+                in_flight: HashMap::new(),
             })),
         }
     }
@@ -276,28 +369,50 @@ impl OpenSshTunnelProvider {
         validate_ssh_tunnel_spec(&spec)?;
         let key = TunnelPoolKey::from(&spec);
 
-        // Fast path: reuse an existing healthy tunnel for the same `(connection_id, config_revision)`.
-        {
-            let mut guard = self.pool.lock().await;
-            if let Some(existing) = guard.tunnels.get_mut(&key) {
-                let alive = matches!(existing.child.try_wait(), Ok(None));
-                if alive {
-                    existing.ref_count += 1;
-                    let local_port = existing.local_port;
-                    let lease_id = format!("tun_{}", Ulid::new());
-                    guard.lease_to_key.insert(lease_id.clone(), key);
-                    return Ok(TunnelEndpoint {
-                        local_host: "127.0.0.1".to_owned(),
-                        local_port,
-                        lease_id,
-                    });
+        // Coalesce concurrent tunnel establishments for the same `(connection_id, config_revision)`
+        // so we never spawn duplicate `ssh` processes or corrupt `ref_count`.
+        let in_flight_notify = loop {
+            let waiter = {
+                let mut guard = self.pool.lock().await;
+                if let Some(existing) = guard.tunnels.get_mut(&key) {
+                    let alive = matches!(existing.child.try_wait(), Ok(None));
+                    if alive {
+                        existing.ref_count += 1;
+                        let local_port = existing.local_port;
+                        let lease_id = format!("tun_{}", Ulid::new());
+                        guard.lease_to_key.insert(lease_id.clone(), key);
+                        return Ok(TunnelEndpoint {
+                            local_host: "127.0.0.1".to_owned(),
+                            local_port,
+                            lease_id,
+                        });
+                    }
+                    // Stale dead process: remove and reap outside the lock.
+                    if let Some(mut dead) = guard.tunnels.remove(&key) {
+                        drop(guard);
+                        terminate_and_reap(&mut dead.child, dead.pid).await;
+                        dead.reaped = true;
+                        continue;
+                    }
                 }
-                // Stale dead process: clean it up before spawning a fresh tunnel.
-                if let Some(mut dead) = guard.tunnels.remove(&key) {
-                    terminate_and_reap(&mut dead.child, dead.pid).await;
+                if let Some(existing_notify) = guard.in_flight.get(&key) {
+                    Some(Arc::clone(existing_notify))
+                } else {
+                    let notify = Arc::new(Notify::new());
+                    guard.in_flight.insert(key.clone(), Arc::clone(&notify));
+                    break notify;
                 }
+            };
+            if let Some(notify) = waiter {
+                notify.notified().await;
             }
-        }
+        };
+
+        let mut in_flight_guard = InFlightGuard {
+            pool: Arc::clone(&self.pool),
+            key: Some(key.clone()),
+            notify: Arc::clone(&in_flight_notify),
+        };
 
         // Allocate an ephemeral local loopback port.
         let local_port = reserve_ephemeral_loopback_port()?;
@@ -375,7 +490,9 @@ impl OpenSshTunnelProvider {
             cmd.arg("-o").arg("BatchMode=yes");
         }
 
-        cmd.arg(format!("{}@{}", spec.bastion_user, spec.bastion_host));
+        // Terminate option parsing with `--` to prevent option injection via user/host fields.
+        cmd.arg("--")
+            .arg(format!("{}@{}", spec.bastion_user, spec.bastion_host));
 
         let mut child = cmd.spawn().map_err(|err| {
             EngineError::new(
@@ -388,10 +505,17 @@ impl OpenSshTunnelProvider {
             )
         })?;
         let pid = child.id();
+        let stderr_buf = spawn_stderr_collector(&mut child);
 
         // Wait until `127.0.0.1:<local_port>` accepts TCP or the `ssh` process exits with an error.
-        let ready =
-            wait_for_tunnel_ready(&mut child, pid, local_port, Duration::from_secs(10)).await;
+        let ready = wait_for_tunnel_ready(
+            &mut child,
+            pid,
+            local_port,
+            Duration::from_secs(10),
+            &stderr_buf,
+        )
+        .await;
         if let Err(err) = ready {
             terminate_and_reap(&mut child, pid).await;
             return Err(err);
@@ -401,18 +525,23 @@ impl OpenSshTunnelProvider {
         drop(askpass);
 
         let lease_id = format!("tun_{}", Ulid::new());
-        let mut guard = self.pool.lock().await;
-        guard.tunnels.insert(
-            key.clone(),
-            ActiveTunnel {
-                local_port,
-                pid,
-                child,
-                ref_count: 1,
-                _askpass_cleanup: None,
-            },
-        );
-        guard.lease_to_key.insert(lease_id.clone(), key);
+        {
+            let mut guard = self.pool.lock().await;
+            guard.tunnels.insert(
+                key.clone(),
+                ActiveTunnel {
+                    local_port,
+                    pid,
+                    child,
+                    ref_count: 1,
+                    reaped: false,
+                },
+            );
+            guard.lease_to_key.insert(lease_id.clone(), key.clone());
+            guard.in_flight.remove(&key);
+        }
+        in_flight_guard.disarm();
+        in_flight_notify.notify_waiters();
 
         tracing::info!(
             connection_id = %spec.connection_id.0,
@@ -448,6 +577,7 @@ impl OpenSshTunnelProvider {
 
         if let Some(mut tunnel) = to_terminate {
             terminate_and_reap(&mut tunnel.child, tunnel.pid).await;
+            tunnel.reaped = true;
         }
         Ok(())
     }
@@ -515,13 +645,17 @@ pub fn shared_ssh_tunnel_provider() -> Arc<OpenSshTunnelProvider> {
 }
 
 pub fn validate_ssh_tunnel_spec(spec: &SshTunnelSpec) -> Result<(), EngineError> {
-    if spec.bastion_host.trim().is_empty() {
+    let host = spec.bastion_host.trim();
+    if host.is_empty()
+        || host.starts_with('-')
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err(EngineError::new(
             ErrorCategory::Network,
             ExecutionPhase::Connect,
             KnownEffect::None,
             false,
-            "SSH 跳板机主机地址不能为空。",
+            "SSH 跳板机主机地址无效（不能为空、不能以 '-' 开头或含空白字符）。",
             "请填写有效的 SSH 跳板机主机名或 IP 地址。",
         ));
     }
@@ -535,17 +669,28 @@ pub fn validate_ssh_tunnel_spec(spec: &SshTunnelSpec) -> Result<(), EngineError>
             "请填写有效的 SSH 端口（通常为 22）。",
         ));
     }
-    if spec.bastion_user.trim().is_empty() {
+    let user = spec.bastion_user.trim();
+    if user.is_empty()
+        || user.starts_with('-')
+        || user.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err(EngineError::new(
             ErrorCategory::Auth,
             ExecutionPhase::Connect,
             KnownEffect::None,
             false,
-            "SSH 用户名不能为空。",
+            "SSH 用户名无效（不能为空、不能以 '-' 开头或含空白字符）。",
             "请填写用于登录跳板机的 SSH 用户名。",
         ));
     }
-    if spec.target_host.trim().is_empty() || spec.target_port == 0 {
+    let target_host = spec.target_host.trim();
+    if target_host.is_empty()
+        || target_host.starts_with('-')
+        || target_host
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        || spec.target_port == 0
+    {
         return Err(EngineError::new(
             ErrorCategory::Network,
             ExecutionPhase::Connect,
@@ -554,6 +699,20 @@ pub fn validate_ssh_tunnel_spec(spec: &SshTunnelSpec) -> Result<(), EngineError>
             "SSH 隧道转发目标数据库地址或端口无效。",
             "请填写目标数据库主机与端口。",
         ));
+    }
+    for path_opt in [&spec.identity_file, &spec.known_hosts_path] {
+        if let Some(p) = path_opt
+            && p.chars().any(|c| c == '\0' || c == '\n' || c == '\r')
+        {
+            return Err(EngineError::new(
+                ErrorCategory::Auth,
+                ExecutionPhase::Connect,
+                KnownEffect::None,
+                false,
+                "SSH 密钥或 known_hosts 文件路径包含非法控制字符。",
+                "请重新选择有效的本地文件路径。",
+            ));
+        }
     }
     Ok(())
 }
@@ -659,17 +818,63 @@ fn reserve_ephemeral_loopback_port() -> Result<u16, EngineError> {
     Ok(port)
 }
 
+fn spawn_stderr_collector(child: &mut Child) -> Arc<std::sync::Mutex<String>> {
+    let buf = Arc::new(std::sync::Mutex::new(String::new()));
+    if let Some(mut stderr) = child.stderr.take() {
+        let sink = Arc::clone(&buf);
+        tokio::task::spawn_blocking(move || {
+            let mut chunk = [0_u8; 1024];
+            loop {
+                match stderr.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let text = String::from_utf8_lossy(&chunk[..n]);
+                        if let Ok(mut guard) = sink.lock()
+                            && guard.len() < 16_384
+                        {
+                            guard.push_str(&text);
+                        }
+                    }
+                }
+            }
+        });
+    }
+    buf
+}
+
+fn snapshot_stderr(buf: &Arc<std::sync::Mutex<String>>) -> String {
+    buf.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+fn stderr_indicates_fatal_auth_or_hostkey(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("remote host identification has changed")
+        || lower.contains("host key verification failed")
+        || lower.contains("verification code")
+        || lower.contains("one-time")
+        || lower.contains("keyboard-interactive")
+        || lower.contains("two-factor")
+}
+
 async fn wait_for_tunnel_ready(
     child: &mut Child,
     _pid: u32,
     local_port: u16,
     timeout: Duration,
+    stderr_buf: &Arc<std::sync::Mutex<String>>,
 ) -> Result<(), EngineError> {
     let deadline = Instant::now() + timeout;
     loop {
         if let Ok(Some(_status)) = child.try_wait() {
-            let stderr = read_child_stderr(child).await;
+            // Brief yield so the stderr collector drains remaining bytes after EOF.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let stderr = snapshot_stderr(stderr_buf);
             return Err(classify_ssh_stderr(&stderr));
+        }
+
+        let live_stderr = snapshot_stderr(stderr_buf);
+        if stderr_indicates_fatal_auth_or_hostkey(&live_stderr) {
+            return Err(classify_ssh_stderr(&live_stderr));
         }
 
         if let Ok(stream) = TcpStream::connect(("127.0.0.1", local_port)).await {
@@ -678,7 +883,7 @@ async fn wait_for_tunnel_ready(
         }
 
         if Instant::now() >= deadline {
-            let stderr = read_child_stderr_nonblocking(child).await;
+            let stderr = snapshot_stderr(stderr_buf);
             if !stderr.trim().is_empty() {
                 return Err(classify_ssh_stderr(&stderr));
             }
@@ -694,23 +899,6 @@ async fn wait_for_tunnel_ready(
 
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-}
-
-async fn read_child_stderr(child: &mut Child) -> String {
-    let Some(mut stderr) = child.stderr.take() else {
-        return String::new();
-    };
-    tokio::task::spawn_blocking(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
-    .await
-    .unwrap_or_default()
-}
-
-async fn read_child_stderr_nonblocking(_child: &mut Child) -> String {
-    String::new()
 }
 
 async fn terminate_and_reap(child: &mut Child, pid: u32) {
@@ -825,8 +1013,8 @@ mod tests {
     }
 
     #[test]
-    fn validate_ssh_tunnel_spec_rejects_empty_bastion_fields() {
-        let bad = SshTunnelSpec {
+    fn validate_ssh_tunnel_spec_rejects_empty_and_option_injection_fields() {
+        let bad_empty = SshTunnelSpec {
             connection_id: ConnectionId("conn_test".to_owned()),
             config_revision: 1,
             bastion_host: "  ".to_owned(),
@@ -837,6 +1025,39 @@ mod tests {
             target_port: 3306,
             known_hosts_path: None,
         };
-        assert!(validate_ssh_tunnel_spec(&bad).is_err());
+        assert!(validate_ssh_tunnel_spec(&bad_empty).is_err());
+
+        let bad_flag = SshTunnelSpec {
+            connection_id: ConnectionId("conn_test".to_owned()),
+            config_revision: 1,
+            bastion_host: "-oProxyCommand=id".to_owned(),
+            bastion_port: 22,
+            bastion_user: "ops".to_owned(),
+            identity_file: None,
+            target_host: "127.0.0.1".to_owned(),
+            target_port: 3306,
+            known_hosts_path: None,
+        };
+        assert!(validate_ssh_tunnel_spec(&bad_flag).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_unused_askpass_bundle_unblocks_writer_thread_immediately() {
+        let mut bundle = AskpassBundle::create(EphemeralCredential::new(
+            "unused-secret-must-zeroize".to_owned(),
+        ))
+        .expect("create askpass bundle");
+        let writer_handle = bundle.writer_task.take().expect("writer handle");
+        let dir = bundle.dir.clone();
+
+        // Simulate early ssh exit without ever invoking askpass.sh.
+        drop(bundle);
+
+        tokio::time::timeout(Duration::from_secs(2), writer_handle)
+            .await
+            .expect("writer thread must unblock and exit promptly on drop")
+            .expect("writer task join");
+        assert!(!dir.exists());
     }
 }

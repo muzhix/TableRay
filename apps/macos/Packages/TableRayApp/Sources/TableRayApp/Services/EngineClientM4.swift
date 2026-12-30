@@ -43,7 +43,8 @@ public extension EngineClient {
     func startCsvImport(
         spec: AppImportSpec,
         approval: AppWriteApproval,
-        passwordOrToken: String
+        passwordOrToken: String,
+        sshPassword: String? = nil
     ) async throws -> AppImportOutcome {
         do {
             let ffiSpec = EngineM4BridgeMapper.toFfiImportSpec(spec)
@@ -56,7 +57,8 @@ public extension EngineClient {
             let out = try await handle.startCsvImport(
                 spec: ffiSpec,
                 approval: ffiApproval,
-                passwordOrToken: passwordOrToken
+                passwordOrToken: passwordOrToken,
+                sshPassword: sshPassword
             )
             return EngineM4BridgeMapper.fromFfiImportOutcome(out)
         } catch {

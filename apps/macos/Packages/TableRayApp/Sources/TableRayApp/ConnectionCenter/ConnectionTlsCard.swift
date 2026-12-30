@@ -10,6 +10,7 @@ struct ConnectionTlsRows: View {
     @Binding var sshPolicy: AppSshPolicy
     @Binding var sshPasswordInput: String
     let host: String
+    let formResetToken: UUID
     let onApplyPolicy: () -> Void
 
     @State private var sshEnabled = false
@@ -103,17 +104,25 @@ struct ConnectionTlsRows: View {
                 Spacer(minLength: 0)
             }
             .onAppear { syncSshFromPolicy() }
+            .onChange(of: formResetToken) { _, _ in syncSshFromPolicy() }
         }
 
         if sshEnabled {
+            let sshPortInvalid = ConnectionFormHelper.sanitizePortInput(sshPortInput).port == nil
+            let hasStoredSshSecret = sshPolicy.credentialRef != nil && sshPasswordInput.isEmpty
+
             ConnectionFormRow("跳板机地址", isRequired: true) {
                 TextField("bastion.example.com", text: $sshHost)
                     .textFieldStyle(.roundedBorder)
+                    .font(.body.monospacedDigit())
                     .onChange(of: sshHost) { _, _ in syncSshToPolicy() }
-                TextField("22", text: $sshPortInput)
+
+                ConnectionFormFieldLabel("端口", isRequired: true, isError: sshPortInvalid)
+                    .padding(.leading, 4)
+                TextField("22", text: sshPortBinding)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 72)
-                    .onChange(of: sshPortInput) { _, _ in syncSshToPolicy() }
+                    .font(.body.monospacedDigit())
+                    .frame(width: ConnectionFormLayout.portFieldWidth)
             }
 
             ConnectionFormRow("SSH 用户名", isRequired: true) {
@@ -126,6 +135,7 @@ struct ConnectionTlsRows: View {
                 HStack(spacing: SemanticTokens.spacingSM) {
                     TextField("可选（留空使用 ssh-agent）", text: $sshIdentityFile)
                         .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
                         .onChange(of: sshIdentityFile) { _, _ in syncSshToPolicy() }
                     Button("选择…") { pickIdentityFile() }
                         .controlSize(.small)
@@ -134,20 +144,56 @@ struct ConnectionTlsRows: View {
 
             ConnectionFormRow("SSH 口令") {
                 SecureField(
-                    sshPolicy.credentialRef != nil
+                    hasStoredSshSecret
                         ? "••••••••（留空保持 Keychain 托管口令）"
                         : "私钥口令或密码（可选，经一次性 SSH_ASKPASS 传递）",
                     text: $sshPasswordInput
                 )
                 .textFieldStyle(.roundedBorder)
+
+                HStack(spacing: 5) {
+                    Image(systemName: hasStoredSshSecret ? "key.fill" : "lock.shield")
+                        .font(.caption)
+                        .foregroundStyle(
+                            hasStoredSshSecret ? SemanticTokens.successAccent : SemanticTokens.secondaryText
+                        )
+                    Text(hasStoredSshSecret ? "已存于 Keychain" : "独占存 Keychain")
+                        .font(.caption)
+                        .foregroundStyle(
+                            hasStoredSshSecret ? SemanticTokens.primaryText : SemanticTokens.secondaryText
+                        )
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .frame(width: ConnectionFormLayout.secondaryFieldWidth, height: 22)
+                .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 5))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(SemanticTokens.separator.opacity(0.45), lineWidth: 0.75)
+                )
             }
         }
+    }
+
+    private var sshPortBinding: Binding<String> {
+        Binding(
+            get: { sshPortInput },
+            set: { raw in
+                let sanitized = ConnectionFormHelper.sanitizePortInput(raw)
+                sshPortInput = sanitized.text
+                syncSshToPolicy()
+            }
+        )
     }
 
     private func syncSshFromPolicy() {
         switch sshPolicy {
         case .none:
             sshEnabled = false
+            sshHost = ""
+            sshPortInput = "22"
+            sshUser = ""
+            sshIdentityFile = ""
         case let .openSsh(bastionHost, bastionPort, bastionUser, identityFile, _):
             sshEnabled = true
             sshHost = bastionHost

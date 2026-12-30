@@ -24,6 +24,8 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
     public let onOpenObject: (AppObjectSummary) -> Void
     public let onDesignTable: ((AppObjectSummary) -> Void)?
     public let onEditTableProperties: ((AppObjectSummary) -> Void)?
+    public let onCreateTable: ((String, String?) -> Void)?
+    public let onImportCsv: ((AppObjectSummary) -> Void)?
     public let onNewSqlForContext: (String, String?) -> Void
     public let onRefreshNode: (ObjectTreeNode) -> Void
 
@@ -34,6 +36,8 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
         onOpenObject: @escaping (AppObjectSummary) -> Void,
         onDesignTable: ((AppObjectSummary) -> Void)? = nil,
         onEditTableProperties: ((AppObjectSummary) -> Void)? = nil,
+        onCreateTable: ((String, String?) -> Void)? = nil,
+        onImportCsv: ((AppObjectSummary) -> Void)? = nil,
         onNewSqlForContext: @escaping (String, String?) -> Void,
         onRefreshNode: @escaping (ObjectTreeNode) -> Void
     ) {
@@ -43,6 +47,8 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
         self.onOpenObject = onOpenObject
         self.onDesignTable = onDesignTable
         self.onEditTableProperties = onEditTableProperties
+        self.onCreateTable = onCreateTable
+        self.onImportCsv = onImportCsv
         self.onNewSqlForContext = onNewSqlForContext
         self.onRefreshNode = onRefreshNode
     }
@@ -228,6 +234,9 @@ public extension ObjectBrowserOutlineView {
                     if parent.onEditTableProperties != nil {
                         menu.addItem(makeMenuItem("编辑表属性…", action: #selector(contextEditTableProperties)))
                     }
+                    if parent.onImportCsv != nil {
+                        menu.addItem(makeMenuItem("导入 CSV…", action: #selector(contextImportCsv)))
+                    }
                 }
                 menu.addItem(.separator())
                 menu.addItem(makeMenuItem("在此上下文新建 SQL 标签 (⌘T)", action: #selector(contextNewSql)))
@@ -235,6 +244,9 @@ public extension ObjectBrowserOutlineView {
                 menu.addItem(.separator())
                 menu.addItem(makeMenuItem("刷新", action: #selector(contextRefresh)))
             case .database, .schema:
+                if parent.onCreateTable != nil {
+                    menu.addItem(makeMenuItem("新建表…", action: #selector(contextCreateTable)))
+                }
                 menu.addItem(makeMenuItem("在此上下文新建 SQL 标签 (⌘T)", action: #selector(contextNewSql)))
                 menu.addItem(.separator())
                 menu.addItem(makeMenuItem("刷新", action: #selector(contextRefresh)))
@@ -274,6 +286,26 @@ public extension ObjectBrowserOutlineView {
             }
         }
 
+        @objc private func contextCreateTable() {
+            guard let node = clickedNode() else { return }
+            switch node.kind {
+            case let .database(dbEntry):
+                parent.onCreateTable?(dbEntry.name, nil)
+            case let .schema(database, schema):
+                parent.onCreateTable?(database, schema.name)
+            case let .object(obj):
+                parent.onCreateTable?(obj.identity.database, obj.identity.schema)
+            case .section, .placeholder:
+                break
+            }
+        }
+
+        @objc private func contextImportCsv() {
+            if case let .object(summary) = clickedNode()?.kind {
+                parent.onImportCsv?(summary)
+            }
+        }
+
         @objc private func contextNewSql() {
             guard let node = clickedNode() else { return }
             switch node.kind {
@@ -295,58 +327,60 @@ public extension ObjectBrowserOutlineView {
             NSPasteboard.general.setString(qualified, forType: .string)
         }
 
-        @objc private func contextRefresh() {
+        @objc func contextRefresh() {
             if let node = clickedNode() {
                 parent.onRefreshNode(node)
             }
         }
+    }
+}
 
-        private func makeSectionCell(in outlineView: NSOutlineView, title: String) -> NSTableCellView {
-            let cellId = NSUserInterfaceItemIdentifier("ObjectTreeSectionCell")
-            let cell = (outlineView.makeView(withIdentifier: cellId, owner: nil) as? NSTableCellView)
-                ?? {
-                    let view = NSTableCellView()
-                    view.identifier = cellId
-                    let field = NSTextField(labelWithString: "")
-                    field.translatesAutoresizingMaskIntoConstraints = false
-                    field.lineBreakMode = .byTruncatingTail
-                    field.font = SemanticTokens.sidebarSectionNSFont
-                    field.textColor = .secondaryLabelColor
-                    view.addSubview(field)
-                    view.textField = field
-                    NSLayoutConstraint.activate([
-                        field.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 2),
-                        field.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
-                        field.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-                    ])
-                    return view
-                }()
-            cell.textField?.stringValue = title
-            return cell
-        }
+private extension ObjectBrowserOutlineView.Coordinator {
+    func makeSectionCell(in outlineView: NSOutlineView, title: String) -> NSTableCellView {
+        let cellId = NSUserInterfaceItemIdentifier("ObjectTreeSectionCell")
+        let cell = (outlineView.makeView(withIdentifier: cellId, owner: nil) as? NSTableCellView)
+            ?? {
+                let view = NSTableCellView()
+                view.identifier = cellId
+                let field = NSTextField(labelWithString: "")
+                field.translatesAutoresizingMaskIntoConstraints = false
+                field.lineBreakMode = .byTruncatingTail
+                field.font = SemanticTokens.sidebarSectionNSFont
+                field.textColor = .secondaryLabelColor
+                view.addSubview(field)
+                view.textField = field
+                NSLayoutConstraint.activate([
+                    field.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 2),
+                    field.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
+                    field.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+                ])
+                return view
+            }()
+        cell.textField?.stringValue = title
+        return cell
+    }
 
-        private func makeItemCell(identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
-            let cell = NSTableCellView()
-            cell.identifier = identifier
-            let icon = NSImageView()
-            icon.translatesAutoresizingMaskIntoConstraints = false
-            let field = NSTextField(labelWithString: "")
-            field.translatesAutoresizingMaskIntoConstraints = false
-            field.lineBreakMode = .byTruncatingTail
-            cell.addSubview(icon)
-            cell.addSubview(field)
-            cell.imageView = icon
-            cell.textField = field
-            NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
-                icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                icon.widthAnchor.constraint(equalToConstant: 14),
-                icon.heightAnchor.constraint(equalToConstant: 14),
-                field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
-                field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-                field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            ])
-            return cell
-        }
+    func makeItemCell(identifier: NSUserInterfaceItemIdentifier) -> NSTableCellView {
+        let cell = NSTableCellView()
+        cell.identifier = identifier
+        let icon = NSImageView()
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let field = NSTextField(labelWithString: "")
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.lineBreakMode = .byTruncatingTail
+        cell.addSubview(icon)
+        cell.addSubview(field)
+        cell.imageView = icon
+        cell.textField = field
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+            icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 14),
+            icon.heightAnchor.constraint(equalToConstant: 14),
+            field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+            field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
     }
 }

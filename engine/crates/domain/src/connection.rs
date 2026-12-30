@@ -145,7 +145,8 @@ pub struct SaveProfileResult {
 }
 
 /// Sanitized, credential-free connection entry for portable export/import (`blueprint.md §4.1`).
-/// Intentionally omits `credential_ref`, passwords, and secrets at the type level.
+/// Intentionally omits `credential_ref`, passwords, and secrets at the type level,
+/// while preserving sanitized SSH tunnel topology (`credential_ref: None`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SanitizedProfileExport {
     pub name: String,
@@ -159,6 +160,31 @@ pub struct SanitizedProfileExport {
     pub default_database: Option<String>,
     pub timezone_policy: Option<String>,
     pub tls_policy: TlsPolicy,
+    #[serde(default)]
+    pub ssh_policy: SshPolicy,
+}
+
+impl SshPolicy {
+    /// Returns a copy with any Keychain `credential_ref` stripped for sanitized export/duplication.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        match self {
+            Self::None => Self::None,
+            Self::OpenSsh {
+                bastion_host,
+                bastion_port,
+                bastion_user,
+                identity_file,
+                credential_ref: _,
+            } => Self::OpenSsh {
+                bastion_host: bastion_host.clone(),
+                bastion_port: *bastion_port,
+                bastion_user: bastion_user.clone(),
+                identity_file: identity_file.clone(),
+                credential_ref: None,
+            },
+        }
+    }
 }
 
 impl From<&ConnectionProfile> for SanitizedProfileExport {
@@ -175,6 +201,7 @@ impl From<&ConnectionProfile> for SanitizedProfileExport {
             default_database: profile.default_database.clone(),
             timezone_policy: profile.timezone_policy.clone(),
             tls_policy: profile.tls_policy.clone(),
+            ssh_policy: profile.ssh_policy.sanitized(),
         }
     }
 }

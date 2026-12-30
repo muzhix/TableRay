@@ -50,7 +50,8 @@ public extension ConnectedWorkspaceController {
         do {
             activeProbeResult = try await engine.probeVerification(
                 verificationId: verificationId,
-                password: password
+                password: password,
+                sshPassword: sshPassword
             )
         } catch {
             activeProbeError = error.localizedDescription
@@ -96,7 +97,8 @@ public extension ConnectedWorkspaceController {
                 let outcome = try await engine.startExport(
                     spec: spec,
                     targetPath: destinationURL.path,
-                    password: needsCred ? password : nil
+                    password: needsCred ? password : nil,
+                    sshPassword: needsCred ? sshPassword : nil
                 )
                 refreshTasksAndAttention()
                 if outcome.cancelled {

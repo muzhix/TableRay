@@ -5,7 +5,7 @@ use tableray_domain::{
     CapabilityMatrix, ConnectionId, ConnectionProfile, ConnectionTestFailureKind,
     ConnectionTestResult, DatabaseDriver, Dialect, EngineError, EphemeralCredential, ErrorCategory,
     ExecutionPhase, KnownEffect, ProfileDraft, SanitizedProfileBundle, SanitizedProfileExport,
-    SessionConnectRequest, SessionGeneration, SessionPurpose, SshPolicy,
+    SessionConnectRequest, SessionGeneration, SessionPurpose,
 };
 
 use crate::storage::{LocalStore, utc_rfc3339_now};
@@ -147,7 +147,7 @@ pub fn import_profiles_sanitized(
             default_database: entry.default_database,
             timezone_policy: entry.timezone_policy,
             tls_policy: entry.tls_policy,
-            ssh_policy: SshPolicy::None,
+            ssh_policy: entry.ssh_policy.sanitized(),
             credential_ref: None,
         })?;
         imported.push(saved.profile);
@@ -261,7 +261,7 @@ fn map_connect_error_to_test_result(err: &EngineError) -> ConnectionTestResult {
 
 #[cfg(test)]
 mod tests {
-    use tableray_domain::{EnvironmentTag, SafetyProfile, TlsPolicy};
+    use tableray_domain::{EnvironmentTag, SafetyProfile, SshPolicy, TlsPolicy};
 
     use super::*;
 

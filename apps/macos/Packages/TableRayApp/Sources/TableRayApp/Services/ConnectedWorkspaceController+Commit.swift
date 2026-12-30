@@ -214,7 +214,8 @@ public extension ConnectedWorkspaceController {
             let outcome = try await engine.applyRowChanges(
                 planId: plan.planId,
                 approval: approval,
-                password: password
+                password: password,
+                sshPassword: sshPassword
             )
             refreshTasksAndAttention()
             await handleRowApplyOutcome(outcome, tabId: tabId, plan: plan)

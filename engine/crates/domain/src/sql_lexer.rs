@@ -359,13 +359,21 @@ fn split_slice(
             continue;
         }
 
-        // Quoted identifiers: `"..."` or MySQL `` `...` ``
+        // Quoted identifiers / MySQL double-quoted strings: `"..."` or MySQL `` `...` ``
         if b == b'"' || (dialect == Dialect::MySql84 && b == b'`') {
             let quote = b;
             let start_loc = cur_loc;
+            let allow_backslash_escape = dialect == Dialect::MySql84 && quote == b'"';
             advance_ascii_n(1, &mut idx, &mut col);
             let mut closed = false;
             while idx < len {
+                if allow_backslash_escape && bytes[idx] == b'\\' {
+                    advance_ascii_n(1, &mut idx, &mut col);
+                    if idx < len {
+                        advance_one_char(sql, &mut idx, &mut line, &mut col);
+                    }
+                    continue;
+                }
                 if bytes[idx] == quote {
                     advance_ascii_n(1, &mut idx, &mut col);
                     if idx < len && bytes[idx] == quote {
@@ -401,17 +409,19 @@ fn split_slice(
             }
             let word_upper = sql[word_start..idx].to_ascii_uppercase();
             if leading_kw.is_none() {
-                if dialect == Dialect::MySql84 && word_upper == "DELIMITER" {
+                if dialect == Dialect::MySql84
+                    && matches!(word_upper.as_str(), "DELIMITER" | "SOURCE")
+                {
                     return Err(EngineError::new(
                         ErrorCategory::Protocol,
                         ExecutionPhase::Prepare,
                         KnownEffect::None,
                         false,
                         format!(
-                            "第 {} 行第 {} 列检测到不支持的 MySQL 客户端指令 `DELIMITER`。",
+                            "第 {} 行第 {} 列检测到不支持的 MySQL 客户端指令 `{word_upper}`。",
                             cur_loc.line, cur_loc.column
                         ),
-                        "请移除 DELIMITER 指令，或手动框选需要执行的单条语句。",
+                        "请移除客户端元命令，或手动框选需要执行的标准 SQL 语句。",
                     ));
                 }
                 leading_kw = Some(word_upper.clone());

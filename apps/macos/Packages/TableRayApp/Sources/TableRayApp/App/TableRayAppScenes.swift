@@ -22,6 +22,10 @@ public enum TableRayBootstrap {
         }
         return true
     }
+
+    public static func shouldTerminateApplication() -> NSApplication.TerminateReply {
+        AppRuntime.shared.evaluateApplicationTermination()
+    }
 }
 
 /// Top-level SwiftUI scenes exposed to the thin `TableRayShell` entry point (`blueprint.md §9.1`).
@@ -78,11 +82,12 @@ private struct ConnectionCenterSceneHost: View {
                     engine: engineClient,
                     keychain: runtime.keychainStore,
                     runtime: runtime,
-                    onOpenWorkspace: { profile, password, forceNewWindow in
+                    onOpenWorkspace: { profile, password, sshPassword, forceNewWindow in
                         registerSceneHandlers()
                         runtime.openOrFocusWorkspace(
                             profile: profile,
                             password: password,
+                            sshPassword: sshPassword,
                             forceNewWindow: forceNewWindow
                         )
                     }

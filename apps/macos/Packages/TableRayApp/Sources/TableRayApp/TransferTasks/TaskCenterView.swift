@@ -35,37 +35,26 @@ public struct TaskCenterView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("任务中心与待核实项")
-                        .font(.headline)
-                    Text("集中追踪受控写入、流式导出、分步执行回执与待核实门控（重启后自动保留未决项，绝不自动重放）")
-                        .font(.caption)
-                        .foregroundStyle(SemanticTokens.secondaryText)
-                }
-                Spacer()
+        AppModalSheetScaffold(
+            title: "任务中心与待核实项",
+            subtitle: "集中追踪受控写入、流式导出、CSV 导入、脚本执行回执与待核实门控（重启自动保留未决项，绝不自动重放）",
+            systemImage: "list.bullet.rectangle.portrait",
+            headerTrailing: {
                 Button("刷新", action: onRefresh)
                     .controlSize(.small)
+            },
+            content: {
+                if !openVerifications.isEmpty {
+                    verificationsSection
+                }
+                tasksSection
+            },
+            footerTrailing: {
                 Button("关闭", role: .cancel, action: onClose)
                     .keyboardShortcut(.cancelAction)
-                    .controlSize(.small)
             }
-
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
-                    if !openVerifications.isEmpty {
-                        verificationsSection
-                    }
-                    tasksSection
-                }
-            }
-            .frame(maxHeight: .infinity)
-        }
-        .padding(SemanticTokens.spacingLG)
-        .frame(width: 700, height: 520)
+        )
+        .frame(width: 720, height: 520)
     }
 
     private var verificationsSection: some View {
@@ -129,7 +118,8 @@ public struct TaskCenterView: View {
                         .foregroundStyle(SemanticTokens.secondaryText)
                 }
                 Spacer()
-                if job.status == .running, job.taskKind == .export {
+                let canCancel = job.status == .running && job.taskKind != .rowApply && job.taskKind != .ddlApply
+                if canCancel {
                     Button("取消", role: .destructive) { onCancelTask(job.taskId) }
                         .controlSize(.small)
                 }
@@ -142,8 +132,12 @@ public struct TaskCenterView: View {
                 receiptListSection(for: job.taskId)
             }
         }
-        .padding(SemanticTokens.spacingSM)
+        .padding(10)
         .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(SemanticTokens.separator.opacity(0.6), lineWidth: 0.75)
+        )
     }
 
     private func toggleReceipts(for taskId: String, isExpanded: Bool) {

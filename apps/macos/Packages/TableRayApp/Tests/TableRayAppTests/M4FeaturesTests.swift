@@ -170,4 +170,67 @@ struct M4FeaturesTests {
         #expect(plan.combinedSql.contains("DEFAULT '1'"))
         #expect(plan.combinedSql.contains("COMMENT ON TABLE"))
     }
+
+    @Test("AppChannelPosture distinguishes SSH-encrypted inner plaintext from remote plaintext danger")
+    func channelPostureDistinguishesSshFromRemotePlaintext() {
+        let remotePlain = AppChannelPosture.evaluate(
+            tlsPolicy: .disabled,
+            sshPolicy: .none,
+            isLocalHost: false
+        )
+        #expect(remotePlain == .remotePlaintext)
+        #expect(remotePlain.label == "明文传输")
+
+        let sshInnerPlain = AppChannelPosture.evaluate(
+            tlsPolicy: .disabled,
+            sshPolicy: .openSsh(
+                bastionHost: "bastion.internal",
+                bastionPort: 22,
+                bastionUser: "ops",
+                identityFile: nil,
+                credentialRef: nil
+            ),
+            isLocalHost: false
+        )
+        #expect(sshInnerPlain == .sshEncryptedInnerPlaintext)
+        #expect(sshInnerPlain.label == "SSH 隧道加密，隧道内明文")
+        #expect(sshInnerPlain.compactLabel == "SSH 隧道")
+    }
+
+    @Test("ImportWizardSheet quoted header parser preserves embedded delimiters and escaped quotes")
+    func importHeaderParserRespectsQuotes() {
+        let cols = ImportWizardSheet.parseCsvLineRespectingQuotes(
+            #"id,"order, title","note ""vip""",amount"#,
+            delimiter: ","
+        )
+        #expect(cols == ["id", "order, title", #"note "vip""#, "amount"])
+    }
+
+    @Test("WindowCloseGuardSummary aggregates running background import/script jobs across windows")
+    func windowCloseGuardIncludesRunningBackgroundJobs() {
+        let runningImport = AppTaskJobRecord(
+            taskId: "task_1",
+            taskKind: .importData,
+            connectionId: "conn_1",
+            planId: nil,
+            scopeSummary: "CSV 导入 → sales.orders",
+            status: .running,
+            progress: AppTaskProgress(
+                rowsProcessed: 500,
+                totalRowsEstimate: 2000,
+                bytesWritten: 0,
+                elapsedMs: 120,
+                phaseLabel: "已提交第 1 批"
+            ),
+            startedAt: "2026-12-29T00:00:00Z",
+            finishedAt: nil
+        )
+        let summary = WindowCloseGuardSummary.evaluate(tabs: [], runningTasks: [runningImport])
+        #expect(summary.requiresBlockingDecision)
+        #expect(summary.runningBackgroundTasks == ["CSV 导入 → sales.orders"])
+
+        let combined = WindowCloseGuardSummary.aggregate([summary])
+        #expect(combined.requiresBlockingDecision)
+        #expect(combined.primaryConfirmActionTitle.contains("取消运行中任务"))
+    }
 }
