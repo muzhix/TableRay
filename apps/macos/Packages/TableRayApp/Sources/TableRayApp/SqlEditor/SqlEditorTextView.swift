@@ -16,6 +16,8 @@ public final class SqlTextKit2TextView: NSTextView {
     let completionPanel = SqlCompletionPanelController()
     var completionDebounceTask: Task<Void, Never>?
     var isApplyingCompletion = false
+    private var lastHighlightResult: SqlHighlightResult?
+    private var lastHighlightFontSize: CGFloat = 13
 
     public static func makeTextKit2Editor(frame: NSRect) -> SqlTextKit2TextView {
         let textView = SqlTextKit2TextView(usingTextLayoutManager: true)
@@ -131,6 +133,27 @@ public final class SqlTextKit2TextView: NSTextView {
         return super.resignFirstResponder()
     }
 
+    override public func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        backgroundColor = .textBackgroundColor
+        textColor = SemanticTokens.sqlPlainNSColor
+        insertionPointColor = .controlAccentColor
+        let paragraph = defaultParagraphStyle ?? {
+            let style = NSMutableParagraphStyle()
+            style.lineHeightMultiple = 1.45
+            return style
+        }()
+        typingAttributes = [
+            .font: font ?? SemanticTokens.sqlEditorNSFont(size: lastHighlightFontSize),
+            .foregroundColor: SemanticTokens.sqlPlainNSColor,
+            .paragraphStyle: paragraph,
+        ]
+        if let lastHighlightResult {
+            applyHighlightResult(lastHighlightResult, fontSize: lastHighlightFontSize)
+        }
+        needsDisplay = true
+    }
+
     override public func setSelectedRange(
         _ charRange: NSRange,
         affinity: NSSelectionAffinity,
@@ -145,6 +168,8 @@ public final class SqlTextKit2TextView: NSTextView {
     /// Applies syntax highlight colors exclusively via TextKit 2 rendering attributes so `NSTextStorage`
     /// and `UndoManager` are NEVER mutated and active IME `markedRange()` is strictly preserved.
     public func applyHighlightResult(_ result: SqlHighlightResult, fontSize: CGFloat = 13) {
+        lastHighlightResult = result
+        lastHighlightFontSize = fontSize
         guard let layoutManager = textLayoutManager,
               let contentStorage = textContentStorage
         else {
@@ -185,25 +210,14 @@ public final class SqlTextKit2TextView: NSTextView {
             else {
                 continue
             }
-            layoutManager.setRenderingAttributes(
-                [
-                    .foregroundColor: Self.nsColor(for: span.kind),
-                    .font: baseFont,
-                ],
-                for: textRange
-            )
-        }
-    }
-
-    private static func nsColor(for kind: SqlHighlightKind) -> NSColor {
-        switch kind {
-        case .keyword: SemanticTokens.sqlKeywordNSColor
-        case .string: SemanticTokens.sqlStringNSColor
-        case .dollarString: SemanticTokens.sqlDollarStringNSColor
-        case .identifier: SemanticTokens.sqlIdentifierNSColor
-        case .comment: SemanticTokens.sqlCommentNSColor
-        case .number: SemanticTokens.sqlNumberNSColor
-        case .unterminated: SemanticTokens.sqlErrorNSColor
+            var attrs: [NSAttributedString.Key: Any] = [
+                .foregroundColor: SemanticTokens.sqlSyntaxNSColor(for: span.kind),
+                .font: baseFont,
+            ]
+            if span.kind == .unterminated {
+                attrs[.backgroundColor] = SemanticTokens.sqlErrorBackgroundNSColor
+            }
+            layoutManager.setRenderingAttributes(attrs, for: textRange)
         }
     }
 }

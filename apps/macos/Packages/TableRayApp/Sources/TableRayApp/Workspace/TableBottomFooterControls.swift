@@ -116,7 +116,7 @@ extension TableBottomFooterView {
         HStack(spacing: 5) {
             Image(systemName: "pencil.circle.fill")
                 .font(.system(size: 11))
-                .foregroundStyle(SemanticTokens.environmentDev)
+                .foregroundStyle(SemanticTokens.interactiveAccent)
             Text(verbatim: text)
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(SemanticTokens.primaryText)
@@ -130,7 +130,10 @@ extension TableBottomFooterView {
         }
         .padding(.horizontal, 7)
         .frame(height: 20)
-        .background(SemanticTokens.environmentDev.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+        .background(
+            SemanticTokens.footerActionTintFill(.controlAccentColor),
+            in: RoundedRectangle(cornerRadius: 4)
+        )
     }
 
     private var compactDraftBadgeText: String {
@@ -167,10 +170,12 @@ extension TableBottomFooterView {
                 .padding(.horizontal, isCompactLayout ? 5 : 7)
                 .frame(height: 20)
                 .foregroundStyle(
-                    isFilterOpen || hasQuery ? SemanticTokens.environmentDev : SemanticTokens.secondaryText
+                    isFilterOpen || hasQuery ? SemanticTokens.interactiveAccent : SemanticTokens.secondaryText
                 )
                 .background(
-                    isFilterOpen || hasQuery ? SemanticTokens.environmentDev.opacity(0.12) : Color.clear,
+                    isFilterOpen || hasQuery
+                        ? SemanticTokens.footerActionTintFill(.controlAccentColor)
+                        : Color.clear,
                     in: RoundedRectangle(cornerRadius: 4)
                 )
             }
@@ -215,12 +220,12 @@ extension TableBottomFooterView {
                 .frame(height: 20)
                 .foregroundStyle(
                     filterCount > 0 || state.isFilterBarVisible
-                        ? SemanticTokens.environmentDev
+                        ? SemanticTokens.interactiveAccent
                         : SemanticTokens.secondaryText
                 )
                 .background(
                     filterCount > 0 || state.isFilterBarVisible
-                        ? SemanticTokens.environmentDev.opacity(0.12)
+                        ? SemanticTokens.footerActionTintFill(.controlAccentColor)
                         : Color.clear,
                     in: RoundedRectangle(cornerRadius: 4)
                 )
@@ -245,7 +250,7 @@ extension TableBottomFooterView {
                 .padding(.horizontal, isCompactLayout ? 5 : 6)
                 .frame(height: 20)
                 .foregroundStyle(
-                    state.hiddenColumns.isEmpty ? SemanticTokens.secondaryText : SemanticTokens.environmentDev
+                    state.hiddenColumns.isEmpty ? SemanticTokens.secondaryText : SemanticTokens.interactiveAccent
                 )
             }
             .buttonStyle(.plain)

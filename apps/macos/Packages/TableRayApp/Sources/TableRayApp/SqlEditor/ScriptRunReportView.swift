@@ -70,10 +70,10 @@ private extension ScriptRunReportView {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 8))
+        .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(SemanticTokens.separator.opacity(0.6), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
         )
     }
 
@@ -94,10 +94,10 @@ private extension ScriptRunReportView {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(SemanticTokens.dangerAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        .background(SemanticTokens.bannerDangerSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(SemanticTokens.dangerAccent.opacity(0.35), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.bannerDangerBorder, lineWidth: 0.75)
         )
     }
 
@@ -118,10 +118,10 @@ private extension ScriptRunReportView {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(SemanticTokens.warningAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background(SemanticTokens.bannerWarningSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(SemanticTokens.warningAccent.opacity(0.35), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.bannerWarningBorder, lineWidth: 0.75)
         )
     }
 
@@ -196,10 +196,10 @@ private extension ScriptRunReportView {
         }
         .font(.system(size: 12, weight: .semibold))
         .padding(10)
-        .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 8))
+        .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(SemanticTokens.separator.opacity(0.6), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
         )
     }
 
@@ -229,10 +229,10 @@ private extension ScriptRunReportView {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SemanticTokens.dangerAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .background(SemanticTokens.bannerDangerSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(SemanticTokens.dangerAccent.opacity(0.32), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.bannerDangerBorder, lineWidth: 0.75)
         )
     }
 
@@ -269,10 +269,10 @@ private extension ScriptRunReportView {
         }
         .font(.system(size: 12, weight: .semibold))
         .padding(10)
-        .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 8))
+        .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(SemanticTokens.separator.opacity(0.6), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
         )
     }
 }

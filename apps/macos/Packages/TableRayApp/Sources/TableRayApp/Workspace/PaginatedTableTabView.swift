@@ -32,6 +32,7 @@ public struct PaginatedTableTabView: View {
     @State var pendingDraftGuardAction: PendingDraftNavigationAction?
     @State var previewDrawerHeight: CGFloat = 200
     @State var previewRefreshTask: Task<Void, Never>?
+    @State var preferences = AppRuntime.shared.preferences
 
     public init(controller: ConnectedWorkspaceController, tabId: String) {
         self.controller = controller
@@ -254,7 +255,7 @@ private extension PaginatedTableTabView {
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 5)
-        .background(SemanticTokens.controlBackground)
+        .background(SemanticTokens.bannerWarningSurface)
     }
 
     @ViewBuilder
@@ -303,6 +304,8 @@ private extension PaginatedTableTabView {
             hiddenColumns: state.hiddenColumns,
             savedColumnWidths: state.columnWidths,
             activeSort: state.sorts.first,
+            gridFontSize: preferences.gridFontSize,
+            rowHeight: preferences.gridRowDensity.rowHeight,
             editDraft: state.editDraft,
             editCapability: state.editCapability,
             onSelectCell: { selectCell(row: $0, col: $1) },

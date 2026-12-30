@@ -26,6 +26,7 @@ public struct TableChangePreviewDrawer: View {
     @State private var activeTab: ChangePreviewDrawerTab = .sql
     @State private var sqlRenderMode: SqlPreviewRenderMode = .readableValues
     @State private var dragStartHeight: CGFloat?
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(
         state: TableTabDocumentState,
@@ -138,11 +139,11 @@ public struct TableChangePreviewDrawer: View {
                 } label: {
                     Text(verbatim: "\(tab.rawValue)\(countSuffix)")
                         .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.white : SemanticTokens.secondaryText)
+                        .foregroundStyle(isSelected ? SemanticTokens.onAccentForeground : SemanticTokens.secondaryText)
                         .padding(.horizontal, 8)
                         .frame(height: 20)
                         .background(
-                            isSelected ? SemanticTokens.environmentDev : Color.clear,
+                            isSelected ? SemanticTokens.interactiveAccent : Color.clear,
                             in: RoundedRectangle(cornerRadius: 4)
                         )
                 }
@@ -279,6 +280,7 @@ private extension TableChangePreviewDrawer {
                 )
                 ScrollView {
                     Text(RowChangeSqlPreviewFormatter.highlightedSql(sqlText, dialect: profile.dialect))
+                        .id(colorScheme)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(SemanticTokens.spacingSM)

@@ -23,7 +23,7 @@ public struct EnvironmentBadge: View {
             .foregroundStyle(toneColor)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(toneColor.opacity(0.14), in: Capsule())
+            .background(SemanticTokens.environmentTintFill(for: tag.tone), in: Capsule())
             .accessibilityLabel("环境 \(tag.name)")
 
             if safetyProfile != .standard {
@@ -40,7 +40,7 @@ public struct EnvironmentBadge: View {
                 )
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(SemanticTokens.controlBackground, in: Capsule())
+                .background(SemanticTokens.neutralChipSurface, in: Capsule())
                 .accessibilityLabel("安全护栏 \(safetyProfile.rawValue)")
             }
 
@@ -54,7 +54,7 @@ public struct EnvironmentBadge: View {
                 .foregroundStyle(SemanticTokens.secondaryText)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(SemanticTokens.controlBackground, in: Capsule())
+                .background(SemanticTokens.neutralChipSurface, in: Capsule())
                 .accessibilityLabel("当前展示为离线合成演示数据")
             }
         }

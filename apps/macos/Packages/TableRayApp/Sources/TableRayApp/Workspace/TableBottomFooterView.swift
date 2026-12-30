@@ -130,11 +130,14 @@ public struct TableBottomFooterView: View {
                     } label: {
                         Text(mode.rawValue)
                             .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? Color.white : SemanticTokens.secondaryText)
+                            .foregroundStyle(
+                                isSelected ? SemanticTokens.onAccentForeground : SemanticTokens
+                                    .secondaryText
+                            )
                             .padding(.horizontal, 10)
                             .frame(height: 20)
                             .background(
-                                isSelected ? SemanticTokens.environmentDev : Color.clear,
+                                isSelected ? SemanticTokens.interactiveAccent : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 4)
                             )
                     }
@@ -150,13 +153,13 @@ public struct TableBottomFooterView: View {
                 Text("DDL")
                     .font(.system(size: 11.5, weight: state.isDdlPopoverOpen ? .semibold : .medium))
                     .foregroundStyle(
-                        state.isDdlPopoverOpen ? SemanticTokens.environmentDev : SemanticTokens.secondaryText
+                        state.isDdlPopoverOpen ? SemanticTokens.interactiveAccent : SemanticTokens.secondaryText
                     )
                     .padding(.horizontal, 9)
                     .frame(height: 22)
                     .background(
                         state.isDdlPopoverOpen
-                            ? SemanticTokens.environmentDev.opacity(0.14)
+                            ? SemanticTokens.footerActionTintFill(.controlAccentColor)
                             : SemanticTokens.chromeBarBackground,
                         in: RoundedRectangle(cornerRadius: 5)
                     )

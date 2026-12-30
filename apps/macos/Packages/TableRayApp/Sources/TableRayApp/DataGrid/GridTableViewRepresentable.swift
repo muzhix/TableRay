@@ -16,6 +16,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
     public let savedColumnWidths: [String: CGFloat]
     public let activeSort: AppSortSpec?
     public let gridFontSize: CGFloat
+    public let rowHeight: CGFloat
     public let editDraft: TableEditDraft?
     public let editCapability: AppTableEditCapability?
     public let onSelectCell: (Int, Int) -> Void
@@ -52,6 +53,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         savedColumnWidths: [String: CGFloat] = [:],
         activeSort: AppSortSpec? = nil,
         gridFontSize: CGFloat = 12,
+        rowHeight: CGFloat = SemanticTokens.defaultGridRowHeight,
         editDraft: TableEditDraft? = nil,
         editCapability: AppTableEditCapability? = nil,
         onSelectCell: @escaping (Int, Int) -> Void,
@@ -87,6 +89,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         self.savedColumnWidths = savedColumnWidths
         self.activeSort = activeSort
         self.gridFontSize = gridFontSize
+        self.rowHeight = rowHeight
         self.editDraft = editDraft
         self.editCapability = editCapability
         self.onSelectCell = onSelectCell
@@ -126,7 +129,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         let tableView = TableRayGridTableView()
         tableView.wantsLayer = true
         tableView.style = .plain
-        tableView.rowHeight = SemanticTokens.defaultGridRowHeight
+        tableView.rowHeight = rowHeight
         tableView.usesAutomaticRowHeights = false
         tableView.usesAlternatingRowBackgroundColors = true
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
@@ -154,6 +157,10 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         let columnsChanged = context.coordinator.syncColumns(columns, rows: rows)
         let rowsChanged = context.coordinator.syncRowState(totalRowCount: totalRows, pageOffset: pageOffset)
         let fontChanged = context.coordinator.syncFontSize(gridFontSize)
+        if abs(tableView.rowHeight - rowHeight) > 0.5 {
+            tableView.rowHeight = rowHeight
+            tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0 ..< max(0, tableView.numberOfRows)))
+        }
         let focusCellChanged = context.coordinator.syncFocusedCell(
             row: selectedRowIndex,
             col: selectedColumnIndex

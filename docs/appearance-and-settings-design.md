@@ -5,11 +5,11 @@
 | 元信息 | 内容 |
 |---|---|
 | **文档路径** | `docs/appearance-and-settings-design.md` |
-| **编制日期** | `2026-12-29` |
+| **编制日期** | `2026-12-30`（同步 `175d27a`：`ModalSheetDesignSystem`、`SqlCompletionPopover`、`ScriptRunReportView`、断开与窗口生命周期及文件拆分） |
 | **适用阶段** | `M4 收口 / M5 前体验完善（macOS 桌面壳层专项）` |
 | **上游权威** | [blueprint.md](../blueprint.md)（V1.2） · [DESIGN.md](../DESIGN.md)（V1.2，已同步固化明暗视觉与设置规范） · [GLOSSARY.md](../GLOSSARY.md) · [dev-landing.md](../dev-landing.md) |
 | **关联文档** | [connection-center-redesign.md](connection-center-redesign.md) · [workspace-ui-redesign.md](workspace-ui-redesign.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) · [ADR-0005](adr/0005-app-icon-toolchain-selection.md) |
-| **文档状态** | `方案定型，待按实施清单开发落地` |
+| **文档状态** | `V1.1 · T-01～T-06 工程实现、./scripts/check.sh 全量门禁与 xcodebuild 均已通过；待实机四象限人工视觉签收` |
 
 ---
 
@@ -23,13 +23,13 @@
 |---|---|---|---|
 | **1** | **缺少设置窗口与偏好存储** | `App/TableRayAppScenes.swift` 仅含 `connectionCenter` / `workspace` / `about` 三个 Scene；无 `Settings` Scene 与 `AppPreferencesStore` | 无法按 `⌘,` 打开设置；无法在应用内切换 `跟随系统 / 浅色 / 深色`；已有 `MenuBarVisibilityPreference`、`gridFontSize`、`sqlFontSize`、`rowHeight` 均无统一设置入口与持久化 |
 | **2** | **菜单栏「设置…」入口断链** | `MenuBar/StatusBarController.swift` 的 `MenuBarVisibilityModel.menuItemTitles` 列出了 `"设置…"`，但 `buildSanitizedMenu()` 未实际添加该项 | 最小化菜单栏无法直达设置窗口 |
-| **3** | **品牌明暗图标运行时不刷新** | `WelcomeView.swift:19`、`ConnectionCenterSidebarView.swift:65`、`TableRayAppScenes.swift:187` 均写作 `Image(nsImage: AppAssets.artworkImage())` | `TableRayArtwork.imageset` 虽已内置 Light/Dark 双图，但经 `NSImage` 包装传入 SwiftUI 后，运行时动态切换外观易沿用旧外观缓存位图，无法即时翻转为深色/浅色标 |
-| **4** | **表面高程在深色模式下反转（“卡片凹陷”）** | `ConnectionLauncherRow.swift:243`、`WorkspaceTabBar.swift:162`、`WorkspaceSidebarView.swift:310`、`RowInspectorView.swift:183`、`WorkspaceSidebarHistoryRow.swift:180` 均以 `SemanticTokens.textBackground`（`.textBackgroundColor`）渲染浮起卡片/激活标签 | 浅色下 `.textBackgroundColor` 是纯白（最亮），呈现“亮卡浮于浅灰底”；**深色下 `.textBackgroundColor` 反而是最暗的深灰（`#1E1E1E`），比 `windowBackground` / `tertiarySystemFill` 更暗**，导致连接卡片、激活标签页、分段按钮和检查器字段卡看起来像“凹陷黑洞” |
+| **3** | **品牌明暗图标运行时不刷新** | `WelcomeView.swift:19`、`ConnectionCenterSidebarView.swift:65`、`TableRayAppScenes.swift:201` 均写作 `Image(nsImage: AppAssets.artworkImage())` | `TableRayArtwork.imageset` 虽已内置 Light/Dark 双图，但经 `NSImage` 包装传入 SwiftUI 后，运行时动态切换外观易沿用旧外观缓存位图，无法即时翻转为深色/浅色标 |
+| **4** | **表面高程在深色模式下反转（“卡片凹陷”）** | `ConnectionLauncherRow.swift:206`、`WorkspaceTabBar.swift:162`、`WorkspaceSidebarView.swift:310`、`RowInspectorView.swift:183`、`WorkspaceSidebarHistoryRow.swift:180` 使用 `textBackground`；`ModalSheetDesignSystem.swift:262`（`AppFormGroupCard` 覆盖 6+ 模态弹窗）、`ScriptRunReportView.swift:71,200,270` 与 `SqlCompletionPopover.swift:245` 使用 `controlBackground` | 浅色下 `.textBackgroundColor` / `.controlBackgroundColor` 是纯白（最亮），呈现“亮卡浮于浅灰底”；**深色下二者反而是最暗的深灰（`#1E1E1E`），比 `windowBackground` / `tertiarySystemFill` 更暗**，导致连接卡片、激活标签页、检查器字段卡、全部模态弹窗分组卡、脚本报告卡片“凹陷”，且 `SqlCompletionPopover` 浮窗与下方 `#1E1E1E` 编辑器融为一体 |
 | **5** | **浅色微阴影在深色下完全失效** | `WorkspaceTabBar.swift:163`（`black 0.05`）、`WorkspaceSidebarView.swift:303`（`black 0.05`）、`ConnectionCenterSidebarView.swift:150`（Tooltip `black 0.12`） | `5%` 黑色阴影在深灰背景上零视觉分离，激活态卡片与底轨边界模糊 |
 | **6** | **AppKit `CALayer` 与自定义绘制响应遗漏** | `GridTableViewCellEditing.swift:33`（`topDividerLayer` 未纳入 `refreshHighlightAppearance()` 且在绘图外观外取 `.cgColor`）；`SqlLineNumberGutterView.swift` 与 `SqlTextKit2TextView.swift` 未覆写 `viewDidChangeEffectiveAppearance()` | 动态切换外观后，新增行绿色顶线残留旧外观色值，SQL 行号沟槽与 TextKit 2 渲染属性未立即重绘 |
-| **7** | **深色下低透明度语义底色辨识度偏弱** | `GridTableViewCellEditing.swift`（新增行 `0.08` 绿、修改/删除 `0.14`）、`SemanticTokens.gridLineNSColor`（深色竖线 `white 0.06`）、`TableChangePreviewDiffList` / `EditReviewSheet` / `TableFooterButtonComponents`（`0.08–0.12`） | 浅色白底上 `8%` 染色清晰轻盈；深色暗底上 `8%` 绿底与 `6%` 竖线近乎隐形，难以第一时间辨识草稿变更与列边界 |
+| **7** | **深色下低透明度语义底色辨识度偏弱** | `GridTableViewCellEditing.swift`（新增行 `0.08` 绿、修改/删除 `0.14`）、`SemanticTokens.gridLineNSColor`（深色竖线 `white 0.06`）、`AppInlineCallout`（`0.10`）、`ConnectionChannelBadge`（`0.14`）、`ScriptRunReportView`（`0.08–0.12`）、`ConnectionLauncherRow` 断开按钮悬停（`0.10`）、`ImportWizardSheet+Review.swift:120` 预检预览表斑马纹（`subtleSurface 0.45`） | 浅色白底上 `8%–12%` 染色清晰轻盈；深色暗底上 `8%` 底纹、`6%` 竖线与 `2%` 预览表斑马纹近乎隐形，难以第一时间辨识草稿变更、错误横幅与列边界 |
 | **8** | **SQL 语法高亮存在两套分叉色板** | `SemanticTokens.swift:157–164`（字符串 `.systemRed`、标识符 `.systemTeal`） vs `TableChangePreviewSupport.swift:59–67`（字符串 `.systemGreen`、标识符 `.labelColor`、错误 `.systemRed`），且 `TableChangePreviewDrawer` 传静态 `AttributedString` | 同一份 SQL 在编辑器、DDL 气泡和行变更预览抽屉呈现不同配色；且 `TableChangePreviewDrawer` 切换明暗后可能残留旧色 |
-| **9** | **UI 激活态混用环境蓝 + 警示按钮白字对比度不足** | `TableBottomFooterView.swift:137`、`TableChangePreviewDrawer.swift:145`、`SqlTabWorkspaceView.swift:300`、`TableFooterButtonComponents.swift:166` 借用 `SemanticTokens.environmentDev`；`TableFooterPrimaryActionButton`（`:205`）在 `warningAccent`（橙色）底上固定用 `Color.white`；顶部安全横幅（`ConnectedWorkspaceView.swift:225,244`、`SqlTabWorkspaceView.swift:221,231`）用扁平 `controlBackground` | ① UI 控件色与「开发环境」业务语义耦合；② 深/浅色 `systemOrange` 上叠纯白 11 pt 细字对比度仅约 `2.1:1`（远低于 WCAG AA `4.5:1`）；③ 深色下 `controlBackground` 安全横幅与下方 `#1E1E1E` 编辑器融为一体，弱化「事务中止 / 待核实」高危提醒 |
+| **9** | **UI 激活态混用环境蓝 + 警示/选中按钮白字对比度不足** | `TableBottomFooterView.swift:137`、`TableChangePreviewDrawer.swift:145`、`SqlTabWorkspaceView+Results.swift:149`、`TableFooterButtonComponents.swift:166`、`ModalSheetDesignSystem.swift:150`、`ConnectedQuickOpenSheet.swift:138`、`SqlCompletionPopover.swift:253` 借用 `environmentDev`（及 `environmentTest`）；`TableFooterPrimaryActionButton`（`:205`）在橙底、`SqlCompletionPopover`（`:206`）在系统强调色底上固定用 `Color.white`；顶部安全横幅（`ConnectedWorkspaceView.swift`、`SqlTabWorkspaceView+Results.swift:51,61`）用扁平 `controlBackground` | ① UI 控件色与「开发/测试环境」业务语义耦合；② 深/浅色 `systemOrange` 上叠纯白 11 pt 细字对比度仅约 `2.1:1`（远低于 WCAG AA `4.5:1`），系统强调色为黄色时 `Color.white` 亦不可读；③ 深色下 `controlBackground` 安全横幅与下方 `#1E1E1E` 编辑器融为一体，弱化「事务中止 / 待核实」高危提醒 |
 
 ---
 
@@ -143,7 +143,9 @@
 2. **明确 Dock 图标边界说明**：
    - 遵循 `ADR-0005`（`icon/TableRay.icon` 由系统托管，禁止运行时覆写 `NSApp.applicationIconImage`）：当选择「跟随系统」时，Dock 图标与应用界面完全一致；当手动固定为「浅色」或「深色」时，应用内所有窗口、菜单及 `TableRayArtwork` 即时切换，Dock/Finder 图标仍跟随 macOS 桌面外观（与 Xcode、Safari、备忘录等原生 macOS 应用一致）。在设置页以 1 行轻量说明文案坦诚告知，消除用户疑惑。
 3. **菜单栏状态图标**：直接绑定 `MenuBarVisibilityPreference`（`whenMinimized` / `always` / `never`），修改后立即调用 `StatusBarController.shared.updatePreference(...)` 生效。
-4. **连接中心自动隐藏**：落实 `docs/connection-center-redesign.md §3.3` 预留偏好，默认 `false`（打开工作窗口后连接中心自然退居后方，便于随时并排开启多环境窗口）。
+4. **连接中心自动隐藏（含关闭最后一个工作窗口联动）**：落实 `docs/connection-center-redesign.md §3.3` 预留偏好，默认 `false`（打开工作窗口后连接中心自然退居后方，便于随时并排开启多环境窗口）。当用户开启该开关后：
+   - 打开工作窗口成功时仅对连接中心执行 `orderOut`（隐藏不销毁单例）；
+   - 当通过 `⌘W`、`⌘⇧W`、卡片断开按钮或窗口红点关闭**最后一个**工作窗口且连接中心处于隐藏态时，由 `AppRuntime+WindowLifecycle.swift`（`handleWorkspaceWindowWillClose`）自动重新前置连接中心，避免出现“所有窗口均不可见但应用仍在运行”的迷失感。
 
 ### 3.2 分页 2：网格与编辑器（`Editor & Grid`，图标 `tablecells`）
 
@@ -151,8 +153,8 @@
 
 | 设置项 | 可选值与默认值 | 生效范围 |
 |---|---|---|
-| **数据网格行高密度** | `紧凑 (23 pt)` / `标准 (26 pt，默认)` / `舒适 (28 pt)` | 实时作用于所有数据/结构/索引 `NSTableView` 的 `rowHeight` |
-| **数据网格字号** | `11 pt` / `12 pt（默认）` / `13 pt` / `14 pt` | 实时作用于所有数据/结构/索引单元格（`SF Mono`） |
+| **数据网格行高密度** | `紧凑 (23 pt)` / `标准 (26 pt，默认)` / `舒适 (28 pt)` | 实时作用于所有数据/结构/索引及 SQL 查询结果 `NSTableView` 的 `rowHeight` |
+| **数据网格字号** | `11 pt` / `12 pt（默认）` / `13 pt` / `14 pt` | 实时作用于所有数据/结构/索引及 SQL 查询结果单元格（`SF Mono`） |
 | **SQL 编辑器默认字号** | `11 pt` / `12 pt` / `13 pt（默认）` / `14 pt` / `16 pt` | 新建及未单独覆盖字号的 SQL 标签页与只读 DDL 气泡 |
 | **实时明暗预览条** | 2 行只读迷你 SQL 代码片段（含关键字、表名、字符串、数字、注释） | 随当前选中的明暗外观与字号实时刷新，直观检视深/浅色 SQL 可读性 |
 
@@ -175,21 +177,28 @@
 
 | 表面层级 | 令牌名 | 浅色模式（Aqua） | 深色模式（Dark Aqua） | 提高对比度增强 | 适用界面元素 |
 |---|---|---|---|---|---|
-| **L0 · 内容底布** | `canvasSurface` | `.textBackgroundColor`（纯白） | `.textBackgroundColor`（深灰 `#1E1E1E` 级） | 系统自动加深对比 | 数据/结构/索引网格、SQL 编辑器、只读 DDL 画布、连接列表滚动区（列表底布维持 `windowBackground`） |
-| **L1 · 结构铬层** | `chromeSurface` / `sidebarBackground` | `.windowBackgroundColor` / `.tertiarySystemFill`（柔和浅灰） | 深色略低于浮起卡的稳重底灰（`NSColor.windowBackgroundColor` 叠微暗层或 `.underPageBackgroundColor` 调校） | 加实 `1 pt` 分隔线 | 连接中心左侧栏、工作区侧栏、标签底轨、表格底栏、工具条 |
-| **L2 · 浮起卡片 / 激活态** | `elevatedCardSurface` | `.textBackgroundColor`（纯白）+ `borderSubtle`（`black 0.08`）+ 轻阴影 `black 0.05` | **高于底布半阶的抬升灰**（`NSColor(white: 1.0, alpha: 0.075)` 叠于暗底，视觉接近 macOS 原生分组卡片 `#2D2D2F`）+ `borderSubtle`（`white 0.12`），**零阴影** | 描边提至 `black 0.24` / `white 0.28` | `ConnectionLauncherRow` 卡片、`WorkspaceTabCard` 激活标签、`SidebarSegmentButton` 激活项、`RowInspectorView` 字段卡、`HistoryCardRowView` 历史卡、`SavedQueryRowView` 选中项 |
-| **L3 · 浮动弹层** | `floatingOverlaySurface` | `.controlBackgroundColor` + `borderDefault`（`black 0.12`）+ 阴影 `black 0.14` | 抬升弹层灰（`NSColor.windowBackgroundColor` 偏亮阶）+ `borderDefault`（`white 0.18`）+ 深阴影 `black 0.42` | 描边提至 `0.35` | `ConnectionCenterSidebarView` 悬停 Tooltip、自定义浮窗（原生 `.popover` 与 `NSMenu` 继续由系统材质自动渲染） |
+| **L0 · 内容底布** | `canvasSurface` | `.textBackgroundColor`（纯白） | `.textBackgroundColor`（深灰 `#1E1E1E` 级） | 系统自动加深对比 | 数据/结构/索引网格、SQL 编辑器、只读 DDL 画布、`AppCodePreviewBox` 内嵌代码槽、连接列表滚动区（列表底布维持 `windowBackground`） |
+| **L1 · 结构铬层** | `chromeSurface` / `sidebarBackground` | `.windowBackgroundColor` / `.tertiarySystemFill`（柔和浅灰） | 深色略低于浮起卡的稳重底灰（`NSColor.windowBackgroundColor` 叠微暗层或 `.underPageBackgroundColor` 调校） | 加实 `1 pt` 分隔线 | 连接中心左侧栏、工作区侧栏、标签底轨、表格底栏、工具条、`AppModalSheetScaffold` 顶/底粘性栏 |
+| **L2 · 浮起卡片 / 激活态** | `elevatedCardSurface` | `.textBackgroundColor`（纯白）+ `borderSubtle`（`black 0.08`）+ 轻阴影 `black 0.05` | **高于底布半阶的抬升灰**（`NSColor(white: 1.0, alpha: 0.075)` 叠于暗底，视觉接近 macOS 原生分组卡片 `#2D2D2F`）+ `borderSubtle`（`white 0.12`），**零阴影** | 描边提至 `black 0.24` / `white 0.28` | `ConnectionLauncherRow` 卡片、`AppFormGroupCard`（覆盖全部 6+ 模态弹窗）、`ScriptRunReportView` 报告卡、`WorkspaceTabCard` 激活标签、`SidebarSegmentButton` 激活项、`RowInspectorView` 字段卡、`HistoryCardRowView` 历史卡、`SavedQueryRowView` 选中项 |
+| **L3 · 浮动弹层** | `floatingOverlaySurface` | `.controlBackgroundColor` + `borderDefault`（`black 0.12`）+ 阴影 `black 0.14` | 抬升弹层灰（`NSColor.windowBackgroundColor` 偏亮阶）+ `borderDefault`（`white 0.18`）+ 深阴影 `black 0.42` | 描边提至 `0.35` | `SqlCompletionPanelController`（SQL 补全 `NSPanel` 浮窗）、`ConnectionCenterSidebarView` 悬停 Tooltip、其他自定义非系统浮窗（原生 `.popover` 与 `NSMenu` 继续由系统材质自动渲染） |
 
 **逐模块修正效果对照**：
+- **统一模态弹窗体系（`ModalSheetDesignSystem` + `AppCodePreviewBox`）**：
+  - 将 `AppFormGroupCard` 底色由 `controlBackground` 统一替换为 `elevatedCardSurface` + `borderSubtle`，**一次修复连接配置、新建表、CSV 导入向导、流式导出、任务中心、核验弹窗全部 6+ 个弹窗的深色卡片凹陷**；
+  - 嵌在 `AppFormGroupCard` 内的 `AppCodePreviewBox` 保持 L0 `textBackground`（深暗内嵌槽），与外层 L2 抬升卡片形成自然层次；
+  - `AppModalSheetScaffold` 默认 `iconColor` 由 `environmentDev` 改为 `interactiveAccent`。
+- **SQL 自动补全浮窗（`SqlCompletionPopover.swift`）**：
+  - `SqlCompletionListView` 外框底色由 `controlBackground` 改为 L3 `floatingOverlaySurface` + `borderDefault`，使其在深色下清晰浮于 `#1E1E1E` 编辑器之上；
+  - 选中行文字由硬编码 `Color.white` 改为 `onAccentForeground`，分类徽标改用统一语义色板与分级透明度。
 - **连接中心卡片（`ConnectionLauncherRow`）**：
   - 常态底色由 `SemanticTokens.textBackground` 改为 `SemanticTokens.elevatedCardSurface`；
   - 悬停态为 `elevatedCardHoverSurface`（Light：微灰；Dark：`white 0.11` 抬升）；
   - 选中态为 `Color.accentColor.opacity(light: 0.09, dark: 0.18)` + `Color.accentColor.opacity(light: 0.62, dark: 0.78)` 描边；
-  - 卡片右侧「编辑」小图标按钮底色改为 `controlSurface`（Light：纯白；Dark：`white 0.08` + `white 0.14` 描边），不再沉底。
+  - 卡片右侧「断开并关闭工作窗口（`xmark.circle`）」与「编辑（`pencil`）」小图标按钮常态底色统一改为 `controlSurface`（Light：纯白；Dark：`white 0.08` + `white 0.14` 描边），断开按钮悬停危险底色按外观分级（Light `0.10` / Dark `0.18`）。
 - **工作区标签栏（`WorkspaceTabBar`）与侧栏三段器（`WorkspaceSidebarView`）**：
   - 激活标签卡与激活分段按钮底色由 `textBackground` 改为 `elevatedCardSurface`，描边改用 `borderSubtle`，阴影改为 `elevatedShadowColor`（Light：`black 0.06`；Dark：`.clear`），深色下激活态一眼“浮起来”。
-- **右侧整行检查器（`RowInspectorView`）与历史卡片（`WorkspaceSidebarHistoryRow`）**：
-  - 字段卡与历史卡底色由 `textBackground` 改为 `elevatedCardSurface`，与 `sidebarBackground` 呈现清晰明暗台阶。
+- **右侧整行检查器（`RowInspectorView`）、历史卡片（`WorkspaceSidebarHistoryRow`）与脚本三段报告（`ScriptRunReportView`）**：
+  - 字段卡、历史卡以及脚本三段报告的摘要/已执行/未执行卡片底色全部由 `textBackground` / `controlBackground` 改为 `elevatedCardSurface`，与底层画布呈现清晰明暗台阶。
 
 ### 4.2 语义着色透明度曲线与高危横幅协调
 
@@ -198,10 +207,11 @@
 | 场景 | 令牌组 | 浅色（Aqua） | 深色（Dark Aqua） | 浅/深高对比度 |
 |---|---|---|---|---|
 | **环境胶囊背景 / 描边** | `environmentTintFill(tone)` / `environmentTintBorder(tone)` | 背景 `0.13` / 描边 `0.32` | 背景 `0.20` / 描边 `0.45` | 背景 `0.24` / 描边 `0.68` |
-| **状态胶囊（已打开 / 校验通过 / 失败）** | `semanticChipFill(accent)` | `0.11` | `0.19` | `0.26` |
-| **高危/警示顶部横幅底色**（事务中止、待核实项、断线、配置修订变更、`StateBannerView`） | `bannerDangerSurface` / `bannerWarningSurface` / `bannerInfoSurface` | 语义色 `0.10` + 底部 `0.25` 语义分隔线 | 语义色 `0.18` + 底部 `0.38` 语义分隔线 | 语义色 `0.24` + 底部 `0.60` 语义分隔线 |
+| **状态胶囊（已打开 / 校验通过 / 失败 / `ConnectionChannelBadge`）** | `semanticChipFill(accent)` | `0.11–0.14` | `0.19–0.21` | `0.26–0.28` |
+| **高危/警示横幅与提示条**（事务中止、待核实项、断线、配置修订变更、`StateBannerView`、`AppInlineCallout`、`ScriptRunReportView` 失败/中止区） | `bannerDangerSurface` / `bannerWarningSurface` / `bannerInfoSurface` | 语义色 `0.10` + `0.25–0.28` 语义描边/分隔线 | 语义色 `0.18` + `0.38–0.42` 语义描边/分隔线 | 语义色 `0.24` + `0.60` 语义描边/分隔线 |
 | **中性徽标底色**（`ReadOnlyGuard`、演示数据、工具栏内嵌 `safetyChip`） | `neutralChipSurface` | `black 0.06`（或 `white 0.85` 嵌于胶囊内） | `white 0.11` | `black 0.12` / `white 0.22` |
-| **表格底栏轻量动作胶囊**（`+ 新增` / `- 删除` / `✕ 放弃` / `SQL 预览`） | `footerActionTintFill(accent)` | `0.11` | `0.18`（加 `0.28` 细描边） | `0.25`（加 `0.50` 细描边） |
+| **轻量动作胶囊**（表底栏 `+ / - / 放弃 / SQL 预览`、连接卡片断开按钮悬停态） | `footerActionTintFill(accent)` | `0.11` | `0.18`（加 `0.28` 细描边） | `0.25`（加 `0.50` 细描边） |
+| **SwiftUI 预览表交替行斑马纹**（`ImportWizardSheet+Review` 解析预览表） | `previewTableAltRowSurface` | `black 0.03` | `white 0.04` | `black 0.06` / `white 0.08` |
 
 ### 4.3 UI 交互强调色解耦与主按钮前景对比度红线
 
@@ -209,9 +219,10 @@
    - 在 `SemanticTokens` 中新增 `interactiveAccent = Color.accentColor`（及等值 AppKit `NSColor.controlAccentColor`），用于所有**非环境语义的 UI 激活态**：
      - 表底栏 `数据 / 结构 / 索引` 选中胶囊（`TableBottomFooterView.swift`）
      - 预览抽屉 `SQL 预览 / 变更明细` 选中胶囊（`TableChangePreviewDrawer.swift`）
-     - SQL 多结果集 `结果 1 / 2` 选中胶囊（`SqlTabWorkspaceView.swift`）
+     - SQL 多结果集 `结果 1 / 2` 选中胶囊（`SqlTabWorkspaceView+Results.swift`）
      - 底栏 `SQL 预览` / `DDL` 激活按钮（`TableFooterButtonComponents.swift`、`TableBottomFooterView.swift`）
-     - 侧栏过滤激活图标、检查器开关激活图标
+     - 弹窗标题默认图标（`ModalSheetDesignSystem.swift`）、`⌘K` 列表项图标（`ConnectedQuickOpenSheet.swift`）、侧栏过滤激活图标、检查器开关激活图标
+     - SQL 补全浮窗分类徽标（`SqlCompletionPopover.swift`）归口到与 SQL 语法色板一致的语义令牌，停止借用 `environmentDev` / `environmentTest`
    - `environmentDev` 严格回归「开发环境标签」专属语义。
 2. **修复实心主按钮的文字对比度缺陷（WCAG AA $\ge 4.5:1$）**：
    - 排查所有 `foregroundStyle(Color.white)` 位置：
@@ -293,8 +304,8 @@ public enum GridRowDensity: String, Sendable, CaseIterable, Identifiable {
 - `AppPreferencesStore` 由 `AppRuntime.shared` 持有（`@MainActor @Observable`），初始化时按 `channelEnv.bundleIdentifier` 命名空间读取 `UserDefaults`，变更时同步写回并驱动副作用：
   - `appearanceMode` → `AppearanceController.shared.apply(mode:)`
   - `menuBarVisibility` → `StatusBarController.shared.updatePreference(_:)`
-  - `hideConnectionCenterOnWorkspaceOpen` → 在 `AppRuntime.openOrFocusWorkspace` 成功后按开关执行 `orderOut`（仅隐藏不销毁单例）
-  - `gridRowDensity` / `gridFontSize` / `sqlDefaultFontSize` → 供 `ConnectedWorkspaceView`、`GridTableViewRepresentable`、`StructureGridRepresentable`、`IndexGridRepresentable`、`SqlTabWorkspaceView` 观察消费。
+  - `hideConnectionCenterOnWorkspaceOpen` → 在 `AppRuntime.openOrFocusWorkspace` 成功后按开关执行 `orderOut`（仅隐藏不销毁单例），并在 `AppRuntime+WindowLifecycle.swift`（`handleWorkspaceWindowWillClose`）检测到最后一个工作窗口关闭且连接中心被自动隐藏时自动恢复前置
+  - `gridRowDensity` / `gridFontSize` / `sqlDefaultFontSize` → 供 `ConnectedWorkspaceView`、`GridTableViewRepresentable`（含 `SqlTabWorkspaceView+Results.swift` 的 SQL 结果网格）、`StructureGridRepresentable`、`IndexGridRepresentable`、`SqlTabWorkspaceView`、`SqlEditorViewRepresentable` 观察消费。
 
 #### 2. `AppearanceController`（新建 `App/AppearanceController.swift`）
 
@@ -343,11 +354,11 @@ public static func resolvedNSAppearanceName(
 
 | 卡号 | 主题 | 涉及文件 | 交付标准 |
 |---|---|---|---|
-| **T-01** | 偏好存储与外观控制器 | 新增 `App/AppPreferencesStore.swift`、`App/AppearanceController.swift`；更新 `App/AppRuntime.swift`、`TableRayShell/TableRayEntry.swift` | 渠道隔离 `UserDefaults` 持久化；正交解析提高对比度；冷启动无白闪；补齐纯逻辑单测 |
+| **T-01** | 偏好存储与外观控制器 | 新增 `App/AppPreferencesStore.swift`、`App/AppearanceController.swift`；更新 `App/AppRuntime.swift`、`App/AppRuntime+WindowLifecycle.swift`、`TableRayShell/TableRayEntry.swift` | 渠道隔离 `UserDefaults` 持久化；正交解析提高对比度；冷启动无白闪；关闭最后一个工作窗口自动恢复被隐藏的连接中心；补齐纯逻辑单测 |
 | **T-02** | 设置窗口与四入口打通 | 新增 `Settings/SettingsView.swift`、`Settings/AppearancePreviewCard.swift`；更新 `App/TableRayAppScenes.swift`、`ConnectionCenter/ConnectionCenterSidebarView.swift`、`ConnectionCenter/ConnectionCenterView.swift`、`ConnectionCenter/WelcomeView.swift`、`MenuBar/StatusBarController.swift`、`Workspace/ConnectedQuickOpenSheet.swift` | `Settings` Scene（`⌘,`）、连接中心日常态与欢迎页左下角同坐标齿轮按钮、最小化菜单栏「设置…」、`⌘K` 命令全部拉起唯一设置窗口；外观与菜单栏偏好即时生效 |
-| **T-03** | 明暗设计令牌与高程重构 | 更新 `DesignSystem/SemanticTokens.swift`、`DesignSystem/AppAssets.swift` | 落地四层高程表面令牌、明暗语义底色曲线、`interactiveAccent` 解耦、`solidWarning` 高对比配对、统一单源 SQL 语法色板、`TableRayArtworkView` 动态切换 |
-| **T-04** | SwiftUI 业务视图深色协调 | 更新 `ConnectionLauncherRow.swift`、`WorkspaceTabBar.swift`、`WorkspaceSidebarView.swift`、`WorkspaceToolbarView.swift`、`RowInspectorView.swift`、`WorkspaceSidebarHistoryRow.swift`、`WorkspaceSidebarQueriesRows.swift`、`TableBottomFooterView.swift`、`TableFooterButtonComponents.swift`、`TableChangePreviewDrawer.swift`、`TableChangePreviewSupport.swift`、`ConnectedWorkspaceView.swift`、`SqlTabWorkspaceView.swift`、`StateBannerView.swift` | 消除卡片凹陷、修复橙底白字对比度、替换 `environmentDev` 误用、升级顶部安全横幅表面、统一 `TableChangePreviewSupport` 语法配色与动态刷新 |
-| **T-05** | AppKit 控件外观刷新与密度联动 | 更新 `DataGrid/GridTableViewViews.swift`、`DataGrid/GridTableViewCellEditing.swift`、`DataGrid/GridTableViewRepresentable.swift`、`SchemaDesigner/StructureGridRepresentable.swift`、`SchemaDesigner/IndexGridRepresentable.swift`、`SqlEditor/SqlEditorTextView.swift`、`SqlEditor/SqlLineNumberGutterView.swift`、`SqlEditor/ReadOnlySqlCodeView.swift` | 补齐 `viewDidChangeEffectiveAppearance()` 响应与 `topDividerLayer` 动态刷新；网格 `rowHeight` / 字号与 `AppPreferencesStore` 实时联动 |
+| **T-03** | 明暗设计令牌与高程重构 | 更新 `DesignSystem/SemanticTokens.swift`、`DesignSystem/AppAssets.swift`、`DesignSystem/ModalSheetDesignSystem.swift` | 落地四层高程表面令牌、明暗语义底色曲线、`interactiveAccent` 解耦、`solidWarning` 高对比配对、统一单源 SQL 语法色板、`TableRayArtworkView` 动态切换；同步升级 `AppFormGroupCard` / `AppModalSheetScaffold` / `AppInlineCallout` / `ConnectionChannelBadge` |
+| **T-04** | SwiftUI 业务视图深色协调 | 更新 `ConnectionLauncherRow.swift`（含断开按钮）、`WorkspaceTabBar.swift`、`WorkspaceSidebarView.swift`、`WorkspaceToolbarView.swift`、`RowInspectorView.swift`、`WorkspaceSidebarHistoryRow.swift`、`WorkspaceSidebarQueriesRows.swift`、`TableBottomFooterView.swift`、`TableFooterButtonComponents.swift`、`TableChangePreviewDrawer.swift`、`TableChangePreviewSupport.swift`、`ConnectedWorkspaceView.swift`、`ConnectedQuickOpenSheet.swift`、`SqlTabWorkspaceView.swift`、`SqlTabWorkspaceView+Results.swift`、`ScriptRunReportView.swift`、`ImportWizardSheet+Review.swift`、`StateBannerView.swift` | 消除全部卡片与弹窗凹陷、修复橙底/强调色白字对比度、替换 `environmentDev` 误用、升级顶部安全横幅与脚本报告卡片表面、修复 CSV 预检预览表斑马纹、统一 `TableChangePreviewSupport` 语法配色与动态刷新 |
+| **T-05** | AppKit 控件与浮动面板外观刷新 | 更新 `DataGrid/GridTableViewViews.swift`、`DataGrid/GridTableViewCellEditing.swift`、`DataGrid/GridTableViewRepresentable.swift`、`SchemaDesigner/StructureGridRepresentable.swift`、`SchemaDesigner/IndexGridRepresentable.swift`、`SqlEditor/SqlEditorTextView.swift`、`SqlEditor/SqlEditorViewRepresentable.swift`、`SqlEditor/SqlLineNumberGutterView.swift`、`SqlEditor/ReadOnlySqlCodeView.swift`、`SqlEditor/SqlCompletionPopover.swift` | 补齐 `viewDidChangeEffectiveAppearance()` 响应与 `topDividerLayer` 动态刷新；`SqlCompletionPopover` 浮窗切 L3 高程表面与 `onAccentForeground`；全部数据/结构/索引/SQL 结果网格 `rowHeight` 与字号实时联动 `AppPreferencesStore` |
 | **T-06** | 自动化单测与四象限实机验收 | 新增 `Tests/TableRayAppTests/AppearanceAndSettingsTests.swift`；更新 `Localizable.xcstrings`；执行 `./scripts/check.sh` 与实机截图走查 | 全量单测 + SwiftLint（零 `no_raw_color_literals` / `no_direct_dock_icon_override` / `no_sensitive_menubar_interpolation` 违规）通过；完成第 7 节四象限视觉核验 |
 
 ---
@@ -377,5 +388,6 @@ public static func resolvedNSAppearanceName(
 | **工作区顶栏、侧栏与标签栏** | 环境胶囊在深/浅色均一眼分辨「符号 + 文字 + 色」；激活标签卡与侧栏激活分段明显抬升；对象树、收藏查询、历史卡片层级清晰 |
 | **数据网格（浏览 + 增删改冲突草稿）** | 列竖线清晰不刺眼；新增行绿色顶线与草稿增/改/删/冲突底色在深色下辨识度明确；动态切外观后所有可见单元格与聚焦边框立即重绘无残留 |
 | **表格底栏、SQL 预览抽屉与 DDL 气泡** | `Protected` 橙色主按钮文字清晰满足 WCAG AA 对比度；`数据/结构/索引` 激活胶囊独立于环境蓝；预览抽屉、DDL 气泡与 SQL 编辑器语法配色完全统一且即时重绘 |
-| **SQL 编辑器与高危横幅** | 行号沟槽与代码区边界清晰；`事务已中止`、`待核实项`、`连接已断开` 横幅在深色下显著区分于下方编辑器底布 |
-| **菜单栏与关闭/重启安全** | 最小化状态栏图标模板在明暗桌面壁纸下自动反色；重启恢复工作窗口仍严格遵守不自动重连 |
+| **SQL 编辑器、补全浮窗与脚本三段报告** | 行号沟槽与代码区边界清晰；`SqlCompletionPopover` 浮窗在深色下明显浮于编辑器之上且选中项可读；`ScriptRunReportView` 卡片与 `事务已中止` / `待核实项` / `连接已断开` 横幅显著区分于底布 |
+| **统一模态弹窗（新建表 / CSV 导入 / 导出 / 任务中心 / 连接编辑）** | `AppFormGroupCard` 在深色下清晰抬升不凹陷；`AppCodePreviewBox` 内嵌槽对比自然；CSV 预检预览表斑马纹与 `AppInlineCallout` 提示清晰可辨 |
+| **菜单栏与关闭/重启安全** | 最小化状态栏图标模板在明暗桌面壁纸下自动反色；开启“自动隐藏连接中心”后通过 `⌘⇧W`/断开按钮关闭最后一个工作窗口自动恢复连接中心；重启恢复工作窗口仍严格遵守不自动重连 |

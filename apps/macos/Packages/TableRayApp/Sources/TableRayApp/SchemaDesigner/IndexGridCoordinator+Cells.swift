@@ -54,7 +54,7 @@ extension IndexGridCoordinator {
             let weight: NSFont.Weight = idx.kind == .primary ? .semibold : .regular
             cell.setDisplayText(
                 idx.name,
-                font: NSFont.monospacedSystemFont(ofSize: 12, weight: weight),
+                font: NSFont.monospacedSystemFont(ofSize: parent.gridFontSize, weight: weight),
                 color: .labelColor,
                 alignment: .left,
                 strikethrough: isDropped
@@ -62,7 +62,7 @@ extension IndexGridCoordinator {
         case .columns:
             cell.setDisplayText(
                 formattedExistingKeyParts(idx),
-                font: SemanticTokens.gridCellNSFont(size: 12),
+                font: SemanticTokens.gridCellNSFont(size: parent.gridFontSize),
                 color: .labelColor,
                 alignment: .left,
                 strikethrough: isDropped
@@ -78,7 +78,7 @@ extension IndexGridCoordinator {
         idx: AppIndexSchemaSpec,
         isDropped: Bool
     ) {
-        let monoFont = SemanticTokens.gridCellNSFont(size: 12)
+        let monoFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
         switch column {
         case .kind:
             cell.setDisplayText(
@@ -153,7 +153,7 @@ extension IndexGridCoordinator {
         addIdx: AppDraftAddIndex,
         missingName: Bool
     ) {
-        let monoFont = SemanticTokens.gridCellNSFont(size: 12)
+        let monoFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
         switch column {
         case .rowNumber:
             cell.setDisplayText(
@@ -188,7 +188,7 @@ extension IndexGridCoordinator {
         column: IndexGridColumnId,
         addIdx: AppDraftAddIndex
     ) {
-        let monoFont = SemanticTokens.gridCellNSFont(size: 12)
+        let monoFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
         switch column {
         case .kind:
             cell.setDisplayText(

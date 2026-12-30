@@ -191,12 +191,12 @@ extension TableDdlPreviewPopoverView {
     var primaryApplyButton: some View {
         if let plan, plan.eligibility != .blockedByPolicy {
             let isHigh = plan.overallRisk == .high
-            let tint: Color = if plan.eligibility == .directLowRisk, !needsProtectedInput {
-                SemanticTokens.successAccent
+            let actionTone: TableFooterActionTone = if plan.eligibility == .directLowRisk, !needsProtectedInput {
+                .success
             } else if isHigh {
-                SemanticTokens.dangerAccent
+                .danger
             } else {
-                SemanticTokens.warningAccent
+                .warning
             }
             let title = (needsRiskCheck || needsProtectedInput)
                 ? "确认执行"
@@ -204,7 +204,7 @@ extension TableDdlPreviewPopoverView {
             TableFooterPrimaryActionButton(
                 title: title,
                 iconName: (needsRiskCheck || needsProtectedInput) ? "shield.lefthalf.filled" : "checkmark.circle.fill",
-                tint: tint,
+                tone: actionTone,
                 isBusy: state.isApplyingDdl,
                 busyTitle: "执行中…",
                 helpText: "在目标表原位执行上述结构变更"

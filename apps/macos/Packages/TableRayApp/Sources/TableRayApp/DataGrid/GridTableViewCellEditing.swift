@@ -28,10 +28,8 @@ extension TableRayGridCellView {
     }
 
     func setTopInsertSeparatorVisible(_ visible: Bool) {
-        topDividerLayer.isHidden = !visible
-        if visible {
-            topDividerLayer.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.40).cgColor
-        }
+        isTopInsertSeparatorVisible = visible
+        refreshHighlightAppearance()
     }
 
     func setFocusedCellHighlight(_ focused: Bool, isEmphasized: Bool? = nil) {
@@ -63,9 +61,17 @@ extension TableRayGridCellView {
 
     func refreshHighlightAppearance() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            applyTopInsertSeparator()
             applyBackgroundAndLeftAccent()
             applyFocusBorder()
             applyRowNumberHighlightIfNeeded()
+        }
+    }
+
+    private func applyTopInsertSeparator() {
+        topDividerLayer.isHidden = !isTopInsertSeparatorVisible
+        if isTopInsertSeparatorVisible {
+            topDividerLayer.backgroundColor = SemanticTokens.gridInsertDividerNSColor.cgColor
         }
     }
 
@@ -82,23 +88,23 @@ extension TableRayGridCellView {
                 layer?.backgroundColor = nil
             }
         case .added:
-            layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.08).cgColor
+            layer?.backgroundColor = SemanticTokens.gridDraftAddedNSColor.cgColor
         case .addedEdited:
-            layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.16).cgColor
+            layer?.backgroundColor = SemanticTokens.gridDraftAddedEditedNSColor.cgColor
         case .requiredMissing:
-            layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.18).cgColor
+            layer?.backgroundColor = SemanticTokens.gridDraftMissingNSColor.cgColor
         case .modified:
-            layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.14).cgColor
+            layer?.backgroundColor = SemanticTokens.gridDraftModifiedNSColor.cgColor
             if currentShowLeftAccent {
-                leftAccentLayer.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.70).cgColor
+                leftAccentLayer.backgroundColor = SemanticTokens.gridDraftModifiedAccentNSColor.cgColor
                 leftAccentLayer.isHidden = false
             }
         case .deleted:
-            layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.14).cgColor
+            layer?.backgroundColor = SemanticTokens.gridDraftDeletedNSColor.cgColor
         case .conflict:
-            layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.22).cgColor
+            layer?.backgroundColor = SemanticTokens.gridDraftConflictNSColor.cgColor
             if currentShowLeftAccent {
-                leftAccentLayer.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.85).cgColor
+                leftAccentLayer.backgroundColor = SemanticTokens.gridDraftConflictAccentNSColor.cgColor
                 leftAccentLayer.isHidden = false
             }
         }

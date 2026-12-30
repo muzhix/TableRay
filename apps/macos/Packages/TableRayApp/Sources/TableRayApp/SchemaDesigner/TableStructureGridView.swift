@@ -22,6 +22,8 @@ public struct TableStructureGridView: View {
     public let onAddColumn: () -> Void
     public let onEditTableProperties: () -> Void
 
+    @State private var preferences = AppRuntime.shared.preferences
+
     public var body: some View {
         VStack(spacing: 0) {
             if isFilterVisible {
@@ -60,6 +62,8 @@ public struct TableStructureGridView: View {
                 selectedRowIndex: state.selectedStructureRowIndex,
                 selectedColumnIndex: state.selectedStructureColumnIndex,
                 savedColumnWidths: state.columnWidths,
+                gridFontSize: preferences.gridFontSize,
+                rowHeight: preferences.gridRowDensity.rowHeight,
                 scrollToSelectionToken: scrollToken,
                 focusRestoreToken: focusToken,
                 onSelectCell: onSelectCell,

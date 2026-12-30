@@ -61,7 +61,7 @@ extension StructureGridCoordinator {
     ) {
         let alter = parent.draft.alterColumns.first { $0.originalName == col.name }
         let isDropped = parent.draft.dropColumns.contains(col.name)
-        let monoFont = SemanticTokens.gridCellNSFont(size: 12)
+        let monoFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
         let editable = parent.canEdit && !isDropped
         let foreignKey = parent.snapshot.foreignKey(forColumn: col.name)
 
@@ -113,7 +113,7 @@ extension StructureGridCoordinator {
         alter: AppDraftAlterColumn?,
         isDropped: Bool
     ) {
-        let monoFont = SemanticTokens.gridCellNSFont(size: 12)
+        let monoFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
         switch column {
         case .defaultValue:
             let effDefault = alter?.defaultValue ?? col.defaultValue
@@ -176,7 +176,7 @@ extension StructureGridCoordinator {
     ) {
         let addedOffset = parent.draft.addColumns.firstIndex(where: { $0.id == addCol.id }) ?? 0
         let missingName = addCol.name.trimmingCharacters(in: .whitespaces).isEmpty
-        let monoFont = SemanticTokens.gridCellNSFont(size: 12)
+        let monoFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
         switch column {
         case .rowNumber:
             cell.setDisplayText(
@@ -213,7 +213,7 @@ extension StructureGridCoordinator {
         column: StructureGridColumnId,
         addCol: AppDraftAddColumn
     ) {
-        let monoFont = SemanticTokens.gridCellNSFont(size: 12)
+        let monoFont = SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
         switch column {
         case .defaultValue:
             let isDim = addCol.defaultValue == .none || addCol.defaultValue == .null
@@ -256,7 +256,10 @@ extension StructureGridCoordinator {
     ) {
         let attr = NSMutableAttributedString(
             string: name,
-            attributes: [.font: SemanticTokens.gridCellNSFont(size: 12), .foregroundColor: NSColor.labelColor]
+            attributes: [
+                .font: SemanticTokens.gridCellNSFont(size: parent.gridFontSize),
+                .foregroundColor: NSColor.labelColor,
+            ]
         )
         if isPk {
             attr.append(NSAttributedString(

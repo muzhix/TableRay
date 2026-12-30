@@ -91,6 +91,30 @@ public struct ConnectedQuickOpenSheet: View {
                 subtitle: "快捷键 ⌘⇧0 · 打开或切换其他连接工作窗口",
                 symbol: "rectangle.stack"
             ),
+            .command(
+                id: "open-settings",
+                title: "打开设置…",
+                subtitle: "快捷键 ⌘, · 外观、菜单栏与网格偏好",
+                symbol: "gearshape"
+            ),
+            .command(
+                id: "appearance-system",
+                title: "外观：跟随系统",
+                subtitle: "自动适配 macOS 浅色与深色外观",
+                symbol: "circle.lefthalf.filled"
+            ),
+            .command(
+                id: "appearance-light",
+                title: "外观：切换为浅色",
+                subtitle: "应用内窗口即时切换为浅色风格",
+                symbol: "sun.max"
+            ),
+            .command(
+                id: "appearance-dark",
+                title: "外观：切换为深色",
+                subtitle: "应用内窗口即时切换为深色风格",
+                symbol: "moon"
+            ),
         ])
         if case let .table(tableTab) = controller.activeTab {
             items.append(
@@ -133,7 +157,7 @@ public struct ConnectedQuickOpenSheet: View {
                 HStack(spacing: SemanticTokens.spacingSM) {
                     Image(systemName: item.symbolName)
                         .font(.system(size: 12))
-                        .foregroundStyle(SemanticTokens.environmentDev)
+                        .foregroundStyle(SemanticTokens.interactiveAccent)
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: item.title)
@@ -198,6 +222,9 @@ public struct ConnectedQuickOpenSheet: View {
     }
 
     private func activateCommand(id: String) {
+        if activateAppearanceCommand(id: id) {
+            return
+        }
         switch id {
         case "create-table": controller.openCreateTableSheet()
         case "import-csv":
@@ -211,5 +238,21 @@ public struct ConnectedQuickOpenSheet: View {
         case "conn-center": onShowConnectionCenter()
         default: break
         }
+    }
+
+    private func activateAppearanceCommand(id: String) -> Bool {
+        switch id {
+        case "open-settings":
+            AppRuntime.shared.openSettingsWindow()
+        case "appearance-system":
+            AppRuntime.shared.preferences.appearanceMode = .system
+        case "appearance-light":
+            AppRuntime.shared.preferences.appearanceMode = .light
+        case "appearance-dark":
+            AppRuntime.shared.preferences.appearanceMode = .dark
+        default:
+            return false
+        }
+        return true
     }
 }

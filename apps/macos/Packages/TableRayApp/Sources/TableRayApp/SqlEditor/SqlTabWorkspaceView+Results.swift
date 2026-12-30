@@ -33,7 +33,7 @@ extension SqlTabWorkspaceView {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(SemanticTokens.controlBackground, in: Capsule())
+            .background(SemanticTokens.neutralChipSurface, in: Capsule())
         }
     }
 
@@ -51,8 +51,10 @@ extension SqlTabWorkspaceView {
             }
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
-            .background(SemanticTokens.controlBackground)
-            Divider()
+            .background(SemanticTokens.bannerDangerSurface)
+            Rectangle()
+                .fill(SemanticTokens.bannerDangerBorder)
+                .frame(height: 0.75)
         } else if state.disconnectedTransactionLost {
             HStack(spacing: SemanticTokens.spacingSM) {
                 Image(systemName: "bolt.slash.fill").foregroundStyle(SemanticTokens.dangerAccent)
@@ -61,8 +63,10 @@ extension SqlTabWorkspaceView {
             }
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
-            .background(SemanticTokens.controlBackground)
-            Divider()
+            .background(SemanticTokens.bannerDangerSurface)
+            Rectangle()
+                .fill(SemanticTokens.bannerDangerBorder)
+                .frame(height: 0.75)
         }
     }
 
@@ -148,9 +152,9 @@ extension SqlTabWorkspaceView {
                         .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
                         .padding(.horizontal, 8)
                         .frame(height: 20)
-                        .foregroundStyle(isSelected ? Color.white : SemanticTokens.secondaryText)
+                        .foregroundStyle(isSelected ? SemanticTokens.onAccentForeground : SemanticTokens.secondaryText)
                         .background(
-                            isSelected ? SemanticTokens.environmentDev : SemanticTokens.controlBackground,
+                            isSelected ? SemanticTokens.interactiveAccent : SemanticTokens.controlSurface,
                             in: RoundedRectangle(cornerRadius: 4)
                         )
                 }
@@ -207,7 +211,7 @@ extension SqlTabWorkspaceView {
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 6)
-        .background(SemanticTokens.controlBackground)
+        .background(SemanticTokens.bannerDangerSurface)
     }
 
     @ViewBuilder
@@ -237,6 +241,8 @@ extension SqlTabWorkspaceView {
                     selectedColumnIndex: state.selectedResultColumnIndex,
                     focusRestoreToken: 0,
                     showRowNumbers: true,
+                    gridFontSize: preferences.gridFontSize,
+                    rowHeight: preferences.gridRowDensity.rowHeight,
                     onSelectCell: { row, col in
                         controller.tabRegistry.updateSqlTab(id: tabId) {
                             $0.selectedResultRowIndex = row

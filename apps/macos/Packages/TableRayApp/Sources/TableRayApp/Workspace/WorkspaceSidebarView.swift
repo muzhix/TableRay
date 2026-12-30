@@ -159,7 +159,7 @@ public struct WorkspaceSidebarView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(
                         controller.showOnlyTablesInSidebar
-                            ? SemanticTokens.environmentDev
+                            ? SemanticTokens.interactiveAccent
                             : SemanticTokens.secondaryText
                     )
                     .frame(width: 22, height: 22)
@@ -308,11 +308,11 @@ private struct SidebarSegmentButton: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
                         .strokeBorder(
-                            isSelected ? SemanticTokens.separator.opacity(0.55) : Color.clear,
+                            isSelected ? SemanticTokens.borderSubtle : Color.clear,
                             lineWidth: 0.5
                         )
                 )
-                .shadow(color: isSelected ? Color.black.opacity(0.05) : .clear, radius: 1, y: 0.5)
+                .shadow(color: isSelected ? SemanticTokens.elevatedShadowColor : .clear, radius: 1, y: 0.5)
                 .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
@@ -321,7 +321,7 @@ private struct SidebarSegmentButton: View {
     }
 
     private var backgroundFill: Color {
-        if isSelected { return SemanticTokens.textBackground }
+        if isSelected { return SemanticTokens.elevatedCardSurface }
         return isHovering ? SemanticTokens.subtleSurface : Color.clear
     }
 }

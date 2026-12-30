@@ -177,15 +177,17 @@ struct HistoryCardRowView: View {
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            isExpanded || isHovering ? SemanticTokens.textBackground : SemanticTokens.textBackground.opacity(0.85),
+            isExpanded || isHovering
+                ? SemanticTokens.elevatedCardHoverSurface
+                : SemanticTokens.elevatedCardSurface,
             in: RoundedRectangle(cornerRadius: 6)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(
                     isUnknownDisconnect
-                        ? SemanticTokens.warningAccent.opacity(0.75)
-                        : SemanticTokens.separator.opacity(isExpanded ? 0.8 : 0.5),
+                        ? SemanticTokens.bannerWarningBorder
+                        : (isExpanded ? SemanticTokens.borderDefault : SemanticTokens.borderSubtle),
                     lineWidth: isUnknownDisconnect ? 1.0 : 0.5
                 )
         )

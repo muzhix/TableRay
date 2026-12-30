@@ -65,7 +65,7 @@ struct ConnectionLauncherRow: View {
             .foregroundStyle(envColor)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(envColor.opacity(0.12), in: Capsule())
+            .background(SemanticTokens.environmentTintFill(for: profile.environmentTag.tone), in: Capsule())
 
             if profile.safetyProfile != .standard {
                 HStack(spacing: 3) {
@@ -81,7 +81,7 @@ struct ConnectionLauncherRow: View {
                 )
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(SemanticTokens.subtleSurface, in: Capsule())
+                .background(SemanticTokens.neutralChipSurface, in: Capsule())
             }
 
             if isOpenInWorkspace {
@@ -95,7 +95,7 @@ struct ConnectionLauncherRow: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(SemanticTokens.successAccent.opacity(0.12), in: Capsule())
+                .background(SemanticTokens.semanticChipFill(.systemGreen), in: Capsule())
             } else if let probeStatus {
                 probeBadgeIfNeeded(probeStatus)
             }
@@ -172,16 +172,17 @@ struct ConnectionLauncherRow: View {
                     .foregroundStyle(SemanticTokens.successAccent)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
-                    .background(SemanticTokens.successAccent.opacity(0.10), in: Capsule())
+                    .background(SemanticTokens.semanticChipFill(.systemGreen), in: Capsule())
             }
         case let .failed(kind, summary):
+            let nsColor: NSColor = (kind == .permission) ? .systemOrange : .systemRed
             let color = (kind == .permission) ? SemanticTokens.warningAccent : SemanticTokens.dangerAccent
             Text(kind?.rawValue ?? "校验失败")
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(color)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1.5)
-                .background(color.opacity(0.10), in: Capsule())
+                .background(SemanticTokens.semanticChipFill(nsColor), in: Capsule())
                 .help(summary)
         case .testing:
             Text("校验中…")
@@ -192,22 +193,22 @@ struct ConnectionLauncherRow: View {
 
     private var cardBackground: Color {
         if isSelected {
-            return Color.accentColor.opacity(0.08)
+            return SemanticTokens.selectionTintFill
         }
         if isHovering {
-            return SemanticTokens.subtleSurface
+            return SemanticTokens.elevatedCardHoverSurface
         }
-        return SemanticTokens.textBackground
+        return SemanticTokens.elevatedCardSurface
     }
 
     private var cardBorderColor: Color {
         if isSelected {
-            return Color.accentColor.opacity(0.62)
+            return SemanticTokens.selectionTintBorder
         }
         if isHovering {
-            return SemanticTokens.separator.opacity(0.85)
+            return SemanticTokens.borderDefault
         }
-        return SemanticTokens.separator.opacity(0.45)
+        return SemanticTokens.borderSubtle
     }
 }
 
@@ -224,16 +225,16 @@ private extension ConnectionLauncherRow {
                         .frame(width: 30, height: 28)
                         .background(
                             isHoveringDisconnect
-                                ? SemanticTokens.dangerAccent.opacity(0.10)
-                                : SemanticTokens.controlBackground,
+                                ? SemanticTokens.footerActionTintFill(.systemRed)
+                                : SemanticTokens.controlSurface,
                             in: RoundedRectangle(cornerRadius: 7)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7)
                                 .strokeBorder(
                                     isHoveringDisconnect
-                                        ? SemanticTokens.dangerAccent.opacity(0.45)
-                                        : SemanticTokens.separator.opacity(0.65),
+                                        ? SemanticTokens.footerActionTintBorder(.systemRed)
+                                        : SemanticTokens.borderSubtle,
                                     lineWidth: 0.75
                                 )
                         )
@@ -249,10 +250,10 @@ private extension ConnectionLauncherRow {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(SemanticTokens.secondaryText)
                     .frame(width: 30, height: 28)
-                    .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 7))
+                    .background(SemanticTokens.controlSurface, in: RoundedRectangle(cornerRadius: 7))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7)
-                            .strokeBorder(SemanticTokens.separator.opacity(0.65), lineWidth: 0.75)
+                            .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
                     )
             }
             .buttonStyle(.plain)
@@ -266,17 +267,19 @@ private extension ConnectionLauncherRow {
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 10.5, weight: .semibold))
                 }
-                .foregroundStyle(isSelected || isHovering ? Color.white : SemanticTokens.primaryText)
+                .foregroundStyle(
+                    isSelected || isHovering ? SemanticTokens.onAccentForeground : SemanticTokens.primaryText
+                )
                 .padding(.horizontal, 11)
                 .frame(height: 28)
                 .background(
-                    isSelected || isHovering ? Color.accentColor : SemanticTokens.controlBackground,
+                    isSelected || isHovering ? SemanticTokens.interactiveAccent : SemanticTokens.controlSurface,
                     in: RoundedRectangle(cornerRadius: 7)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7)
                         .strokeBorder(
-                            isSelected || isHovering ? Color.clear : SemanticTokens.separator.opacity(0.65),
+                            isSelected || isHovering ? Color.clear : SemanticTokens.borderSubtle,
                             lineWidth: 0.75
                         )
                 )

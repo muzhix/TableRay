@@ -62,14 +62,18 @@ public enum AppChannelPosture: Equatable, Sendable {
         }
     }
 
-    public var color: Color {
+    public var nsColor: NSColor {
         switch self {
-        case .verifiedTls: SemanticTokens.secondaryText
-        case .unverifiedTls: SemanticTokens.warningAccent
-        case .sshEncryptedInnerPlaintext: SemanticTokens.environmentTest
-        case .remotePlaintext: SemanticTokens.dangerAccent
-        case .localPlaintext: SemanticTokens.tertiaryText
+        case .verifiedTls: .secondaryLabelColor
+        case .unverifiedTls: .systemOrange
+        case .sshEncryptedInnerPlaintext: .systemTeal
+        case .remotePlaintext: .systemRed
+        case .localPlaintext: .tertiaryLabelColor
         }
+    }
+
+    public var color: Color {
+        Color(nsColor: nsColor)
     }
 
     public var isWarningOrInfoPill: Bool {
@@ -119,7 +123,7 @@ public struct ConnectionChannelBadge: View {
             .padding(.horizontal, pillStyle ? 7 : 0)
             .padding(.vertical, pillStyle ? 3 : 0)
             .background(
-                pillStyle ? posture.color.opacity(0.14) : Color.clear,
+                pillStyle ? SemanticTokens.semanticChipFill(posture.nsColor) : Color.clear,
                 in: Capsule()
             )
             .help(posture.label ?? "")
@@ -149,7 +153,7 @@ public struct AppModalSheetScaffold<
         title: String,
         subtitle: String? = nil,
         systemImage: String,
-        iconColor: Color = SemanticTokens.environmentDev,
+        iconColor: Color = SemanticTokens.interactiveAccent,
         @ViewBuilder headerTrailing: @escaping () -> HeaderTrailing = { EmptyView() },
         @ViewBuilder content: @escaping () -> BodyContent,
         @ViewBuilder footerLeading: @escaping () -> FooterLeading = { EmptyView() },
@@ -265,10 +269,10 @@ public struct AppFormGroupCard<Trailing: View, Content: View>: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 10))
+            .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 10))
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(SemanticTokens.separator.opacity(0.6), lineWidth: 0.75)
+                    .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
             )
         }
     }
@@ -343,10 +347,14 @@ public struct AppInlineCallout: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+        .background(SemanticTokens.bannerSurface(nsColor), in: RoundedRectangle(cornerRadius: 7))
         .overlay(
             RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(color.opacity(0.28), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.bannerBorder(nsColor), lineWidth: 0.75)
         )
+    }
+
+    private var nsColor: NSColor {
+        NSColor(color)
     }
 }

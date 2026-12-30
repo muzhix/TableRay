@@ -10,6 +10,10 @@ public enum MenuBarStatusState: String, Sendable, CaseIterable {
 
 /// Exclusive `Bundle.main` asset loader for `icon/TableRayUI.xcassets` with safe SF Symbol fallback.
 public enum AppAssets {
+    public static func hasBundledArtwork(bundle: Bundle = .main) -> Bool {
+        bundle.image(forResource: NSImage.Name("TableRayArtwork")) != nil
+    }
+
     public static func artworkImage(bundle: Bundle = .main) -> NSImage {
         if let image = bundle.image(forResource: NSImage.Name("TableRayArtwork")) {
             return image
@@ -53,5 +57,37 @@ public enum AppAssets {
         image.isTemplate = true
         image.accessibilityDescription = accessibilityLabel
         return image
+    }
+}
+
+/// Appearance-reactive SwiftUI brand artwork view that switches `TableRayArtwork`
+/// Light/Dark assets instantaneously when `colorScheme` or `NSApp.appearance` changes (`DESIGN.md §2.2`).
+public struct TableRayArtworkView: View {
+    public let size: CGFloat
+    public let bundle: Bundle
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(size: CGFloat, bundle: Bundle = .main) {
+        self.size = size
+        self.bundle = bundle
+    }
+
+    public var body: some View {
+        Group {
+            if AppAssets.hasBundledArtwork(bundle: bundle) {
+                Image("TableRayArtwork", bundle: bundle)
+                    .resizable()
+                    .scaledToFit()
+                    .id(colorScheme)
+            } else {
+                Image(systemName: "tablecells.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(SemanticTokens.primaryText)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel("TableRay 标志")
     }
 }

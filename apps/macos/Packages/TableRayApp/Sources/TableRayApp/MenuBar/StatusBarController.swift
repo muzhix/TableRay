@@ -77,6 +77,7 @@ public final class StatusBarController: NSObject {
     public static let shared = StatusBarController()
 
     public var onShowConnectionCenter: (() -> Void)?
+    public var onOpenSettings: (() -> Void)?
 
     private var statusItem: NSStatusItem?
     private var model = MenuBarVisibilityModel()
@@ -211,6 +212,14 @@ public final class StatusBarController: NSObject {
         }
 
         menu.addItem(.separator())
+        let settingsItem = NSMenuItem(
+            title: "设置…",
+            action: #selector(openSettingsFromMenu),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
         let quitItem = NSMenuItem(
             title: "退出 TableRay",
             action: #selector(NSApplication.terminate(_:)),
@@ -230,6 +239,10 @@ public final class StatusBarController: NSObject {
 
     @objc private func showConnectionCenter() {
         onShowConnectionCenter?()
+    }
+
+    @objc private func openSettingsFromMenu() {
+        onOpenSettings?()
     }
 
     @objc private func restoreWorkspaceWindowAtIndex(_ sender: NSMenuItem) {

@@ -7,8 +7,13 @@ public struct SqlTabWorkspaceView: View {
     @Bindable public var controller: ConnectedWorkspaceController
     public let tabId: String
 
-    @State var fontSize: CGFloat = 13
+    @State var fontSizeOverride: CGFloat?
     @State var jumpCounter: UInt64 = 0
+    @State var preferences = AppRuntime.shared.preferences
+
+    var effectiveFontSize: CGFloat {
+        fontSizeOverride ?? preferences.sqlDefaultFontSize
+    }
 
     public init(controller: ConnectedWorkspaceController, tabId: String) {
         self.controller = controller
@@ -92,8 +97,23 @@ public struct SqlTabWorkspaceView: View {
 
     private var fontSizeMenu: some View {
         Menu {
-            ForEach([11, 12, 13, 14, 16], id: \.self) { size in
-                Button("字号 \(String(size)) pt") { fontSize = CGFloat(size) }
+            ForEach(AppPreferenceDefaults.allowedSqlFontSizes, id: \.self) { size in
+                Button {
+                    fontSizeOverride = size
+                } label: {
+                    HStack {
+                        Text("字号 \(Int(size)) pt")
+                        if effectiveFontSize == size {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+            if fontSizeOverride != nil {
+                Divider()
+                Button("跟随默认设置（\(Int(preferences.sqlDefaultFontSize)) pt）") {
+                    fontSizeOverride = nil
+                }
             }
         } label: {
             Image(systemName: "slider.horizontal.3")
@@ -191,7 +211,7 @@ public struct SqlTabWorkspaceView: View {
             text: binding,
             tabId: tabId,
             dialect: controller.profile.dialect,
-            fontSize: fontSize,
+            fontSize: effectiveFontSize,
             jumpTarget: state.jumpTarget,
             completionMetadataProvider: { controller.completionMetadata() },
             onSelectionChange: { range in

@@ -9,6 +9,7 @@ struct TableRayShellApp: App {
 
     init() {
         TableRayShellAppDelegate.recordLaunchStart()
+        TableRayBootstrap.applyEarlyAppearance()
     }
 
     var body: some Scene {

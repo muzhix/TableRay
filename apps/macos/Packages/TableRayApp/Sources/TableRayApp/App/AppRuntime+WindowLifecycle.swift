@@ -67,6 +67,7 @@ public extension AppRuntime {
         entry.closeDelegate = nil
         entry.controller.markClosing()
         refreshGlobalStatusBarActivity()
+        restoreConnectionCenterIfAutoHidden()
         Task { @MainActor in
             await self.teardownWorkspaceSafely(entry.controller)
         }

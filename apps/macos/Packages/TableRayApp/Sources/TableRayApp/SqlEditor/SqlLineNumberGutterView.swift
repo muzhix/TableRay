@@ -85,6 +85,11 @@ final class SqlLineNumberGutterView: NSView {
         let contentStorage: NSTextContentStorage
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let fillRect = dirtyRect.intersection(bounds)
         guard !fillRect.isEmpty else { return }
@@ -93,7 +98,7 @@ final class SqlLineNumberGutterView: NSView {
         fillRect.fill()
         SemanticTokens.sqlGutterBackgroundNSColor.setFill()
         fillRect.fill()
-        NSColor.separatorColor.withAlphaComponent(0.35).setFill()
+        SemanticTokens.gridLineNSColor.setFill()
         NSRect(x: bounds.maxX - 0.5, y: fillRect.minY, width: 0.5, height: fillRect.height).fill()
 
         guard let textView, let scrollView,

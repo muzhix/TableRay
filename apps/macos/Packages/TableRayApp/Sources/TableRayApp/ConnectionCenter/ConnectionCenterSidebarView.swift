@@ -7,6 +7,7 @@ struct ConnectionCenterSidebarView: View {
     let recentProfileCount: Int
     let groupNames: [String]
     @Binding var selectedScope: ConnectionHubFilter
+    let onOpenSettings: () -> Void
     let onImportProfiles: () -> Void
     let onExportProfiles: () -> Void
 
@@ -62,10 +63,7 @@ struct ConnectionCenterSidebarView: View {
 
     private var brandHeader: some View {
         HStack(spacing: 8) {
-            Image(nsImage: AppAssets.artworkImage())
-                .resizable()
-                .scaledToFit()
-                .frame(width: 18, height: 18)
+            TableRayArtworkView(size: 18)
             Text("TableRay")
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(SemanticTokens.primaryText)
@@ -127,6 +125,11 @@ struct ConnectionCenterSidebarView: View {
 
     private var bottomIconBar: some View {
         HStack(spacing: 4) {
+            iconOnlyToolButton(symbol: "gearshape", help: "设置… (⌘,)", action: onOpenSettings)
+            Divider()
+                .frame(height: 14)
+                .opacity(0.6)
+                .padding(.horizontal, 2)
             iconOnlyToolButton(symbol: "square.and.arrow.down", help: "导入无密码连接清单", action: onImportProfiles)
             iconOnlyToolButton(symbol: "square.and.arrow.up", help: "导出无密码连接清单", action: onExportProfiles)
             Spacer(minLength: 0)
@@ -142,12 +145,12 @@ struct ConnectionCenterSidebarView: View {
                     .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+                    .background(SemanticTokens.floatingOverlaySurface, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(SemanticTokens.separator.opacity(0.8), lineWidth: 0.75)
+                            .strokeBorder(SemanticTokens.borderDefault, lineWidth: 0.75)
                     )
-                    .shadow(color: Color.black.opacity(0.12), radius: 4, y: 2)
+                    .shadow(color: SemanticTokens.floatingShadowColor, radius: 5, y: 2)
                     .padding(.leading, 10)
                     .offset(y: -30)
                     .allowsHitTesting(false)

@@ -133,7 +133,7 @@ private struct WorkspaceTabCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(
-                    isActive ? SemanticTokens.separator.opacity(0.7) : Color.clear,
+                    isActive ? SemanticTokens.borderSubtle : Color.clear,
                     lineWidth: 0.5
                 )
         )
@@ -159,8 +159,8 @@ private struct WorkspaceTabCard: View {
     private var cardBackground: some View {
         if isActive {
             RoundedRectangle(cornerRadius: 6)
-                .fill(SemanticTokens.textBackground)
-                .shadow(color: Color.black.opacity(0.05), radius: 1, y: 0.5)
+                .fill(SemanticTokens.elevatedCardSurface)
+                .shadow(color: SemanticTokens.elevatedShadowColor, radius: 1, y: 0.5)
         } else if isHovering {
             RoundedRectangle(cornerRadius: 6)
                 .fill(SemanticTokens.subtleSurface)
@@ -173,7 +173,7 @@ private struct WorkspaceTabCard: View {
         if !isActive {
             return SemanticTokens.tertiaryText
         }
-        return tab.isTableTab ? SemanticTokens.environmentDev : SemanticTokens.environmentTest
+        return tab.isTableTab ? SemanticTokens.interactiveAccent : SemanticTokens.environmentTest
     }
 
     @ViewBuilder
@@ -208,7 +208,7 @@ private struct WorkspaceTabCard: View {
             return SemanticTokens.warningAccent
         }
         if state.isDirty {
-            return SemanticTokens.environmentDev
+            return SemanticTokens.interactiveAccent
         }
         return nil
     }

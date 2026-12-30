@@ -180,10 +180,10 @@ public struct GenericRowInspectorView: View {
             fieldBody(column: column, resolvedValue: resolvedValue, isLoading: isLoading)
         }
         .padding(8)
-        .background(SemanticTokens.textBackground, in: RoundedRectangle(cornerRadius: 6))
+        .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 6))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(SemanticTokens.separator.opacity(0.55), lineWidth: 0.5)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.5)
         )
     }
 

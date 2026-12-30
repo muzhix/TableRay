@@ -46,7 +46,8 @@ public struct ConnectionCenterView: View {
             if profiles.isEmpty {
                 WelcomeView(
                     onCreateConnection: beginNewDraft,
-                    onImportSanitizedProfiles: importSanitizedProfiles
+                    onImportSanitizedProfiles: importSanitizedProfiles,
+                    onOpenSettings: { runtime.openSettingsWindow() }
                 )
             } else {
                 launcherSplitView
@@ -148,6 +149,7 @@ private extension ConnectionCenterView {
                 recentProfileCount: recentProfileCount,
                 groupNames: allGroupNames,
                 selectedScope: $selectedScope,
+                onOpenSettings: { runtime.openSettingsWindow() },
                 onImportProfiles: importSanitizedProfiles,
                 onExportProfiles: exportSanitizedProfiles
             )

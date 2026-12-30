@@ -19,6 +19,7 @@
 ## 全局硬护栏
 
 - **品牌与身份**：品牌固定写 `TableRay`；一切展示、草稿、比较与提交计划必须绑定完整 `ObjectIdentity`（含 PostgreSQL 可选 `schema`），凭 `config_revision` / `snapshot_revision` 校验一致性。
+- **明暗外观与界面一致性**：后续所有新增或修改的界面（窗口、模态弹窗、浮窗/Popover、侧栏、网格、编辑器与 AppKit 自绘视图）必须原生支持「跟随系统 / 浅色 / 深色 / 提高对比度」实时切换，严格遵守 [DESIGN.md](DESIGN.md) §2.2 与 §3.1 的四层表面高程、分级语义透明度、`interactiveAccent` 解耦、WCAG AA 对比度与 AppKit 外观重绘红线，严禁只按浅色外观设计。
 - **数据保真与写入安全**：写入语句与并发复核只基于原始 `TypedValue`，绝不由格式化显示文本反推；图形修改先本地暂存再经带环境名的显式提交，`⌘S` 仅保存本地文件或草稿；未知提交进入持久化 `VerificationItem`，绝不自动重放。
 - **测试数据隔离**：所有开发、测试与基准仅使用 `fixtures/` 合成数据及本机 Docker 临时容器（`mysql:8.4.4` / `postgres:17.2`），严禁访问个人数据库、读取个人 Keychain，也严禁将真实凭据、真实截图或 `.gitignore` 中的 `TableRay-Light-Dark/` 原包纳入代码或提交。
 - **诚实交付**：每次聚焦单张开发卡或单个技术尖刺；交付前运行 `./scripts/check.sh`（涉及数据库时加跑 `./scripts/test-dbs.sh`），缺失实机/容器环境如实标为「未验证」，绝不伪造输出、跳过门禁或删除失败样本。

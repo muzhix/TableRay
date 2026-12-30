@@ -34,7 +34,7 @@ public struct StateBannerView: View {
             }
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
-            .background(SemanticTokens.warningAccent.opacity(0.14))
+            .background(SemanticTokens.bannerWarningSurface)
         case let .truncated(rowsRead):
             HStack(spacing: SemanticTokens.spacingSM) {
                 Image(systemName: "exclamationmark.circle.fill")
@@ -45,7 +45,7 @@ public struct StateBannerView: View {
             }
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
-            .background(SemanticTokens.warningAccent.opacity(0.12))
+            .background(SemanticTokens.bannerWarningSurface)
         case .empty:
             centeredPlaceholder(
                 symbol: "tray",

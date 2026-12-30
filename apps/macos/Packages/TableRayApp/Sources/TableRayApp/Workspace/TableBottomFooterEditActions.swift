@@ -90,7 +90,7 @@ struct TableBottomFooterEditActions: View {
     private var commitPrimaryButton: some View {
         if let onSubmitDraft {
             let isProtected = safetyProfile == .protected
-            let buttonTint = isProtected ? SemanticTokens.warningAccent : SemanticTokens.successAccent
+            let actionTone: TableFooterActionTone = isProtected ? .warning : .success
             let iconName = isProtected ? "shield.lefthalf.filled" : "checkmark.circle.fill"
             let labelText: String = if isProtected {
                 isCompact ? "审查提交" : "审查并提交"
@@ -101,7 +101,7 @@ struct TableBottomFooterEditActions: View {
             TableFooterPrimaryActionButton(
                 title: labelText,
                 iconName: iconName,
-                tint: buttonTint,
+                tone: actionTone,
                 isBusy: isApplying,
                 busyTitle: "提交中…",
                 helpText: isProtected

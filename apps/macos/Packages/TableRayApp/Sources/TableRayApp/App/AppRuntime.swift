@@ -59,6 +59,7 @@ public final class AppRuntime {
 
     public let channelEnv: ChannelEnvironment
     public let keychainStore: AppleKeychainStore
+    public let preferences: AppPreferencesStore
     public private(set) var engineClient: EngineClient?
     public private(set) var initError: String?
     public private(set) var openWorkspaces: [UUID: ActiveWorkspaceEntry] = [:]
@@ -69,14 +70,27 @@ public final class AppRuntime {
     public var openConnectionCenterHandler: (() -> Void)?
     @ObservationIgnored
     public var openWorkspaceWindowHandler: ((WorkspaceWindowLaunchPayload) -> Void)?
+    @ObservationIgnored
+    public var openSettingsHandler: (() -> Void)?
+    @ObservationIgnored
+    var hidConnectionCenterAutomatically = false
 
     private let recentStorageKey: String
 
-    public init(channelEnv: ChannelEnvironment = .current()) {
+    public init(
+        channelEnv: ChannelEnvironment = .current(),
+        userDefaults: UserDefaults = .standard,
+        applyPreferenceSideEffects: Bool = true
+    ) {
         self.channelEnv = channelEnv
         keychainStore = AppleKeychainStore(channelEnvironment: channelEnv)
+        preferences = AppPreferencesStore(
+            channelEnv: channelEnv,
+            userDefaults: userDefaults,
+            applySideEffects: applyPreferenceSideEffects
+        )
         recentStorageKey = "\(channelEnv.bundleIdentifier).recentConnectionIds"
-        recentConnectionIds = UserDefaults.standard.stringArray(forKey: recentStorageKey) ?? []
+        recentConnectionIds = userDefaults.stringArray(forKey: recentStorageKey) ?? []
         bootstrapEngineIfNeeded()
     }
 
@@ -107,6 +121,7 @@ public final class AppRuntime {
         let existing = openWorkspaces.values.first { $0.connectionId == profile.connectionId }
         if !forceNewWindow, let existing {
             focusWindow(existing.window)
+            hideConnectionCenterIfAutoHideEnabled()
             return .focusedExisting(existing.windowInstanceId)
         }
 
@@ -129,6 +144,7 @@ public final class AppRuntime {
             connectionId: profile.connectionId
         )
         openWorkspaceWindowHandler?(payload)
+        hideConnectionCenterIfAutoHideEnabled()
         return .openedNew(instanceId)
     }
 
@@ -206,11 +222,9 @@ public final class AppRuntime {
     }
 
     public func showConnectionCenter() {
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        if let existingHub = NSApplication.shared.windows.first(where: { win in
-            let id = win.identifier?.rawValue ?? ""
-            return id.contains(TableRaySceneID.connectionCenter)
-        }) {
+        hidConnectionCenterAutomatically = false
+        NSApp?.activate(ignoringOtherApps: true)
+        if let existingHub = connectionCenterWindow() {
             if existingHub.isMiniaturized {
                 existingHub.deminiaturize(nil)
             }
@@ -218,6 +232,35 @@ public final class AppRuntime {
             return
         }
         openConnectionCenterHandler?()
+    }
+
+    public func openSettingsWindow() {
+        NSApp?.activate(ignoringOtherApps: true)
+        if let openSettingsHandler {
+            openSettingsHandler()
+            return
+        }
+        NSApp?.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+    }
+
+    func hideConnectionCenterIfAutoHideEnabled() {
+        guard preferences.hideConnectionCenterOnWorkspaceOpen, let existingHub = connectionCenterWindow(),
+              existingHub.isVisible else { return }
+        hidConnectionCenterAutomatically = true
+        existingHub.orderOut(nil)
+    }
+
+    func restoreConnectionCenterIfAutoHidden() {
+        guard hidConnectionCenterAutomatically, openWorkspaces.isEmpty else { return }
+        hidConnectionCenterAutomatically = false
+        showConnectionCenter()
+    }
+
+    private func connectionCenterWindow() -> NSWindow? {
+        NSApp?.windows.first { win in
+            let id = win.identifier?.rawValue ?? ""
+            return id.contains(TableRaySceneID.connectionCenter)
+        }
     }
 
     /// Builds the native macOS Dock right-click menu exposing active workspace windows and "显示连接中心".

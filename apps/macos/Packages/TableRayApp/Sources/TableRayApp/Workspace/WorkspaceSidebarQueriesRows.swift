@@ -136,7 +136,7 @@ struct SavedQueryRowView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(
-                        isActive ? SemanticTokens.separator.opacity(0.55) : Color.clear,
+                        isActive ? SemanticTokens.borderSubtle : Color.clear,
                         lineWidth: 0.5
                     )
             )
@@ -158,7 +158,7 @@ struct SavedQueryRowView: View {
     }
 
     private var rowBackground: Color {
-        if isActive { return SemanticTokens.textBackground }
+        if isActive { return SemanticTokens.elevatedCardSurface }
         return isHovering ? SemanticTokens.subtleSurface : Color.clear
     }
 }
@@ -195,7 +195,7 @@ struct OpenSqlTabRowView: View {
                                 .lineLimit(1)
                             if sqlTab.isDirty {
                                 Circle()
-                                    .fill(SemanticTokens.environmentDev)
+                                    .fill(SemanticTokens.interactiveAccent)
                                     .frame(width: 5, height: 5)
                             }
                         }
@@ -219,7 +219,7 @@ struct OpenSqlTabRowView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(
-                    isSelected ? SemanticTokens.separator.opacity(0.55) : Color.clear,
+                    isSelected ? SemanticTokens.borderSubtle : Color.clear,
                     lineWidth: 0.5
                 )
         )
@@ -259,7 +259,7 @@ struct OpenSqlTabRowView: View {
     }
 
     private var rowBackground: Color {
-        if isSelected { return SemanticTokens.textBackground }
+        if isSelected { return SemanticTokens.elevatedCardSurface }
         return isHovering ? SemanticTokens.subtleSurface : Color.clear
     }
 }

@@ -22,8 +22,12 @@ struct TableFooterAddButton: View {
             .frame(height: 20)
             .foregroundStyle(SemanticTokens.successAccent)
             .background(
-                SemanticTokens.successAccent.opacity(0.11),
+                SemanticTokens.footerActionTintFill(.systemGreen),
                 in: RoundedRectangle(cornerRadius: 4)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(SemanticTokens.footerActionTintBorder(.systemGreen), lineWidth: 0.5)
             )
         }
         .buttonStyle(.plain)
@@ -43,8 +47,15 @@ struct TableFooterDeleteButton: View {
                 .frame(width: 22, height: 20)
                 .foregroundStyle(isEnabled ? SemanticTokens.dangerAccent : SemanticTokens.tertiaryText)
                 .background(
-                    isEnabled ? SemanticTokens.dangerAccent.opacity(0.10) : Color.clear,
+                    isEnabled ? SemanticTokens.footerActionTintFill(.systemRed) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 4)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .strokeBorder(
+                            isEnabled ? SemanticTokens.footerActionTintBorder(.systemRed) : Color.clear,
+                            lineWidth: 0.5
+                        )
                 )
         }
         .buttonStyle(.plain)
@@ -109,8 +120,12 @@ struct TableFooterDiscardButton: View {
             .frame(height: 20)
             .foregroundStyle(SemanticTokens.dangerAccent)
             .background(
-                SemanticTokens.dangerAccent.opacity(0.08),
+                SemanticTokens.footerActionTintFill(.systemRed),
                 in: RoundedRectangle(cornerRadius: 4)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(SemanticTokens.footerActionTintBorder(.systemRed), lineWidth: 0.5)
             )
         }
         .buttonStyle(.plain)
@@ -163,10 +178,19 @@ struct TableFooterPreviewButton: View {
             }
             .padding(.horizontal, 7)
             .frame(height: 20)
-            .foregroundStyle(isOpen ? Color.white : SemanticTokens.environmentDev)
+            .foregroundStyle(isOpen ? SemanticTokens.onAccentForeground : SemanticTokens.interactiveAccent)
             .background(
-                isOpen ? SemanticTokens.environmentDev : SemanticTokens.environmentDev.opacity(0.12),
+                isOpen
+                    ? SemanticTokens.interactiveAccent
+                    : SemanticTokens.footerActionTintFill(.controlAccentColor),
                 in: RoundedRectangle(cornerRadius: 4)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(
+                        isOpen ? Color.clear : SemanticTokens.footerActionTintBorder(.controlAccentColor),
+                        lineWidth: 0.5
+                    )
             )
         }
         .buttonStyle(.plain)
@@ -174,10 +198,32 @@ struct TableFooterPreviewButton: View {
     }
 }
 
+enum TableFooterActionTone {
+    case success
+    case warning
+    case danger
+
+    var background: Color {
+        switch self {
+        case .success: SemanticTokens.solidSuccessBackground
+        case .warning: SemanticTokens.solidWarningBackground
+        case .danger: SemanticTokens.solidDangerBackground
+        }
+    }
+
+    var foreground: Color {
+        switch self {
+        case .success: SemanticTokens.solidSuccessForeground
+        case .warning: SemanticTokens.solidWarningForeground
+        case .danger: SemanticTokens.solidDangerForeground
+        }
+    }
+}
+
 struct TableFooterPrimaryActionButton: View {
     let title: String
     let iconName: String
-    let tint: Color
+    let tone: TableFooterActionTone
     let isBusy: Bool
     let busyTitle: String
     let helpText: String
@@ -202,8 +248,8 @@ struct TableFooterPrimaryActionButton: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 21)
-            .foregroundStyle(Color.white)
-            .background(tint, in: RoundedRectangle(cornerRadius: 4))
+            .foregroundStyle(tone.foreground)
+            .background(tone.background, in: RoundedRectangle(cornerRadius: 4))
         }
         .buttonStyle(.plain)
         .disabled(isBusy)

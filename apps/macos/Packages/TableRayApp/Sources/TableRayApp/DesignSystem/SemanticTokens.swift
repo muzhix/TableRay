@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Centralized macOS semantic color, layout, and dual-track typography tokens (DESIGN.md §3).
+/// Centralized macOS semantic color, four-tier elevation, appearance-calibrated tint curves,
+/// layout, and dual-track typography tokens (`DESIGN.md §3.1–§3.3`).
 public enum SemanticTokens {
     public static let spacingXS: CGFloat = 4
     public static let spacingSM: CGFloat = 8
@@ -15,7 +16,10 @@ public enum SemanticTokens {
     public static let defaultInspectorWidth: CGFloat = 320
     public static let bottomBarHeight: CGFloat = 30
 
+    // MARK: - Core Semantic Surfaces & Text
+
     public static let windowBackground = Color(nsColor: .windowBackgroundColor)
+    public static let canvasSurface = Color(nsColor: .textBackgroundColor)
     public static let sidebarBackground = Color(nsColor: .tertiarySystemFill)
     public static let chromeBarBackground = Color(nsColor: .tertiarySystemFill)
     public static let subtleSurface = Color(nsColor: .quaternarySystemFill)
@@ -27,139 +31,265 @@ public enum SemanticTokens {
     public static let tertiaryText = Color(nsColor: .tertiaryLabelColor)
     public static let quaternaryFill = Color(nsColor: .quaternaryLabelColor)
 
+    // MARK: - Four-Tier Elevation Surfaces (DESIGN.md §3.1.2)
+
+    /// L2 elevated card / active tab / active segment surface: crisp white in Light,
+    /// stepped-up luminance translucent gray in Dark (prevents sunken dark-hole cards).
+    public static let elevatedCardSurface = Color(
+        nsColor: dynamicNSColor(
+            light: .textBackgroundColor,
+            dark: NSColor(white: 1.0, alpha: 0.075),
+            highContrastLight: .textBackgroundColor,
+            highContrastDark: NSColor(white: 1.0, alpha: 0.11)
+        )
+    )
+
+    public static let elevatedCardHoverSurface = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(white: 0.0, alpha: 0.035),
+            dark: NSColor(white: 1.0, alpha: 0.11),
+            highContrastLight: NSColor(white: 0.0, alpha: 0.06),
+            highContrastDark: NSColor(white: 1.0, alpha: 0.15)
+        )
+    )
+
+    /// Compact button surface sitting inside L2 cards (Edit / Disconnect / Connect idle state).
+    public static let controlSurface = Color(
+        nsColor: dynamicNSColor(
+            light: .controlBackgroundColor,
+            dark: NSColor(white: 1.0, alpha: 0.085),
+            highContrastLight: .controlBackgroundColor,
+            highContrastDark: NSColor(white: 1.0, alpha: 0.13)
+        )
+    )
+
+    /// L3 opaque floating overlay surface (SQL completion panel, custom tooltips).
+    public static let floatingOverlaySurface = Color(
+        nsColor: dynamicNSColor(
+            light: .controlBackgroundColor,
+            dark: NSColor(srgbRed: 0.19, green: 0.19, blue: 0.20, alpha: 1.0),
+            highContrastLight: .controlBackgroundColor,
+            highContrastDark: NSColor(srgbRed: 0.22, green: 0.22, blue: 0.24, alpha: 1.0)
+        )
+    )
+
+    public static let borderSubtle = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(white: 0.0, alpha: 0.08),
+            dark: NSColor(white: 1.0, alpha: 0.12),
+            highContrastLight: NSColor(white: 0.0, alpha: 0.24),
+            highContrastDark: NSColor(white: 1.0, alpha: 0.28)
+        )
+    )
+
+    public static let borderDefault = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(white: 0.0, alpha: 0.12),
+            dark: NSColor(white: 1.0, alpha: 0.18),
+            highContrastLight: NSColor(white: 0.0, alpha: 0.34),
+            highContrastDark: NSColor(white: 1.0, alpha: 0.38)
+        )
+    )
+
+    public static let elevatedShadowColor = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(white: 0.0, alpha: 0.06),
+            dark: .clear,
+            highContrastLight: NSColor(white: 0.0, alpha: 0.10),
+            highContrastDark: .clear
+        )
+    )
+
+    public static let floatingShadowColor = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(white: 0.0, alpha: 0.14),
+            dark: NSColor(white: 0.0, alpha: 0.44),
+            highContrastLight: NSColor(white: 0.0, alpha: 0.22),
+            highContrastDark: NSColor(white: 0.0, alpha: 0.56)
+        )
+    )
+
+    public static let previewTableAltRowSurface = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(white: 0.0, alpha: 0.03),
+            dark: NSColor(white: 1.0, alpha: 0.04),
+            highContrastLight: NSColor(white: 0.0, alpha: 0.06),
+            highContrastDark: NSColor(white: 1.0, alpha: 0.08)
+        )
+    )
+
+    public static let neutralChipSurface = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(white: 0.0, alpha: 0.06),
+            dark: NSColor(white: 1.0, alpha: 0.11),
+            highContrastLight: NSColor(white: 0.0, alpha: 0.12),
+            highContrastDark: NSColor(white: 1.0, alpha: 0.22)
+        )
+    )
+
+    public static let embeddedNeutralChipSurface = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(white: 1.0, alpha: 0.85),
+            dark: NSColor(white: 1.0, alpha: 0.12),
+            highContrastLight: NSColor(white: 1.0, alpha: 0.95),
+            highContrastDark: NSColor(white: 1.0, alpha: 0.22)
+        )
+    )
+
+    // MARK: - Interactive Accent & WCAG AA Button Contrast Pairs (DESIGN.md §3.1.3)
+
+    /// Dedicated UI selection/activation accent decoupled from `environmentDev`.
+    public static let interactiveAccent = Color(nsColor: .controlAccentColor)
+
+    /// High-contrast foreground paired with `interactiveAccent` / `Color.accentColor` fills.
+    public static let onAccentForeground = Color(
+        nsColor: NSColor(name: nil) { appearance in
+            var result: NSColor = .white
+            appearance.performAsCurrentDrawingAppearance {
+                if let rgb = NSColor.controlAccentColor.usingColorSpace(.sRGB) {
+                    let luminance = 0.2126 * rgb.redComponent
+                        + 0.7152 * rgb.greenComponent
+                        + 0.0722 * rgb.blueComponent
+                    result = luminance > 0.58 ? NSColor(white: 0.06, alpha: 1.0) : .white
+                }
+            }
+            return result
+        }
+    )
+
+    public static let solidWarningBackground = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(srgbRed: 0.70, green: 0.34, blue: 0.0, alpha: 1.0),
+            dark: .systemOrange,
+            highContrastLight: NSColor(srgbRed: 0.60, green: 0.27, blue: 0.0, alpha: 1.0),
+            highContrastDark: .systemOrange
+        )
+    )
+
+    public static let solidWarningForeground = Color(
+        nsColor: dynamicNSColor(
+            light: .white,
+            dark: NSColor(white: 0.06, alpha: 1.0),
+            highContrastLight: .white,
+            highContrastDark: .black
+        )
+    )
+
+    public static let solidSuccessBackground = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(srgbRed: 0.09, green: 0.49, blue: 0.19, alpha: 1.0),
+            dark: .systemGreen,
+            highContrastLight: NSColor(srgbRed: 0.07, green: 0.41, blue: 0.15, alpha: 1.0),
+            highContrastDark: .systemGreen
+        )
+    )
+
+    public static let solidSuccessForeground = Color(
+        nsColor: dynamicNSColor(
+            light: .white,
+            dark: NSColor(white: 0.06, alpha: 1.0),
+            highContrastLight: .white,
+            highContrastDark: .black
+        )
+    )
+
+    public static let solidDangerBackground = Color(
+        nsColor: dynamicNSColor(
+            light: NSColor(srgbRed: 0.80, green: 0.14, blue: 0.14, alpha: 1.0),
+            dark: NSColor(srgbRed: 0.86, green: 0.20, blue: 0.18, alpha: 1.0),
+            highContrastLight: NSColor(srgbRed: 0.68, green: 0.10, blue: 0.10, alpha: 1.0),
+            highContrastDark: NSColor(srgbRed: 0.94, green: 0.25, blue: 0.22, alpha: 1.0)
+        )
+    )
+
+    public static let solidDangerForeground = Color.white
+
+    // MARK: - Environment & Status Accents + Calibrated Tint Curves
+
     public static let environmentDev = Color(nsColor: .systemBlue)
     public static let environmentTest = Color(nsColor: .systemTeal)
     public static let environmentStaging = Color(nsColor: .systemOrange)
     public static let environmentProd = Color(nsColor: .systemRed)
 
-    public static func environmentColor(for tone: EnvironmentTone) -> Color {
-        switch tone {
-        case .dev: environmentDev
-        case .test: environmentTest
-        case .staging: environmentStaging
-        case .prod: environmentProd
-        }
-    }
-
     public static let warningAccent = Color(nsColor: .systemOrange)
     public static let dangerAccent = Color(nsColor: .systemRed)
     public static let successAccent = Color(nsColor: .systemGreen)
 
-    // MARK: - Dual-Track Typography (DESIGN.md §3.2)
-
-    public static let monoFont: Font = .system(.body, design: .monospaced)
-    public static let contextCapsuleMonoFont: Font = .system(size: 11.5, weight: .medium, design: .monospaced)
-    public static let sidebarSegmentFont: Font = .system(size: 12, weight: .medium)
-    public static let footerLabelFont: Font = .system(size: 11.5, weight: .regular)
-    public static let footerMetricFont: Font = .system(size: 11.5, weight: .regular).monospacedDigit()
-
-    public static func tabTitleFont(isActive: Bool) -> Font {
-        .system(size: 12, weight: isActive ? .medium : .regular)
+    public static func environmentNSColor(for tone: EnvironmentTone) -> NSColor {
+        switch tone {
+        case .dev: .systemBlue
+        case .test: .systemTeal
+        case .staging: .systemOrange
+        case .prod: .systemRed
+        }
     }
 
-    @MainActor public static func gridCellNSFont(size: CGFloat = 12) -> NSFont {
-        NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    public static func environmentColor(for tone: EnvironmentTone) -> Color {
+        Color(nsColor: environmentNSColor(for: tone))
     }
 
-    @MainActor public static func gridSentinelNSFont(size: CGFloat = 11.5) -> NSFont {
-        NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    public static func environmentTintFill(for tone: EnvironmentTone) -> Color {
+        semanticTintColor(
+            environmentNSColor(for: tone),
+            light: 0.13,
+            dark: 0.20,
+            highContrastLight: 0.22,
+            highContrastDark: 0.26
+        )
     }
 
-    @MainActor public static let gridHeaderNSFont: NSFont = .systemFont(ofSize: 12, weight: .semibold)
-    @MainActor public static let gridRowNumberNSFont: NSFont = .monospacedSystemFont(ofSize: 11, weight: .regular)
-    @MainActor public static let gridRowNumberSelectedNSFont: NSFont = .monospacedSystemFont(
-        ofSize: 11,
-        weight: .medium
+    public static func environmentTintBorder(for tone: EnvironmentTone) -> Color {
+        semanticTintColor(
+            environmentNSColor(for: tone),
+            light: 0.32,
+            dark: 0.45,
+            highContrastLight: 0.65,
+            highContrastDark: 0.70
+        )
+    }
+
+    public static func semanticChipFill(_ base: NSColor) -> Color {
+        semanticTintColor(base, light: 0.12, dark: 0.20, highContrastLight: 0.22, highContrastDark: 0.28)
+    }
+
+    public static func footerActionTintFill(_ base: NSColor) -> Color {
+        semanticTintColor(base, light: 0.11, dark: 0.18, highContrastLight: 0.20, highContrastDark: 0.26)
+    }
+
+    public static func footerActionTintBorder(_ base: NSColor) -> Color {
+        semanticTintColor(base, light: 0.18, dark: 0.32, highContrastLight: 0.45, highContrastDark: 0.55)
+    }
+
+    public static func bannerSurface(_ base: NSColor) -> Color {
+        semanticTintColor(base, light: 0.10, dark: 0.18, highContrastLight: 0.18, highContrastDark: 0.24)
+    }
+
+    public static func bannerBorder(_ base: NSColor) -> Color {
+        semanticTintColor(base, light: 0.28, dark: 0.40, highContrastLight: 0.55, highContrastDark: 0.62)
+    }
+
+    public static let bannerDangerSurface = bannerSurface(.systemRed)
+    public static let bannerDangerBorder = bannerBorder(.systemRed)
+    public static let bannerWarningSurface = bannerSurface(.systemOrange)
+    public static let bannerWarningBorder = bannerBorder(.systemOrange)
+    public static let bannerInfoSurface = bannerSurface(.controlAccentColor)
+    public static let bannerInfoBorder = bannerBorder(.controlAccentColor)
+    public static let bannerSuccessSurface = bannerSurface(.systemGreen)
+    public static let bannerSuccessBorder = bannerBorder(.systemGreen)
+
+    public static let selectionTintFill = semanticTintColor(
+        .controlAccentColor,
+        light: 0.09,
+        dark: 0.18,
+        highContrastLight: 0.16,
+        highContrastDark: 0.24
     )
-    @MainActor public static let sidebarIdentifierNSFont: NSFont = .monospacedSystemFont(ofSize: 12, weight: .regular)
-    @MainActor public static let sidebarSectionNSFont: NSFont = .systemFont(ofSize: 11.5, weight: .semibold)
 
-    @MainActor public static let monoCellNSFont: NSFont = gridCellNSFont()
-    @MainActor public static let italicNullNSFont: NSFont = gridSentinelNSFont()
-
-    @MainActor public static func sqlEditorNSFont(size: CGFloat = 13) -> NSFont {
-        NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-    }
-
-    @MainActor public static func sqlGutterNSFont(size: CGFloat = 11, isCurrentLine: Bool = false) -> NSFont {
-        NSFont.monospacedSystemFont(ofSize: size, weight: isCurrentLine ? .medium : .regular)
-    }
-
-    @MainActor public static let gridLineNSColor = NSColor(name: nil) { appearance in
-        let match = appearance.bestMatch(from: [
-            .accessibilityHighContrastDarkAqua,
-            .accessibilityHighContrastAqua,
-            .darkAqua,
-            .aqua,
-        ])
-        switch match {
-        case .accessibilityHighContrastDarkAqua:
-            return NSColor(white: 1.0, alpha: 0.16)
-        case .accessibilityHighContrastAqua:
-            return NSColor(white: 0.0, alpha: 0.16)
-        case .darkAqua:
-            return NSColor(white: 1.0, alpha: 0.06)
-        default:
-            return NSColor(white: 0.0, alpha: 0.06)
-        }
-    }
-
-    @MainActor public static let sqlGutterBackgroundNSColor: NSColor = .quaternarySystemFill
-
-    @MainActor public static let gridSelectedRowActiveNSColor = NSColor(name: nil) { appearance in
-        let match = appearance.bestMatch(from: [
-            .accessibilityHighContrastDarkAqua,
-            .accessibilityHighContrastAqua,
-            .darkAqua,
-            .aqua,
-        ])
-        switch match {
-        case .accessibilityHighContrastDarkAqua:
-            return NSColor.controlAccentColor.withAlphaComponent(0.24)
-        case .accessibilityHighContrastAqua:
-            return NSColor.controlAccentColor.withAlphaComponent(0.18)
-        case .darkAqua:
-            return NSColor.controlAccentColor.withAlphaComponent(0.16)
-        default:
-            return NSColor.controlAccentColor.withAlphaComponent(0.10)
-        }
-    }
-
-    @MainActor public static let gridSelectedRowInactiveNSColor: NSColor =
-        .unemphasizedSelectedContentBackgroundColor.withAlphaComponent(0.55)
-
-    @MainActor public static let gridSelectedCellActiveNSColor = NSColor(name: nil) { appearance in
-        let match = appearance.bestMatch(from: [
-            .accessibilityHighContrastDarkAqua,
-            .accessibilityHighContrastAqua,
-            .darkAqua,
-            .aqua,
-        ])
-        switch match {
-        case .accessibilityHighContrastDarkAqua:
-            return NSColor.controlAccentColor.withAlphaComponent(0.32)
-        case .accessibilityHighContrastAqua:
-            return NSColor.controlAccentColor.withAlphaComponent(0.24)
-        case .darkAqua:
-            return NSColor.controlAccentColor.withAlphaComponent(0.24)
-        default:
-            return NSColor.controlAccentColor.withAlphaComponent(0.16)
-        }
-    }
-
-    @MainActor public static let gridSelectedCellInactiveNSColor: NSColor =
-        .unemphasizedSelectedContentBackgroundColor.withAlphaComponent(0.35)
-
-    @MainActor public static let gridSelectedCellBorderNSColor: NSColor = .controlAccentColor
-    @MainActor public static let gridSelectedCellInactiveBorderNSColor: NSColor =
-        .controlAccentColor.withAlphaComponent(0.40)
-
-    @MainActor public static let sqlPlainNSColor: NSColor = .labelColor
-    @MainActor public static let sqlKeywordNSColor: NSColor = .systemBlue
-    @MainActor public static let sqlStringNSColor: NSColor = .systemRed
-    @MainActor public static let sqlDollarStringNSColor: NSColor = .systemPink
-    @MainActor public static let sqlIdentifierNSColor: NSColor = .systemTeal
-    @MainActor public static let sqlCommentNSColor: NSColor = .secondaryLabelColor
-    @MainActor public static let sqlNumberNSColor: NSColor = .systemPurple
-    @MainActor public static let sqlErrorNSColor: NSColor = .systemOrange
+    public static let selectionTintBorder = semanticTintColor(
+        .controlAccentColor,
+        light: 0.62,
+        dark: 0.78,
+        highContrastLight: 0.85,
+        highContrastDark: 0.92
+    )
 }

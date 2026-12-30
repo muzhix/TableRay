@@ -4,10 +4,18 @@ import SwiftUI
 /// Lifecycle bootstrap hook invoked by `TableRayShell`.
 @MainActor
 public enum TableRayBootstrap {
+    public static func applyEarlyAppearance() {
+        AppearanceController.shared.apply(mode: AppRuntime.shared.preferences.appearanceMode)
+    }
+
     public static func didFinishLaunching() {
         AppRuntime.shared.bootstrapEngineIfNeeded()
+        AppRuntime.shared.preferences.applyRuntimeSideEffects()
         StatusBarController.shared.onShowConnectionCenter = {
             AppRuntime.shared.showConnectionCenter()
+        }
+        StatusBarController.shared.onOpenSettings = {
+            AppRuntime.shared.openSettingsWindow()
         }
         StatusBarController.shared.startObservingWindows()
     }
@@ -52,6 +60,10 @@ public enum TableRayAppScenes {
             AboutWindowView()
         }
         .windowResizability(.contentSize)
+
+        Settings {
+            SettingsView(preferences: AppRuntime.shared.preferences)
+        }
     }
 }
 
@@ -79,6 +91,7 @@ private struct TableRayWindowCommands: Commands {
 
 private struct ConnectionCenterSceneHost: View {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var runtime = AppRuntime.shared
 
     var body: some View {
@@ -123,6 +136,9 @@ private struct ConnectionCenterSceneHost: View {
         runtime.openWorkspaceWindowHandler = { payload in
             openWindow(id: TableRaySceneID.workspace, value: payload)
         }
+        runtime.openSettingsHandler = {
+            openSettings()
+        }
     }
 }
 
@@ -130,6 +146,7 @@ private struct WorkspaceSceneHost: View {
     let payload: WorkspaceWindowLaunchPayload?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var runtime = AppRuntime.shared
 
     var body: some View {
@@ -189,6 +206,9 @@ private struct WorkspaceSceneHost: View {
             runtime.openWorkspaceWindowHandler = { nextPayload in
                 openWindow(id: TableRaySceneID.workspace, value: nextPayload)
             }
+            runtime.openSettingsHandler = {
+                openSettings()
+            }
         }
     }
 }
@@ -198,10 +218,7 @@ public struct AboutWindowView: View {
 
     public var body: some View {
         VStack(spacing: SemanticTokens.spacingMD) {
-            Image(nsImage: AppAssets.artworkImage())
-                .resizable()
-                .scaledToFit()
-                .frame(width: 84, height: 84)
+            TableRayArtworkView(size: 84)
             Text(AppStrings.localized("brand.name"))
                 .font(.title2.weight(.semibold))
             Text(AppStrings.localized("brand.tagline"))

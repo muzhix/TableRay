@@ -201,24 +201,32 @@ private struct SqlCompletionListView: View {
                             HStack(spacing: 8) {
                                 Text(item.kind.rawValue)
                                     .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(isSelected ? Color.white : kindColor(item.kind))
+                                    .foregroundStyle(
+                                        isSelected ? SemanticTokens.onAccentForeground : kindColor(item.kind)
+                                    )
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1.5)
                                     .background(
-                                        isSelected ? Color.white.opacity(0.22) : kindColor(item.kind).opacity(0.14),
+                                        isSelected
+                                            ? SemanticTokens.onAccentForeground.opacity(0.18)
+                                            : SemanticTokens.semanticChipFill(kindNSColor(item.kind)),
                                         in: RoundedRectangle(cornerRadius: 4)
                                     )
                                     .frame(width: 48)
                                 Text(verbatim: item.label)
                                     .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(isSelected ? Color.white : SemanticTokens.primaryText)
+                                    .foregroundStyle(
+                                        isSelected ? SemanticTokens.onAccentForeground : SemanticTokens.primaryText
+                                    )
                                     .lineLimit(1)
                                 Spacer(minLength: 4)
                                 if let detail = item.detail, !detail.isEmpty {
                                     Text(verbatim: detail)
                                         .font(.system(size: 10.5, design: .monospaced))
                                         .foregroundStyle(
-                                            isSelected ? Color.white.opacity(0.85) : SemanticTokens.tertiaryText
+                                            isSelected
+                                                ? SemanticTokens.onAccentForeground.opacity(0.85)
+                                                : SemanticTokens.tertiaryText
                                         )
                                         .lineLimit(1)
                                 }
@@ -226,7 +234,7 @@ private struct SqlCompletionListView: View {
                             .padding(.horizontal, 8)
                             .frame(height: 23)
                             .background(
-                                isSelected ? Color.accentColor : Color.clear,
+                                isSelected ? SemanticTokens.interactiveAccent : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 5)
                             )
                             .contentShape(Rectangle())
@@ -242,19 +250,23 @@ private struct SqlCompletionListView: View {
                 proxy.scrollTo(items[newIdx].id, anchor: .center)
             }
         }
-        .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 8))
+        .background(SemanticTokens.floatingOverlaySurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(SemanticTokens.separator.opacity(0.8), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.borderDefault, lineWidth: 0.75)
         )
     }
 
-    private func kindColor(_ kind: SqlCompletionItem.Kind) -> Color {
+    private func kindNSColor(_ kind: SqlCompletionItem.Kind) -> NSColor {
         switch kind {
-        case .keyword: SemanticTokens.environmentDev
-        case .schema: SemanticTokens.environmentTest
-        case .table: SemanticTokens.successAccent
-        case .column: SemanticTokens.warningAccent
+        case .keyword: .systemBlue
+        case .schema: .systemTeal
+        case .table: .systemGreen
+        case .column: .systemOrange
         }
+    }
+
+    private func kindColor(_ kind: SqlCompletionItem.Kind) -> Color {
+        Color(nsColor: kindNSColor(kind))
     }
 }

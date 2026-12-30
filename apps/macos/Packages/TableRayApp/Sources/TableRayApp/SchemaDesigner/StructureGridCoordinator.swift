@@ -14,6 +14,7 @@ final class StructureGridCoordinator: NSObject, NSTableViewDataSource, NSTableVi
     private var lastFocusedCol: Int = 1
     private var lastScrollToken: UInt64 = 0
     private var lastFocusToken: UInt64 = 0
+    private var lastGridFontSize: CGFloat = 12
     private var isSyncingColumns = false
 
     final class ActiveTextEdit {
@@ -47,6 +48,13 @@ final class StructureGridCoordinator: NSObject, NSTableViewDataSource, NSTableVi
 
     init(parent: StructureGridRepresentable) {
         self.parent = parent
+        lastGridFontSize = parent.gridFontSize
+    }
+
+    func syncFontSizeIfNeeded() {
+        guard abs(lastGridFontSize - parent.gridFontSize) > 0.25 else { return }
+        lastGridFontSize = parent.gridFontSize
+        tableView?.reloadData()
     }
 
     func setupColumnsIfNeeded() {

@@ -123,7 +123,7 @@ public struct TableSchemaFooterActions: View {
                 TableFooterPrimaryActionButton(
                     title: isCompact ? "审查提交" : "审查并提交",
                     iconName: "shield.lefthalf.filled",
-                    tint: SemanticTokens.warningAccent,
+                    tone: .warning,
                     isBusy: state.isApplyingDdl,
                     busyTitle: "执行中…",
                     helpText: "受保护环境「\(environmentName)」：在 DDL 预览气泡内核对库名后执行 (⌘↵)"
@@ -134,7 +134,7 @@ public struct TableSchemaFooterActions: View {
                 TableFooterPrimaryActionButton(
                     title: isCompact ? "提交" : "提交修改",
                     iconName: "checkmark.circle.fill",
-                    tint: SemanticTokens.successAccent,
+                    tone: .success,
                     isBusy: state.isApplyingDdl,
                     busyTitle: "执行中…",
                     helpText: "直接原位执行低风险结构变更到「\(environmentName)」 (⌘↵)",
@@ -145,7 +145,7 @@ public struct TableSchemaFooterActions: View {
             TableFooterPrimaryActionButton(
                 title: isCompact ? "审查提交" : "审查并提交",
                 iconName: "shield.lefthalf.filled",
-                tint: isHighRisk ? SemanticTokens.dangerAccent : SemanticTokens.warningAccent,
+                tone: isHighRisk ? .danger : .warning,
                 isBusy: state.isApplyingDdl,
                 busyTitle: "执行中…",
                 helpText: "包含中/高风险结构变更：展开 DDL 预览气泡核对并勾选确认后原位执行 (⌘↵)"

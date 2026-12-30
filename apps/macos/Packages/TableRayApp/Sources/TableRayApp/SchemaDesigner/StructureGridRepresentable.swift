@@ -65,6 +65,8 @@ struct StructureGridRepresentable: NSViewRepresentable {
     let selectedRowIndex: Int?
     let selectedColumnIndex: Int
     let savedColumnWidths: [String: CGFloat]
+    let gridFontSize: CGFloat
+    let rowHeight: CGFloat
     let scrollToSelectionToken: UInt64
     let focusRestoreToken: UInt64
     let onSelectCell: (Int, Int) -> Void
@@ -92,7 +94,7 @@ struct StructureGridRepresentable: NSViewRepresentable {
         let tableView = TableRayGridTableView()
         tableView.wantsLayer = true
         tableView.style = .plain
-        tableView.rowHeight = SemanticTokens.defaultGridRowHeight
+        tableView.rowHeight = rowHeight
         tableView.usesAutomaticRowHeights = false
         tableView.usesAlternatingRowBackgroundColors = true
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
@@ -114,6 +116,11 @@ struct StructureGridRepresentable: NSViewRepresentable {
     func updateNSView(_: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tableView = context.coordinator.tableView else { return }
+        if abs(tableView.rowHeight - rowHeight) > 0.5 {
+            tableView.rowHeight = rowHeight
+            tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0 ..< max(0, tableView.numberOfRows)))
+        }
+        context.coordinator.syncFontSizeIfNeeded()
         context.coordinator.bindCallbacks(on: tableView)
         context.coordinator.syncData()
         context.coordinator.syncSelectionAndFocus()

@@ -19,6 +19,6 @@ struct TableCommittedReadbackFailedBanner: View {
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
         .padding(.vertical, 6)
-        .background(SemanticTokens.warningAccent.opacity(0.12))
+        .background(SemanticTokens.bannerWarningSurface)
     }
 }

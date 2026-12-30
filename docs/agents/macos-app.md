@@ -14,7 +14,11 @@
 ## 交互、设计守卫与状态红线
 
 1. **统一命令总线**：菜单、工具栏、快捷键与 `⌘K` 全部经单一 `CommandRegistry` 解析启用条件、禁用原因与动作；`⌘S` 仅绑定本地文件/草稿保存，写入须使用带环境名的显式提交动作。
-2. **语义色与三元表达**：严格使用 macOS 系统语义色（SwiftLint 阻断业务视图硬编码 RGB/Hex）；环境标签、`SafetyProfile`、TLS 警示、增删改冲突均采用「符号 + 明确文字 + 语义色」三元呈现；品牌黑白标志仅用于视觉识别。
+2. **明暗外观切换、语义色与三元表达（后续所有界面变更必守，见 `DESIGN.md §2.2 & §3.1`）**：
+   - 所有新增或修改的 SwiftUI/AppKit 视图、模态弹窗（`ModalSheetDesignSystem`）、非激活浮窗（`NSPanel`）与自定义控件必须同时在**浅色、深色与提高对比度**外观下保持协调且支持运行时即时切换；
+   - 严格通过 `DesignSystem/SemanticTokens.swift` 使用系统语义色与外观感知动态令牌（SwiftLint 阻断业务视图硬编码 RGB/Hex）；浮起卡片/激活标签/弹窗分组卡统一使用 L2 高程表面令牌、浮动弹层使用 L3 表面令牌，严禁拿 `textBackground` / `controlBackground` 充当浮起卡片导致深色“凹陷”；
+   - 语义底色（草稿、横幅、胶囊、悬停危险态）与预览表斑马纹须使用明暗分级动态令牌，不得在业务视图手写极低固定透明度；UI 激活态统一使用 `interactiveAccent`，禁止借用 `environmentDev` / `environmentTest`；实心警示/强调按钮前景须满足 WCAG AA 对比度（禁止在橙底或系统强调色底硬编码低对比 `Color.white`）；
+   - 所有 `CALayer`（`.cgColor`）或自绘 AppKit 视图（网格单元格/行/表、SQL 编辑器、行号沟槽等）必须覆写 `viewDidChangeEffectiveAppearance()` 并在 `effectiveAppearance.performAsCurrentDrawingAppearance` 中刷新色值；应用内品牌图必须通过动态外观绑定视图加载（禁止静态 `Image(nsImage:)` 缓存），品牌黑白标志仅用于视觉识别；环境标签、`SafetyProfile`、TLS/SSH 警示、增删改冲突均采用「符号 + 明确文字 + 语义色」三元呈现。
 3. **高性能控件与主线程纪律**：大表网格用 `NSTableView`、对象树用 `NSOutlineView`、SQL 编辑器用 TextKit 2 `NSTextView`；主线程严禁阻塞 I/O 或全量解码超长值；刷新保留旧数据时显式标注「上次结果」。
 4. **键盘、IME 与关闭保护**：
    - `⌘K` 后台刷新不改变当前键盘选中；输入法组合/选词态回车不触发打开或执行，单元格编辑态空格仍输入空格；`Esc` 逐层退出且关闭检查器后焦点回原单元格；

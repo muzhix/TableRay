@@ -122,7 +122,7 @@ extension ImportWizardSheet {
                         }
                         .font(.system(size: 11.5, design: .monospaced))
                         .padding(.vertical, 4)
-                        .background(idx.isMultiple(of: 2) ? Color.clear : SemanticTokens.subtleSurface.opacity(0.45))
+                        .background(idx.isMultiple(of: 2) ? Color.clear : SemanticTokens.previewTableAltRowSurface)
                     }
                 }
             }

@@ -48,10 +48,16 @@ public struct WorkspaceContextCapsule: View {
             .padding(.horizontal, 10)
             .frame(height: 26)
             .frame(maxWidth: isCompact ? 420 : 680)
-            .background(toneColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 7))
+            .background(
+                SemanticTokens.environmentTintFill(for: profile.environmentTag.tone),
+                in: RoundedRectangle(cornerRadius: 7)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(toneColor.opacity(0.32), lineWidth: 0.75)
+                    .strokeBorder(
+                        SemanticTokens.environmentTintBorder(for: profile.environmentTag.tone),
+                        lineWidth: 0.75
+                    )
             )
         }
         .buttonStyle(.plain)
@@ -103,7 +109,7 @@ public struct WorkspaceContextCapsule: View {
             )
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(SemanticTokens.controlBackground.opacity(0.85), in: Capsule())
+            .background(SemanticTokens.embeddedNeutralChipSurface, in: Capsule())
         }
     }
 

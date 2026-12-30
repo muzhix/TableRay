@@ -19,6 +19,8 @@ public struct TableIndexGridView: View {
     public let onDeleteSelected: () -> Void
     public let onAddIndex: () -> Void
 
+    @State private var preferences = AppRuntime.shared.preferences
+
     public var body: some View {
         VStack(spacing: 0) {
             if isFilterVisible {
@@ -57,6 +59,8 @@ public struct TableIndexGridView: View {
                 selectedRowIndex: state.selectedIndexRowIndex,
                 selectedColumnIndex: state.selectedIndexColumnIndex,
                 savedColumnWidths: state.columnWidths,
+                gridFontSize: preferences.gridFontSize,
+                rowHeight: preferences.gridRowDensity.rowHeight,
                 scrollToSelectionToken: scrollToken,
                 focusRestoreToken: focusToken,
                 onSelectCell: onSelectCell,

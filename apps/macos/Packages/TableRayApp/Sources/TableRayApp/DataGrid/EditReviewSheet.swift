@@ -76,7 +76,11 @@ public struct EditReviewSheet: View {
                     .padding(8)
                 }
                 .frame(maxHeight: 150)
-                .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 6))
+                .background(SemanticTokens.canvasSurface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
+                )
             }
             Divider()
             footerActions

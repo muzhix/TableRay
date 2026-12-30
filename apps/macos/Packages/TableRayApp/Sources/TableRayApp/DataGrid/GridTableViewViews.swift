@@ -25,6 +25,11 @@ final class TableRayGridTableView: NSTableView {
         return responder === self || responder.isDescendant(of: self)
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func keyDown(with event: NSEvent) {
         if let editor = currentEditor() as? NSTextView, editor.hasMarkedText() {
             super.keyDown(with: event)
@@ -161,6 +166,11 @@ final class TableRayGridRowView: NSTableRowView {
         }
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func drawSelection(in _: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         let fillColor = isEmphasized
@@ -194,6 +204,7 @@ final class TableRayGridCellView: NSTableCellView {
     var isComboBoxEditing = false
     var currentDraftBadge: DraftCellBadgeKind?
     var currentShowLeftAccent = false
+    var isTopInsertSeparatorVisible = false
     var isCellFocused = false
     var isRowNumberGutter = false
     var isRowSelected = false

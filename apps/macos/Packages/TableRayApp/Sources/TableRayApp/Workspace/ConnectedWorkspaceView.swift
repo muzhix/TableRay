@@ -228,7 +228,7 @@ public struct ConnectedWorkspaceView: View {
             } label: {
                 Image(systemName: "sidebar.right")
                     .foregroundStyle(
-                        controller.isInspectorOpen ? SemanticTokens.environmentDev : SemanticTokens.primaryText
+                        controller.isInspectorOpen ? SemanticTokens.interactiveAccent : SemanticTokens.primaryText
                     )
             }
             .help("显示/隐藏右侧整行检查器（查看选中行完整字段与 JSON，Space）")
@@ -253,8 +253,10 @@ private extension ConnectedWorkspaceView {
             }
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
-            .background(SemanticTokens.controlBackground)
-            Divider()
+            .background(SemanticTokens.bannerWarningSurface)
+            Rectangle()
+                .fill(SemanticTokens.bannerWarningBorder)
+                .frame(height: 0.75)
         }
     }
 
@@ -276,8 +278,10 @@ private extension ConnectedWorkspaceView {
             }
             .padding(.horizontal, SemanticTokens.spacingMD)
             .padding(.vertical, 6)
-            .background(SemanticTokens.controlBackground)
-            Divider()
+            .background(SemanticTokens.bannerDangerSurface)
+            Rectangle()
+                .fill(SemanticTokens.bannerDangerBorder)
+                .frame(height: 0.75)
         }
     }
 

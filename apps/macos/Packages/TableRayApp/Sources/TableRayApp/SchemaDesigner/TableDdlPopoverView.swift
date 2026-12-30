@@ -13,6 +13,7 @@ public struct TableDdlPopoverView: View {
 
     @State private var wordWrap = false
     @State private var didCopyFeedback = false
+    @State private var preferences = AppRuntime.shared.preferences
 
     public init(
         snapshot: AppTableSchemaSnapshot?,
@@ -45,7 +46,7 @@ public struct TableDdlPopoverView: View {
             ReadOnlySqlCodeView(
                 text: snapshot.rawDdl,
                 dialect: snapshot.dialect,
-                fontSize: 13,
+                fontSize: preferences.sqlDefaultFontSize,
                 wordWrap: wordWrap,
                 onEscape: onDismiss
             )
@@ -123,9 +124,9 @@ public struct TableDdlPopoverView: View {
                 Image(systemName: "text.word.spacing")
                     .font(.system(size: 10.5))
                     .frame(width: 22, height: 20)
-                    .foregroundStyle(wordWrap ? SemanticTokens.environmentDev : SemanticTokens.secondaryText)
+                    .foregroundStyle(wordWrap ? SemanticTokens.interactiveAccent : SemanticTokens.secondaryText)
                     .background(
-                        wordWrap ? SemanticTokens.environmentDev.opacity(0.14) : Color.clear,
+                        wordWrap ? SemanticTokens.footerActionTintFill(.controlAccentColor) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 4)
                     )
             }
