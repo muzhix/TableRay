@@ -89,6 +89,9 @@ jobs:
       - name: Verify UniFFI binding drift & Rust checks
         run: ./scripts/check.sh --engine-only
 
+      - name: Assemble TableRayCoreFFI.xcframework
+        run: ./scripts/gen-bindings.sh
+
       - name: Run Swift lint, unit tests, and macOS build (when TableRay.xcodeproj is present)
         run: |
           if [[ -d "apps/macos/TableRay.xcodeproj" ]]; then
