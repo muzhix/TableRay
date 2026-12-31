@@ -36,7 +36,7 @@ TableRay 是一款原生 macOS 数据库客户端，适合同时开着多套环�
 
 应用可以离线启动，不需要云账号，也不起本地守护进程。凭据存在 macOS Keychain。表格里改的数据先留在本地草稿，等你做带目标环境名的提交，才会写进数据库。`⌘S` 只保存本地文件或草稿。
 
-仓库还没到 1.0，当前做到 M4。安装包还没发布。工作区大部分标签现在是简体中文；品牌文案有英文和简体中文。
+仓库还没到 1.0，当前做到 M4。公开的 GitHub Release 还没发布。工作区大部分标签现在是简体中文；品牌文案有英文和简体中文。
 
 ## 能力范围
 
@@ -52,7 +52,7 @@ TableRay 是一款原生 macOS 数据库客户端，适合同时开着多套环�
 
 ## 安装
 
-现在还没有 GitHub Release，也没有 `TableRay-<版本>-macOS.dmg`。从本仓库构建 `TableRay.app`。
+公开的 GitHub Release 还没发布。仓库有 `v0.1.0` 这个 tag，但还没有可下载的 `TableRay-<版本>-macOS.dmg`。签名分发仍放在 M6。现在可以从本仓库构建 `TableRay.app`，也可以在本地打一份磁盘映像。
 
 需要：
 
@@ -69,9 +69,17 @@ cd TableRay
 open apps/macos/build/DerivedData/Build/Products/Release/TableRay.app
 ```
 
+本地打包磁盘映像：
+
+```bash
+./scripts/package-dmg.sh
+```
+
+产物是 `dist/TableRay-<版本>-macOS.dmg`。没有签名身份就加 `--unsigned`。推送版本 tag，或手动运行并指定已有 tag 后，`.github/workflows/release.yml` 可以把同一份未签名 DMG 发到 GitHub Release。Developer ID 签名与公证仍是 M6 门禁。未签名构建第一次打开时，macOS 可能要求右键 → 打开。
+
 `build-macos.sh` 要在 macOS 上跑，并且需要 Xcode。本地签名时，把 `apps/macos/TableRayShell/Config/LocalSigning.xcconfig.example` 复制为 `apps/macos/TableRayShell/Config/LocalSigning.xcconfig`，填上 Team ID；也可以传 `--team <TEAM_ID>`。没有签名身份就加 `--unsigned`。
 
-Debug、Beta、无签名构建，以及其他脚本，见 [scripts/README.md](scripts/README.md)。
+Debug、Beta、无签名构建、DMG 打包，以及其他脚本，见 [scripts/README.md](scripts/README.md)。
 
 ## 快速开始
 

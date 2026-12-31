@@ -563,3 +563,13 @@ pub struct ScriptRunReport {
 | 项 | 状态 | 完成日期 | 实测证据 | 阻断项 / 备注 |
 |---|---|---|---|---|
 | Tag / 手动触发的 GitHub Release DMG 打包 | `本地打包已验证；GitHub Actions 远端实跑未验证` | 2026-12-31 | `./scripts/package-dmg.sh --unsigned --version 0.1.0` 产出 `dist/TableRay-0.1.0-macOS.dmg`（约 13 MiB）；挂载后含 `TableRay.app`（`CFBundleShortVersionString=0.1.0`，Bundle ID `app.tableray.TableRay`）与 `Applications` 快捷方式；`./scripts/check.sh` 全绿 | 未推送 tag、未在 GitHub 上手动发起 workflow；Developer ID 签名与公证仍属 M6。当前流水线发布未签名 DMG |
+
+### 7.7 文档同步：README 安装说明（2026-12-31）
+
+| 项 | 内容 |
+|---|---|
+| **状态** | `已完成（文档）` |
+| **产出** | 同步 [README.md](../README.md) 与 [README.zh-CN.md](../README.zh-CN.md) 的简介与安装节：写明公开 GitHub Release 仍未发布、`v0.1.0` 尚无 DMG 资产、可用 `./scripts/package-dmg.sh` 本地打包，以及 Release 流水线在 M6 前发布未签名 DMG |
+| **事实边界** | `gh release list` 为空；远端 tag 仅有 `v0.1.0`（指向 `22e1647`）；签名 `.dmg` 分发仍属 M6。未添加 Release / MIT 徽章 |
+| **实测证据** | 本机 Apple Silicon macOS 执行 `./scripts/check.sh`，退出码 `0`。日志结论：`check.sh (full Rust + macOS Swift gate) passed.` |
+| **阻断项 / 未验证** | GitHub Actions Release 远端实跑仍未验证；演示录像与项目许可证仍缺失 |
