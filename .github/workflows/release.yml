@@ -129,13 +129,13 @@ jobs:
           set -euo pipefail
           DMG="dist/TableRay-${VERSION}-macOS.dmg"
           NOTES_FILE="$(mktemp)"
-          cat > "$NOTES_FILE" <<EOF
-TableRay ${VERSION} macOS disk image.
-
-Download \`TableRay-${VERSION}-macOS.dmg\`, open it, and drag TableRay.app into Applications.
-
-This build is currently unsigned. Developer ID signing and notarization are scheduled for the M6 release gate. On first launch, macOS may require right-click → Open.
-EOF
+          {
+            printf '%s\n' "TableRay ${VERSION} macOS disk image."
+            printf '\n'
+            printf '%s\n' "Download \`TableRay-${VERSION}-macOS.dmg\`, open it, and drag TableRay.app into Applications."
+            printf '\n'
+            printf '%s\n' "This build is currently unsigned. Developer ID signing and notarization are scheduled for the M6 release gate. On first launch, macOS may require right-click → Open."
+          } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$DMG" --clobber
