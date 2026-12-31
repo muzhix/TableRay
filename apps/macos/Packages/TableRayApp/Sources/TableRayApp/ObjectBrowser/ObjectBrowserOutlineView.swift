@@ -6,6 +6,11 @@ import SwiftUI
 final class TableRayObjectOutlineView: NSOutlineView {
     var onReturnPressed: (() -> Void)?
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 36 || event.keyCode == 76 {
             onReturnPressed?()
@@ -15,7 +20,7 @@ final class TableRayObjectOutlineView: NSOutlineView {
     }
 }
 
-/// AppKit `NSOutlineView` wrapper with native `sourceList` aesthetics, dual-track `SF Mono` object identifiers,
+/// AppKit `NSOutlineView` wrapper with unified L1 sidebar surface, dual-track `SF Mono` object identifiers,
 /// lazy database/schema expansion, filtering, and context menus.
 public struct ObjectBrowserOutlineView: NSViewRepresentable {
     public let rootNodes: [ObjectTreeNode]
@@ -70,7 +75,8 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
         outline.addTableColumn(column)
         outline.outlineTableColumn = column
         outline.headerView = nil
-        outline.style = .sourceList
+        outline.style = .inset
+        outline.backgroundColor = .clear
         outline.rowSizeStyle = .custom
         outline.rowHeight = 23
         outline.indentationPerLevel = 12

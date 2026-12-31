@@ -21,7 +21,14 @@ public enum SemanticTokens {
     public static let windowBackground = Color(nsColor: .windowBackgroundColor)
     public static let canvasSurface = Color(nsColor: .textBackgroundColor)
     public static let sidebarBackground = Color(nsColor: .tertiarySystemFill)
-    public static let chromeBarBackground = Color(nsColor: .tertiarySystemFill)
+    public static let chromeBarBackground = Color(
+        nsColor: dynamicNSColor(
+            light: .tertiarySystemFill,
+            dark: NSColor(white: 0.0, alpha: 0.18),
+            highContrastLight: .tertiarySystemFill,
+            highContrastDark: NSColor(white: 0.0, alpha: 0.28)
+        )
+    )
     public static let subtleSurface = Color(nsColor: .quaternarySystemFill)
     public static let textBackground = Color(nsColor: .textBackgroundColor)
     public static let controlBackground = Color(nsColor: .controlBackgroundColor)
@@ -38,18 +45,18 @@ public enum SemanticTokens {
     public static let elevatedCardSurface = Color(
         nsColor: dynamicNSColor(
             light: .textBackgroundColor,
-            dark: NSColor(white: 1.0, alpha: 0.075),
+            dark: NSColor(white: 1.0, alpha: 0.09),
             highContrastLight: .textBackgroundColor,
-            highContrastDark: NSColor(white: 1.0, alpha: 0.11)
+            highContrastDark: NSColor(white: 1.0, alpha: 0.13)
         )
     )
 
     public static let elevatedCardHoverSurface = Color(
         nsColor: dynamicNSColor(
             light: NSColor(white: 0.0, alpha: 0.035),
-            dark: NSColor(white: 1.0, alpha: 0.11),
+            dark: NSColor(white: 1.0, alpha: 0.13),
             highContrastLight: NSColor(white: 0.0, alpha: 0.06),
-            highContrastDark: NSColor(white: 1.0, alpha: 0.15)
+            highContrastDark: NSColor(white: 1.0, alpha: 0.17)
         )
     )
 
@@ -178,20 +185,13 @@ public enum SemanticTokens {
     public static let solidSuccessBackground = Color(
         nsColor: dynamicNSColor(
             light: NSColor(srgbRed: 0.09, green: 0.49, blue: 0.19, alpha: 1.0),
-            dark: .systemGreen,
+            dark: NSColor(srgbRed: 0.10, green: 0.49, blue: 0.22, alpha: 1.0),
             highContrastLight: NSColor(srgbRed: 0.07, green: 0.41, blue: 0.15, alpha: 1.0),
-            highContrastDark: .systemGreen
+            highContrastDark: NSColor(srgbRed: 0.08, green: 0.45, blue: 0.19, alpha: 1.0)
         )
     )
 
-    public static let solidSuccessForeground = Color(
-        nsColor: dynamicNSColor(
-            light: .white,
-            dark: NSColor(white: 0.06, alpha: 1.0),
-            highContrastLight: .white,
-            highContrastDark: .black
-        )
-    )
+    public static let solidSuccessForeground = Color.white
 
     public static let solidDangerBackground = Color(
         nsColor: dynamicNSColor(
@@ -253,11 +253,11 @@ public enum SemanticTokens {
     }
 
     public static func footerActionTintFill(_ base: NSColor) -> Color {
-        semanticTintColor(base, light: 0.11, dark: 0.18, highContrastLight: 0.20, highContrastDark: 0.26)
+        semanticTintColor(base, light: 0.11, dark: 0.12, highContrastLight: 0.20, highContrastDark: 0.20)
     }
 
     public static func footerActionTintBorder(_ base: NSColor) -> Color {
-        semanticTintColor(base, light: 0.18, dark: 0.32, highContrastLight: 0.45, highContrastDark: 0.55)
+        semanticTintColor(base, light: 0.18, dark: 0.22, highContrastLight: 0.45, highContrastDark: 0.42)
     }
 
     public static func bannerSurface(_ base: NSColor) -> Color {

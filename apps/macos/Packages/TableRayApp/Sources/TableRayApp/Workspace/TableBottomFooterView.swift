@@ -131,14 +131,25 @@ public struct TableBottomFooterView: View {
                         Text(mode.rawValue)
                             .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
                             .foregroundStyle(
-                                isSelected ? SemanticTokens.onAccentForeground : SemanticTokens
-                                    .secondaryText
+                                isSelected ? SemanticTokens.primaryText : SemanticTokens.secondaryText
                             )
                             .padding(.horizontal, 10)
                             .frame(height: 20)
                             .background(
-                                isSelected ? SemanticTokens.interactiveAccent : Color.clear,
+                                isSelected ? SemanticTokens.elevatedCardSurface : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 4)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .strokeBorder(
+                                        isSelected ? SemanticTokens.borderSubtle : Color.clear,
+                                        lineWidth: 0.5
+                                    )
+                            )
+                            .shadow(
+                                color: isSelected ? SemanticTokens.elevatedShadowColor : .clear,
+                                radius: 1,
+                                y: 0.5
                             )
                     }
                     .buttonStyle(.plain)

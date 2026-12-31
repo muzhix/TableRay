@@ -102,10 +102,14 @@ extension GridTableViewRepresentable.Coordinator {
         let font = display.isSentinel
             ? SemanticTokens.gridSentinelNSFont(size: max(11, parent.gridFontSize - 0.5))
             : SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
+        let isInteractiveSentinel = if case .unloaded = value { true } else { false }
+        let sentinelColor: NSColor = (badge != nil || isInteractiveSentinel)
+            ? .secondaryLabelColor
+            : .tertiaryLabelColor
         let textColor: NSColor = if badge == .deleted {
-            display.isSentinel ? .tertiaryLabelColor : .secondaryLabelColor
+            .secondaryLabelColor
         } else {
-            display.isSentinel ? .tertiaryLabelColor : .labelColor
+            display.isSentinel ? sentinelColor : .labelColor
         }
         cell.setDisplayText(
             display.text,
@@ -143,7 +147,7 @@ extension GridTableViewRepresentable.Coordinator {
             cell.label.font = display.isSentinel
                 ? SemanticTokens.gridSentinelNSFont(size: max(11, parent.gridFontSize - 0.5))
                 : SemanticTokens.gridCellNSFont(size: parent.gridFontSize)
-            cell.label.textColor = display.isSentinel ? .tertiaryLabelColor : .labelColor
+            cell.label.textColor = display.isSentinel ? .secondaryLabelColor : .labelColor
             cell.label.alignment = display.isNumeric ? .right : .left
             let wasEdited = insRow.explicitlyEditedOrdinals.contains(ordinal)
             cell.applyDraftBadge(wasEdited ? .addedEdited : .added)

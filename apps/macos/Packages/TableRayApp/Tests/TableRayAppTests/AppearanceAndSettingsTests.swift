@@ -247,6 +247,34 @@ final class AppearanceAndSettingsTests: XCTestCase {
         XCTAssertEqual(restoredHubCount, 1)
         XCTAssertFalse(runtime.hidConnectionCenterAutomatically)
     }
+}
+
+extension AppearanceAndSettingsTests {
+    func testObjectBrowserOutlineViewUsesUnifiedClearSurfaceWithoutSourceListVibrancy() throws {
+        let outlineWrapper = ObjectBrowserOutlineView(
+            rootNodes: [],
+            filterText: "",
+            onExpandNode: { _ in },
+            onOpenObject: { _ in },
+            onNewSqlForContext: { _, _ in },
+            onRefreshNode: { _ in }
+        )
+        let host = NSHostingView(rootView: outlineWrapper.frame(width: 220, height: 300))
+        host.frame = NSRect(x: 0, y: 0, width: 220, height: 300)
+        host.layoutSubtreeIfNeeded()
+
+        func findOutline(in view: NSView) -> NSOutlineView? {
+            if let outline = view as? NSOutlineView { return outline }
+            for subview in view.subviews {
+                if let match = findOutline(in: subview) { return match }
+            }
+            return nil
+        }
+
+        let outline = try XCTUnwrap(findOutline(in: host))
+        XCTAssertNotEqual(outline.style, .sourceList)
+        XCTAssertEqual(outline.backgroundColor, .clear)
+    }
 
     private static func wcagContrastRatio(_ lhs: NSColor, _ rhs: NSColor) -> Double {
         let lhsLum = relativeLuminance(lhs)

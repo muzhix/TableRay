@@ -105,10 +105,10 @@ public struct ExportSheetView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "lock.doc")
                         .font(.system(size: 11))
-                        .foregroundStyle(SemanticTokens.tertiaryText)
+                        .foregroundStyle(SemanticTokens.secondaryText)
                     Text("同目录 0600 临时文件原子更名，取消或磁盘满零损毁")
                         .font(.system(size: 11))
-                        .foregroundStyle(SemanticTokens.tertiaryText)
+                        .foregroundStyle(SemanticTokens.secondaryText)
                         .lineLimit(1)
                 }
             },
@@ -287,11 +287,12 @@ private extension ExportSheetView {
         ) {
             AppCodePreviewBox(text: sample.previewText, minHeight: 82, maxHeight: 112)
 
+            let isLosslessInfoNotice = formatKind == .csv && csvMode == .rfc4180Lossless
             ForEach(sample.warnings, id: \.self) { warning in
                 AppInlineCallout(
                     warning,
-                    systemImage: "info.circle.fill",
-                    color: SemanticTokens.warningAccent
+                    systemImage: isLosslessInfoNotice ? "info.circle.fill" : "exclamationmark.triangle.fill",
+                    color: isLosslessInfoNotice ? SemanticTokens.interactiveAccent : SemanticTokens.warningAccent
                 )
             }
         }

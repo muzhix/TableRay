@@ -56,16 +56,7 @@ struct ConnectionLauncherRow: View {
                 .foregroundStyle(SemanticTokens.primaryText)
                 .lineLimit(1)
 
-            HStack(spacing: 4) {
-                Image(systemName: profile.environmentTag.symbolName)
-                    .font(.system(size: 9.5, weight: .semibold))
-                Text(profile.environmentTag.name)
-                    .font(.system(size: 11, weight: .medium))
-            }
-            .foregroundStyle(envColor)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(SemanticTokens.environmentTintFill(for: profile.environmentTag.tone), in: Capsule())
+            environmentBadgePill(envColor: envColor)
 
             if profile.safetyProfile != .standard {
                 HStack(spacing: 3) {
@@ -100,6 +91,26 @@ struct ConnectionLauncherRow: View {
                 probeBadgeIfNeeded(probeStatus)
             }
         }
+    }
+
+    private func environmentBadgePill(envColor: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: profile.environmentTag.symbolName)
+                .font(.system(size: 9.5, weight: .semibold))
+            Text(profile.environmentTag.name)
+                .font(.system(size: 11, weight: .medium))
+        }
+        .foregroundStyle(envColor)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(SemanticTokens.environmentTintFill(for: profile.environmentTag.tone), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    SemanticTokens.environmentTintBorder(for: profile.environmentTag.tone),
+                    lineWidth: 0.5
+                )
+        )
     }
 
     private func endpointLine(endpoint: String) -> some View {
@@ -287,7 +298,7 @@ private extension ConnectionLauncherRow {
             .buttonStyle(.plain)
             .help(isOpenInWorkspace ? "切换到已打开的工作窗口 (↵)" : "打开工作窗口 (↵)")
         }
-        .opacity(isSelected || isHovering ? 1.0 : 0.78)
+        .opacity(isSelected || isHovering ? 1.0 : 0.88)
     }
 
     var tlsSummaryBadge: some View {

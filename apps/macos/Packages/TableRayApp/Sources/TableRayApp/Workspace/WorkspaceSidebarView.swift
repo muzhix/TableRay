@@ -79,7 +79,7 @@ public struct WorkspaceSidebarView: View {
             }
         }
         .padding(2)
-        .background(SemanticTokens.controlBackground.opacity(0.65), in: RoundedRectangle(cornerRadius: 7))
+        .background(SemanticTokens.chromeBarBackground, in: RoundedRectangle(cornerRadius: 7))
         .padding(.horizontal, 8)
         .frame(height: 32)
     }

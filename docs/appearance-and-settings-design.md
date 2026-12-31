@@ -9,7 +9,7 @@
 | **适用阶段** | `M4 收口 / M5 前体验完善（macOS 桌面壳层专项）` |
 | **上游权威** | [blueprint.md](../blueprint.md)（V1.2） · [DESIGN.md](../DESIGN.md)（V1.2，已同步固化明暗视觉与设置规范） · [GLOSSARY.md](../GLOSSARY.md) · [dev-landing.md](../dev-landing.md) |
 | **关联文档** | [connection-center-redesign.md](connection-center-redesign.md) · [workspace-ui-redesign.md](workspace-ui-redesign.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) · [ADR-0005](adr/0005-app-icon-toolchain-selection.md) |
-| **文档状态** | `V1.1 · T-01～T-06 工程实现、./scripts/check.sh 全量门禁与 xcodebuild 均已通过；待实机四象限人工视觉签收` |
+| **文档状态** | `V1.2 · T-01～T-06 与首轮深色实机截图精修（去左侧对象栏毛玻璃断层、收拢底栏色块与沉稳绿提交按钮、拉大标签/分段 L1-L2 阶差、导出无损说明改信息蓝、草稿行哨兵提亮及连接中心微调）均已落地，./scripts/check.sh 全量门禁通过；Dock 图标按 ADR-0005 维持系统托管` |
 
 ---
 

@@ -115,7 +115,7 @@ struct ConnectionCenterSidebarView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(
-                isSelected ? Color.accentColor.opacity(0.13) : Color.clear,
+                isSelected ? SemanticTokens.selectionTintFill : Color.clear,
                 in: RoundedRectangle(cornerRadius: 7)
             )
             .contentShape(RoundedRectangle(cornerRadius: 7))
