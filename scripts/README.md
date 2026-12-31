@@ -16,6 +16,7 @@
 | `test-dbs.sh` | 运行真实 MySQL 8.4 + PostgreSQL 17 集成与故障注入测试 | macOS / Linux |
 | `bench-results.sh` | 运行宽表、百万行流式导出与冷启动性能采样 | macOS / Linux |
 | `bump_version.sh` | 一键同步调整整个项目的版本号（Rust workspace、`Cargo.lock` 与 macOS `Info.plist`） | macOS / Linux |
+| `package-dmg.sh` | 构建 Release `TableRay.app` 并打包 `TableRay-<版本>-macOS.dmg` | macOS (Apple Silicon) |
 | `lib.sh` | 公共辅助函数库（供其他脚本 `source`，不单独执行） | macOS / Linux |
 
 ---
@@ -160,3 +161,22 @@
 # 预演改动，不写盘
 ./scripts/bump_version.sh 1.0.0 --build 100 --dry-run
 ```
+
+---
+
+## 6. 打包可供下载的 DMG（`package-dmg.sh`）
+
+默认先执行 `./scripts/build-macos.sh --release`，再把 `TableRay.app` 与 `Applications` 快捷方式打进压缩 DMG。产物路径为 `dist/TableRay-<版本>-macOS.dmg`，版本号取自应用 `CFBundleShortVersionString`。
+
+```bash
+# 本地 Release 构建并打包
+./scripts/package-dmg.sh
+
+# CI / 无证书环境：无签名构建后打包
+./scripts/package-dmg.sh --unsigned
+
+# 已有 Release 产物时跳过重编
+./scripts/package-dmg.sh --skip-build --version 0.1.0
+```
+
+GitHub 发布由 `.github/workflows/release.yml` 触发：推送 `x.x.x` 或 `vx.x.x` tag，或在 Actions 页面手动运行并填写已存在的同格式 tag。流水线会校验 tag 与工程版本一致，跑 `./scripts/check.sh`，再发布 DMG 到对应 GitHub Release。

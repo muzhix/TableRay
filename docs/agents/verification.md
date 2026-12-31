@@ -7,6 +7,7 @@
 - **本地与 CI 统一门禁**：提交前运行 `./scripts/check.sh`（覆盖格式、`clippy -D warnings`、`cargo-deny`、Crate DAG 边界、UniFFI 绑定零漂移、Rust 单测、`swiftformat`、`swiftlint` 与 `swift test`）。
 - **双引擎真实集成**：修改驱动、事务、并发编辑、结构比较或导入导出时，运行 `./scripts/test-dbs.sh`（对接固定 Docker `mysql:8.4.4` 与 `postgres:17.2` 容器及 `fixtures/` 合成数据，测试按运行标记隔离清理）。
 - **CI 双轨分工**：`engine-linux`（`ubuntu-latest` + 原生双库 `services:`）承担全部 Rust 检查、双库集成与 TCP 故障注入；`macos-app`（`macos-15`）承担绑定校验、SwiftLint、`swift test` 与 `build-macos.sh`。
+- **Release DMG**：推送 `x.x.x` / `vx.x.x` tag，或在 GitHub Actions 手动发起 `.github/workflows/release.yml` 并指定已存在的同格式 tag；流水线运行 `./scripts/check.sh` 与 `./scripts/package-dmg.sh`，发布可供下载的 `TableRay-<版本>-macOS.dmg`。
 
 ## 故障注入与技术尖刺纪律
 

@@ -545,3 +545,9 @@ pub struct ScriptRunReport {
 
 - **M4 复用资产直通 M5（`T05` 跨环境结构比较）**：M4 已完备的双引擎 `TableSchemaSnapshot`（强类型方言扩展枚举、`DialectTableMeta` / `DialectColumnMeta` / `DialectIndexMeta`、`uncovered_items`）将直接作为 M5 整库/Schema 级快照采集与双引擎方言规范化器（`DialectNormalizer` / `DialectSqlEmitter`）的底层输入，无需重做元数据采集层。
 - **离线黄金快照基线**：M4 收口时从双库 `fixtures/` 导出首版序列化 `TableSchemaSnapshot` 样本，为 M5 的离线桌面端/无界面计划一致性验证做好准备。
+
+### 7.5 本轮工程补充（Release DMG 流水线）
+
+| 项 | 状态 | 完成日期 | 实测证据 | 阻断项 / 备注 |
+|---|---|---|---|---|
+| Tag / 手动触发的 GitHub Release DMG 打包 | `本地打包已验证；GitHub Actions 远端实跑未验证` | 2026-12-31 | `./scripts/package-dmg.sh --unsigned --version 0.1.0` 产出 `dist/TableRay-0.1.0-macOS.dmg`（约 13 MiB）；挂载后含 `TableRay.app`（`CFBundleShortVersionString=0.1.0`，Bundle ID `app.tableray.TableRay`）与 `Applications` 快捷方式；`./scripts/check.sh` 全绿 | 未推送 tag、未在 GitHub 上手动发起 workflow；Developer ID 签名与公证仍属 M6。当前流水线发布未签名 DMG |

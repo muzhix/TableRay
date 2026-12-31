@@ -19,3 +19,7 @@ xcuserdata/
 .scratch/
 fixtures/.generated/
 fixtures/*.srl
+
+# Release packaging output
+/dist/
+
