@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "tableray-acceptance"
-version = "0.0.1-m0"
+version = "0.1.0"
 dependencies = [
  "tableray-domain",
  "tableray-mysql",
@@ -1764,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "tableray-domain"
-version = "0.0.1-m0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "thiserror 2.0.24",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "tableray-ffi"
-version = "0.0.1-m0"
+version = "0.1.0"
 dependencies = [
  "tableray-domain",
  "tableray-mysql",
@@ -1787,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "tableray-mysql"
-version = "0.0.1-m0"
+version = "0.1.0"
 dependencies = [
  "futures-util",
  "mysql_async",
@@ -1799,7 +1799,7 @@ dependencies = [
 
 [[package]]
 name = "tableray-postgres"
-version = "0.0.1-m0"
+version = "0.1.0"
 dependencies = [
  "futures-util",
  "tableray-domain",
@@ -1812,7 +1812,7 @@ dependencies = [
 
 [[package]]
 name = "tableray-runtime"
-version = "0.0.1-m0"
+version = "0.1.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "tableray-transport"
-version = "0.0.1-m0"
+version = "0.1.0"
 dependencies = [
  "rustls",
  "tableray-domain",
