@@ -557,3 +557,13 @@ pub struct ScriptRunReport {
 | **阻断项 / 未验证** | ① 宿主为 Linux，SwiftFormat / SwiftLint / `swift test` **未运行**，须在 Apple Silicon macOS 15+ 复跑全量 `check.sh`；② 未执行 `./scripts/test-dbs.sh`（本轮不涉及数据库）；③ 演示录像、公开安装包、Release 徽章与项目许可证仍缺失；④ 工作区大部分 UI 文案仍为硬编码简体中文，README 已如实说明 |
 | **中文润色（2026-12-31）** | 按用户反馈重写 [README.zh-CN.md](../README.zh-CN.md) 口吻：去掉英译腔和套话，改为短句、直接的中文工程表达。章节、命令、路径、徽章、未交付项与无 LICENSE 说明均保留。英文 [README.md](../README.md) 未改。本机 Linux 复跑 `./scripts/check.sh` 退出码 `0`（Rust 门禁通过；Swift 检查仍因宿主为 Linux 未运行） |
 | **中文标题（2026-12-31）** | [README.zh-CN.md](../README.zh-CN.md) 将「它做什么」改为「能力范围」，避免英文直译，并与后文「功能」区分。其余小标题（安装、快速开始、功能、安全、开发、许可）已是自然中文，未改。英文 README 未改 |
+
+### 7.6 CI 修复：补齐 `dtolnay/rust-toolchain` 必填 `toolchain` 输入（2026-12-31）
+
+| 项 | 内容 |
+|---|---|
+| **状态** | `已提交修复（待本 PR 双轨 CI 复验）` |
+| **原因** | `.github/workflows/ci.yml` 中 `engine-linux` 与 `macos-app` 均使用 `dtolnay/rust-toolchain@master`，但未提供该 Action 的必填输入 `toolchain`。日志报 `'toolchain' is a required input`，作业在安装工具链阶段退出，后续 `./scripts/check.sh` 与双库测试均未执行。`main` 上同一失败已存在；README PR #2 合并后该问题仍在 |
+| **改动** | 两处均补上 `toolchain: "1.101.0"`。取值来自仓库已锁定的 `rust-toolchain.toml` `channel = "1.101.0"`，并与 `dev-landing.md`、`engine/Cargo.toml` 的 `rust-version = "1.101.0"` 一致。未改 Rust 版本。`macos-app` 保留原有 `targets: aarch64-apple-darwin` |
+| **实测证据** | 本机 Linux：`rustc 1.101.0`；`./scripts/doctor.sh` 0 blocking issues；`./scripts/check.sh` 退出码 `0`（rustfmt / clippy `-D warnings` / `cargo-deny` advisories+bans+licenses+sources ok / `check-boundaries.sh` / UniFFI 零漂移 / Rust 单测 70 passed、2 ignored）。日志结论：`check.sh (Rust engine, cargo-deny, DAG boundaries, and UniFFI drift checks) passed.` |
+| **阻断项 / 未验证** | ① 宿主为 Linux，SwiftFormat / SwiftLint / `swift test` **未运行**，须由 `macos-app` CI 或 Apple Silicon macOS 15+ 复跑；② Docker daemon 不可用，`./scripts/dev-dbs.sh up` 与 `./scripts/test-dbs.sh --all` **未验证**；③ 本修复是否让 GitHub Actions 双轨作业真正跑过引擎门禁与双库测试，以本 PR CI 结果为准 |
