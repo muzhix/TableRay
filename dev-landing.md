@@ -231,7 +231,8 @@ TableRay/
 ├── AGENTS.md                             # M0 建立：AI 协作红线、权威顺序与脚本入口
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                        # 双轨 CI：engine-linux（双库集成+故障注入）+ macos-app（构建+单测）
+│       ├── ci.yml                        # 双轨 CI：engine-linux（双库集成+故障注入）+ macos-app（构建+单测）
+│       └── release.yml                   # Tag / 手动触发：Release 构建并发布可供下载的 DMG
 ├── rust-toolchain.toml                   # 锁定 Rust 版本与组件
 ├── .swiftformat                          # Swift 格式化规则
 ├── .swiftlint.yml                        # Swift 静态检查 + DESIGN.md 自定义设计守卫
@@ -272,7 +273,8 @@ TableRay/
 │   ├── dev-macos.sh                      # 本地快速增量构建、重启与 --watch 文件监听热重启
 │   ├── test-dbs.sh                       # 运行真实 MySQL 8.4 + PostgreSQL 17 集成与故障注入测试（支持 --mysql / --pg）
 │   ├── bench-results.sh                  # 宽表/百万行导出性能与内存采样基准
-│   └── bump_version.sh                   # 一键同步调整 Rust workspace、Cargo.lock 与 macOS Info.plist 版本号
+│   ├── bump_version.sh                   # 一键同步调整 Rust workspace、Cargo.lock 与 macOS Info.plist 版本号
+│   └── package-dmg.sh                    # 构建 Release TableRay.app 并打包 TableRay-<版本>-macOS.dmg
 └── docs/
     ├── architecture/                     # 桌面 UI 与核心引擎架构图、白皮书版及生图提示词
     ├── adr/                              # 架构决策记录（0001+, M0 S1–S6 结论均落此）
@@ -540,6 +542,7 @@ apps/macos/Packages/TableRayApp/
 ./scripts/test-dbs.sh          # 运行真实 MySQL 8.4 + PostgreSQL 17 集成测试、并发冲突与断线故障注入（支持 --mysql / --pg）
 ./scripts/bench-results.sh     # 运行 200 列宽表与 100 万行流式导出性能/内存采样
 ./scripts/bump_version.sh      # 一键同步调整整个项目的版本号（支持 show / --check / major / minor / patch / build / X.Y.Z[-pre]）
+./scripts/package-dmg.sh       # 构建 Release TableRay.app 并打包 TableRay-<版本>-macOS.dmg（支持 --unsigned / --skip-build）
 ```
 
 ### 10.3 CI 双轨流水线（`.github/workflows/ci.yml`）
@@ -550,6 +553,17 @@ apps/macos/Packages/TableRayApp/
 |---|---|---|
 | **`engine-linux`** | `ubuntu-latest` + 原生 GitHub `services:`（`mysql:8.4.4` & `postgres:17.2`） | `rustfmt`、`clippy -D warnings`、`cargo-deny`、`check-boundaries.sh`、Rust 单测、完整 `tableray-acceptance` 双库集成与真实 TCP 断线故障注入 |
 | **`macos-app`** | `macos-15`（Apple Silicon） | `gen-bindings.sh --check`、`swiftformat`、`swiftlint`、`swift test`（`TableRayApp` 包秒级单测）、`build-macos.sh` |
+
+### 10.4 Release DMG 流水线（`.github/workflows/release.yml`）
+
+推送符合 `x.x.x` 或 `vx.x.x` 的 tag，或在 GitHub Actions 手动发起并指定已存在的同格式 tag 时，在 `macos-15` 上执行：
+
+1. 校验 tag 格式，并确认其核心版本与 `engine/Cargo.toml` / `Info.plist` 一致；
+2. 运行 `./scripts/check.sh` 质量门禁；
+3. 调用 `./scripts/package-dmg.sh` 生成 `TableRay-<版本>-macOS.dmg`；
+4. 将 DMG 作为 GitHub Release 资产发布，并同步上传 workflow artifact 供下载。
+
+Developer ID 签名与公证仍按第 11 节作为 `M6` 发布门禁；在证书与公证凭据接入前，Release 流水线产出未签名 DMG，并在 Release 说明中标明。
 
 ---
 
@@ -563,7 +577,8 @@ apps/macos/Packages/TableRayApp/
   - Release 构建使用 `cargo build --release --target aarch64-apple-darwin`（开启 `lto = "thin"`、`codegen-units = 1`、剥离调试符号单独归档 dSYM），经 `xcodebuild archive` 生成 `TableRay.app`。
 - **签名、公证与打包**：
   - 发布前在 `docs/ops/release-checklist.md` 固定唯一 `Bundle ID`、Keychain Access Group 与应用数据目录名；
-  - 开启 Hardened Runtime，使用 Apple Developer ID Application 证书签名，经 `xcrun notarytool submit --wait` 公证并 `stapler staple`，打包为 `TableRay-<版本>-macOS.dmg`。
+  - 开启 Hardened Runtime，使用 Apple Developer ID Application 证书签名，经 `xcrun notarytool submit --wait` 公证并 `stapler staple`，打包为 `TableRay-<版本>-macOS.dmg`；
+  - GitHub 发布入口为 `.github/workflows/release.yml`：推送 `x.x.x` / `vx.x.x` tag，或手动 `workflow_dispatch` 并指定已存在的同格式 tag；产物文件名固定为 `TableRay-<版本>-macOS.dmg`。
 - **渠道与升级演练**：
   - 区分 Stable / Beta 渠道；1.0 初期采用手动下载更新，避免未演练完善的自动更新引发安装损坏；
   - 每次发版前在全新 macOS 标准用户下完整演练：首次启动 → 旧版 SQLite 样本自动备份升级 → 降级旧程序拒写新库 → 无密码连接清单迁出与恢复。

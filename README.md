@@ -36,7 +36,7 @@ TableRay is a native macOS database client for people who keep more than one env
 
 The app starts offline and does not need a cloud account or a local daemon. Credentials stay in the macOS Keychain. Graphical edits stay in a local draft until you run an explicit commit that names the target environment. `⌘S` saves a local file or draft.
 
-This repository is pre-1.0. Engineering work is currently in M4. There is no published installer yet. Most workspace labels currently ship in Simplified Chinese; brand strings include English and Simplified Chinese.
+This repository is pre-1.0. Engineering work is currently in M4. There is no published GitHub Release yet. Most workspace labels currently ship in Simplified Chinese; brand strings include English and Simplified Chinese.
 
 ## What it does
 
@@ -52,7 +52,7 @@ The 1.0 baseline is MySQL 8.4 and PostgreSQL 17 on Apple Silicon macOS 15+. Cros
 
 ## Install
 
-A GitHub Release and a `TableRay-<version>-macOS.dmg` package are not available yet. Build `TableRay.app` from this repository.
+A public GitHub Release is not published yet. Tag `v0.1.0` exists, but it has no downloadable `TableRay-<version>-macOS.dmg` asset. Signed distribution is still planned for M6. Until then, build `TableRay.app` from this repository, or package a local disk image.
 
 You need:
 
@@ -69,9 +69,17 @@ cd TableRay
 open apps/macos/build/DerivedData/Build/Products/Release/TableRay.app
 ```
 
+To package a local disk image:
+
+```bash
+./scripts/package-dmg.sh
+```
+
+That writes `dist/TableRay-<version>-macOS.dmg`. Use `--unsigned` when no signing identity is available. `.github/workflows/release.yml` can publish the same unsigned DMG to a GitHub Release after a version tag is pushed, or after a manual run that names an existing tag. Developer ID signing and notarization remain an M6 gate. On first launch of an unsigned build, macOS may require right-click → Open.
+
 `build-macos.sh` requires macOS and Xcode. For local signing, copy `apps/macos/TableRayShell/Config/LocalSigning.xcconfig.example` to `apps/macos/TableRayShell/Config/LocalSigning.xcconfig` and set your Team ID, or pass `--team <TEAM_ID>`. Use `--unsigned` when no signing identity is available.
 
-See [scripts/README.md](scripts/README.md) for Debug, Beta, unsigned builds, and the rest of the script entry points.
+See [scripts/README.md](scripts/README.md) for Debug, Beta, unsigned builds, DMG packaging, and the rest of the script entry points.
 
 ## Quick start
 

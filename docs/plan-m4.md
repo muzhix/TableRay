@@ -558,12 +558,28 @@ pub struct ScriptRunReport {
 | **中文润色（2026-12-31）** | 按用户反馈重写 [README.zh-CN.md](../README.zh-CN.md) 口吻：去掉英译腔和套话，改为短句、直接的中文工程表达。章节、命令、路径、徽章、未交付项与无 LICENSE 说明均保留。英文 [README.md](../README.md) 未改。本机 Linux 复跑 `./scripts/check.sh` 退出码 `0`（Rust 门禁通过；Swift 检查仍因宿主为 Linux 未运行） |
 | **中文标题（2026-12-31）** | [README.zh-CN.md](../README.zh-CN.md) 将「它做什么」改为「能力范围」，避免英文直译，并与后文「功能」区分。其余小标题（安装、快速开始、功能、安全、开发、许可）已是自然中文，未改。英文 README 未改 |
 
-### 7.6 CI 修复：补齐 `dtolnay/rust-toolchain` 必填 `toolchain` 输入（2026-12-31）
+### 7.6 本轮工程补充（Release DMG 流水线）
+
+| 项 | 状态 | 完成日期 | 实测证据 | 阻断项 / 备注 |
+|---|---|---|---|---|
+| Tag / 手动触发的 GitHub Release DMG 打包 | `本地打包已验证；GitHub Actions 远端实跑未验证` | 2026-12-31 | `./scripts/package-dmg.sh --unsigned --version 0.1.0` 产出 `dist/TableRay-0.1.0-macOS.dmg`（约 13 MiB）；挂载后含 `TableRay.app`（`CFBundleShortVersionString=0.1.0`，Bundle ID `app.tableray.TableRay`）与 `Applications` 快捷方式；`./scripts/check.sh` 全绿 | 未推送 tag、未在 GitHub 上手动发起 workflow；Developer ID 签名与公证仍属 M6。当前流水线发布未签名 DMG |
+
+### 7.7 文档同步：README 安装说明（2026-12-31）
 
 | 项 | 内容 |
 |---|---|
-| **状态** | `toolchain 输入已修复；Engine Linux 已通过；macos-app 暴露 cargo-deny 安装目录缺失，已补 mkdir -p，待复跑` |
+| **状态** | `已完成（文档）` |
+| **产出** | 同步 [README.md](../README.md) 与 [README.zh-CN.md](../README.zh-CN.md) 的简介与安装节：写明公开 GitHub Release 仍未发布、`v0.1.0` 尚无 DMG 资产、可用 `./scripts/package-dmg.sh` 本地打包，以及 Release 流水线在 M6 前发布未签名 DMG |
+| **事实边界** | `gh release list` 为空；远端 tag 仅有 `v0.1.0`（指向 `22e1647`）；签名 `.dmg` 分发仍属 M6。未添加 Release / MIT 徽章 |
+| **实测证据** | 本机 Apple Silicon macOS 执行 `./scripts/check.sh`，退出码 `0`。日志结论：`check.sh (full Rust + macOS Swift gate) passed.` |
+| **阻断项 / 未验证** | GitHub Actions Release 远端实跑仍未验证；演示录像与项目许可证仍缺失 |
+
+### 7.8 CI 修复：补齐 `dtolnay/rust-toolchain` 必填 `toolchain` 输入（2026-12-31）
+
+| 项 | 内容 |
+|---|---|
+| **状态** | `toolchain 输入与 cargo-deny 安装目录已修复；Engine Linux 已通过；macos-app 在 run 52986858168 因 hosted runner 容量取消，待复跑` |
 | **原因** | `.github/workflows/ci.yml` 中 `engine-linux` 与 `macos-app` 均使用 `dtolnay/rust-toolchain@master`，但未提供该 Action 的必填输入 `toolchain`。日志报 `'toolchain' is a required input`，作业在安装工具链阶段退出，后续 `./scripts/check.sh` 与双库测试均未执行。`main` 上同一失败已存在；README PR #2 合并后该问题仍在。补齐输入后，`macos-app` 工具链安装已成功，但下一步 `install` `cargo-deny` 失败：macOS BSD `install` 报 `/Users/runner/.cargo/bin/INS@…: No such file or directory`，因为 runner 上 `$HOME/.cargo/bin` 尚不存在。`.agents/setup.sh` 在安装前已有 `mkdir -p "$CARGO_BIN"`，CI 工作流漏了这一步 |
 | **改动** | 两处均补上 `toolchain: "1.101.0"`。取值来自仓库已锁定的 `rust-toolchain.toml` `channel = "1.101.0"`，并与 `dev-landing.md`、`engine/Cargo.toml` 的 `rust-version = "1.101.0"` 一致。未改 Rust 版本。`macos-app` 保留原有 `targets: aarch64-apple-darwin`。两处 `cargo-deny` 安装前增加 `mkdir -p "$HOME/.cargo/bin"`，与 `.agents/setup.sh` 对齐 |
-| **实测证据** | 本机 Linux：`rustc 1.101.0`；`./scripts/doctor.sh` 0 blocking issues；`./scripts/check.sh` 退出码 `0`（rustfmt / clippy `-D warnings` / `cargo-deny` advisories+bans+licenses+sources ok / `check-boundaries.sh` / UniFFI 零漂移 / Rust 单测 70 passed、2 ignored）。日志结论：`check.sh (Rust engine, cargo-deny, DAG boundaries, and UniFFI drift checks) passed.` PR #3 首轮 CI（run `52986136709`）：`engine-linux` 成功——工具链步骤通过，`check.sh --engine-only` 输出 `check.sh (--engine-only) passed.`，`test-dbs.sh --all` 中 `S3a`/`S3b`/`D02`/`D04`/`M2`/`D07` 全 PASS，`S2-Rust` PASS。`macos-app` 工具链步骤成功，失败点已不是缺少 `toolchain` 输入 |
-| **阻断项 / 未验证** | ① 宿主为 Linux，SwiftFormat / SwiftLint / `swift test` **未运行**；② 本机 Docker daemon 不可用，本地 `./scripts/test-dbs.sh` **未验证**（GitHub `engine-linux` 已跑通双库）；③ `macos-app` 在补 `mkdir -p` 后的复跑结果待下一轮 CI |
+| **实测证据** | 本机 Linux：`rustc 1.101.0`；`./scripts/doctor.sh` 0 blocking issues；`./scripts/check.sh` 退出码 `0`（rustfmt / clippy `-D warnings` / `cargo-deny` advisories+bans+licenses+sources ok / `check-boundaries.sh` / UniFFI 零漂移 / Rust 单测 70 passed、2 ignored）。日志结论：`check.sh (Rust engine, cargo-deny, DAG boundaries, and UniFFI drift checks) passed.` PR #3 首轮 CI（run `52986136709`）：`engine-linux` 成功。补 `mkdir -p` 后 run `52986858168`（commit `54b9d9f`）：`engine-linux` 成功——工具链步骤通过，`check.sh --engine-only` 输出 `check.sh (--engine-only) passed.`，`test-dbs.sh --all` 中 `S3a`/`S3b`/`D02`/`D04`/`M2`/`D07` 全 PASS，`S2-Rust` PASS。`macos-app` 未获得 hosted macOS arm64 runner，作业在排队后被取消，未执行任何步骤 |
+| **阻断项 / 未验证** | ① 宿主为 Linux，SwiftFormat / SwiftLint / `swift test` **未运行**；② 本机 Docker daemon 不可用，本地 `./scripts/test-dbs.sh` **未验证**（GitHub `engine-linux` 已跑通双库）；③ `macos-app` 在补 `mkdir -p` 后尚未真正跑完，需复跑确认双轨通过 |

@@ -1,6 +1,7 @@
 TableRay-Light-Dark/
 TableRay-A4/
 .DS_Store
+graphify-out/
 
 # Rust build artifacts
 /engine/target/
@@ -19,3 +20,7 @@ xcuserdata/
 .scratch/
 fixtures/.generated/
 fixtures/*.srl
+
+# Release packaging output
+/dist/
+
