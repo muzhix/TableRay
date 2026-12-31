@@ -101,17 +101,6 @@ public struct ExportSheetView: View {
                 formatSection
                 previewSection(sample: sample)
             },
-            footerLeading: {
-                HStack(spacing: 5) {
-                    Image(systemName: "lock.doc")
-                        .font(.system(size: 11))
-                        .foregroundStyle(SemanticTokens.secondaryText)
-                    Text("同目录 0600 临时文件原子更名，取消或磁盘满零损毁")
-                        .font(.system(size: 11))
-                        .foregroundStyle(SemanticTokens.secondaryText)
-                        .lineLimit(1)
-                }
-            },
             footerTrailing: {
                 Button("取消", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
