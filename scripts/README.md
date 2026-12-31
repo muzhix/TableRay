@@ -15,6 +15,7 @@
 | `dev-dbs.sh` | 启停本地 Docker `mysql:8.4.4` + `postgres:17.2` 测试容器并导入 `fixtures/` | macOS / Linux |
 | `test-dbs.sh` | 运行真实 MySQL 8.4 + PostgreSQL 17 集成与故障注入测试 | macOS / Linux |
 | `bench-results.sh` | 运行宽表、百万行流式导出与冷启动性能采样 | macOS / Linux |
+| `bump_version.sh` | 一键同步调整整个项目的版本号（Rust workspace、`Cargo.lock` 与 macOS `Info.plist`） | macOS / Linux |
 | `lib.sh` | 公共辅助函数库（供其他脚本 `source`，不单独执行） | macOS / Linux |
 
 ---
@@ -129,4 +130,33 @@
 
 # 性能与内存基准采样
 ./scripts/bench-results.sh
+```
+
+---
+
+## 5. 一键调整项目版本（`bump_version.sh`）
+
+统一同步 Rust 引擎工作区（`engine/Cargo.toml` 的 `[workspace.package].version`，由 7 个 crate 共同继承并编译进 `EngineInfo.engine_version`）、`engine/Cargo.lock`（离线仅更新 workspace 条目，不升级外部依赖）与 macOS 壳层 `apps/macos/TableRayShell/Info.plist`（`CFBundleShortVersionString` 取 `MAJOR.MINOR.PATCH` 核心版本号，`CFBundleVersion` 默认自增 `+1`）。
+
+```bash
+# 查看当前各端版本号
+./scripts/bump_version.sh show
+
+# 校验 Cargo.toml / Cargo.lock / Info.plist 版本是否一致
+./scripts/bump_version.sh --check
+
+# 指定完整 SemVer 版本号（Info.plist 自动取核心三段，build 号默认 +1）
+./scripts/bump_version.sh 0.4.0
+./scripts/bump_version.sh 0.5.0-beta.1
+
+# 按语义位递增（major / minor / patch），可附带 --pre 预发布标签
+./scripts/bump_version.sh minor
+./scripts/bump_version.sh minor --pre beta.1
+./scripts/bump_version.sh patch --keep-build
+
+# 仅递增 macOS CFBundleVersion（不改 SemVer）
+./scripts/bump_version.sh build
+
+# 预演改动，不写盘
+./scripts/bump_version.sh 1.0.0 --build 100 --dry-run
 ```

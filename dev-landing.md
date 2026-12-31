@@ -271,7 +271,8 @@ TableRay/
 │   ├── build-macos.sh                    # 编译打包 TableRay.app（支持 --auto-rust / --skip-rust）
 │   ├── dev-macos.sh                      # 本地快速增量构建、重启与 --watch 文件监听热重启
 │   ├── test-dbs.sh                       # 运行真实 MySQL 8.4 + PostgreSQL 17 集成与故障注入测试（支持 --mysql / --pg）
-│   └── bench-results.sh                  # 宽表/百万行导出性能与内存采样基准
+│   ├── bench-results.sh                  # 宽表/百万行导出性能与内存采样基准
+│   └── bump_version.sh                   # 一键同步调整 Rust workspace、Cargo.lock 与 macOS Info.plist 版本号
 └── docs/
     ├── architecture/                     # 桌面 UI 与核心引擎架构图、白皮书版及生图提示词
     ├── adr/                              # 架构决策记录（0001+, M0 S1–S6 结论均落此）
@@ -538,6 +539,7 @@ apps/macos/Packages/TableRayApp/
 ./scripts/dev-macos.sh         # 本地快速 Debug 增量构建并重启 TableRay.app（支持 --watch 监听自动重编重启）
 ./scripts/test-dbs.sh          # 运行真实 MySQL 8.4 + PostgreSQL 17 集成测试、并发冲突与断线故障注入（支持 --mysql / --pg）
 ./scripts/bench-results.sh     # 运行 200 列宽表与 100 万行流式导出性能/内存采样
+./scripts/bump_version.sh      # 一键同步调整整个项目的版本号（支持 show / --check / major / minor / patch / build / X.Y.Z[-pre]）
 ```
 
 ### 10.3 CI 双轨流水线（`.github/workflows/ci.yml`）
