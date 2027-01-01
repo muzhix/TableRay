@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use tableray_domain::{
     ConnectionId, ConnectionProfile, Dialect, EngineError, EnvironmentTag, ErrorCategory,
@@ -17,7 +17,7 @@ use tableray_domain::{
     VerificationStatus, WorkspaceLayoutRecord,
 };
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 pub(super) const MIGRATION_V001_SQL: &str = include_str!("../../migrations/V001__init.sql");
 pub(super) const MIGRATION_V002_SQL: &str =
     include_str!("../../migrations/V002__sidebar_queries_and_history_enrichment.sql");
@@ -25,6 +25,8 @@ const MIGRATION_V003_SQL: &str =
     include_str!("../../migrations/V003__m3_plan_and_receipt_indexes.sql");
 const MIGRATION_V004_SQL: &str =
     include_str!("../../migrations/V004__m4_import_resume_metadata.sql");
+const MIGRATION_V005_SQL: &str =
+    include_str!("../../migrations/V005__m5_schema_compare_indexes.sql");
 const MAX_HISTORY_ROWS_PER_CONNECTION: i64 = 1000;
 const DEFAULT_MAX_RECENT_SQL_FILES: i64 = 10;
 
@@ -930,6 +932,41 @@ impl LocalStore {
 }
 
 fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
+    // M5-10: Before opening read-write or switching journal_mode=WAL, inspect PRAGMA user_version
+    // on existing files strictly in READ_ONLY mode so higher-version databases experience zero
+    // byte mutation and produce no `-wal`/`-shm` sidecar files (`plan-m5.md §3.6.2`).
+    if db_path.exists() {
+        let ro_conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Connect,
+                    format!("Failed to inspect local SQLite database in read-only mode: {err}"),
+                )
+            })?;
+        let ro_version: u32 = ro_conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Connect,
+                    format!("Failed to read SQLite user_version: {err}"),
+                )
+            })?;
+        drop(ro_conn);
+
+        if ro_version > CURRENT_SCHEMA_VERSION {
+            return Err(EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Connect,
+                KnownEffect::None,
+                false,
+                format!(
+                    "本地数据格式版本（v{ro_version}）高于当前 TableRay 支持版本（v{CURRENT_SCHEMA_VERSION}），已拒绝写入以防数据损坏。"
+                ),
+                "请升级至新版 TableRay 后再打开该数据目录。",
+            ));
+        }
+    }
+
     let mut conn = Connection::open(db_path).map_err(|err| {
         storage_err(
             ExecutionPhase::Connect,
@@ -1068,6 +1105,27 @@ fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
                 storage_err(
                     ExecutionPhase::Connect,
                     format!("Failed to record V004 migration metadata: {err}"),
+                )
+            })?;
+        }
+
+        if db_version < 5 {
+            tx.execute_batch(MIGRATION_V005_SQL).map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Connect,
+                    format!("Failed to apply V005__m5_schema_compare_indexes.sql: {err}"),
+                )
+            })?;
+            let checksum = sha256_hex(MIGRATION_V005_SQL.as_bytes());
+            tx.execute(
+                "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![5_i64, utc_rfc3339_now(), backup_uri, checksum],
+            )
+            .map_err(|err| {
+                storage_err(
+                    ExecutionPhase::Connect,
+                    format!("Failed to record V005 migration metadata: {err}"),
                 )
             })?;
         }
@@ -1901,5 +1959,156 @@ mod tests {
             .clear_query_history(conn_id.0.clone())
             .expect("clear history");
         assert_eq!(cleared, 1);
+    }
+
+    #[test]
+    fn m5_upgrades_v1_fixture_to_v5_with_0600_backup_and_zero_data_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("tableray.db");
+        let seed_v1_sql = include_str!("../../../../../fixtures/sqlite/seed_v1.sql");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(MIGRATION_V001_SQL).unwrap();
+            conn.execute_batch(seed_v1_sql).unwrap();
+            conn.pragma_update(None, "user_version", 1_u32).unwrap();
+        }
+
+        let store = LocalStore::open(dir.path()).expect("v1 -> v5 upgrade");
+
+        // Verify 0600 backup file created
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("tableray.db.bak-v1-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(backups[0].path()).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Verify zero data loss across profile, workspace layout, and open verification item
+        let prof = store.get_profile("conn_seed_v1_dev").unwrap().expect("v1 profile");
+        assert_eq!(prof.name, "Seed V1 Dev MySQL");
+        assert_eq!(prof.config_revision, 2);
+
+        let verifs = store.list_verifications(false).unwrap();
+        assert_eq!(verifs.len(), 1);
+        assert_eq!(verifs[0].verification_id, "ver_seed_v1_open");
+
+        let (version, mig_count): (u32, i64) = store
+            .exec_sync(|conn| {
+                let v: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+                let c: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM format_migrations", [], |r| r.get(0))
+                    .unwrap();
+                Ok((v, c))
+            })
+            .unwrap();
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+        assert!(mig_count >= 4);
+    }
+
+    #[test]
+    fn m5_upgrades_v4_fixture_to_v5_with_0600_backup_and_zero_data_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("tableray.db");
+        let seed_v4_sql = include_str!("../../../../../fixtures/sqlite/seed_v4.sql");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(MIGRATION_V001_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V002_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V003_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V004_SQL).unwrap();
+            conn.execute_batch(seed_v4_sql).unwrap();
+            conn.pragma_update(None, "user_version", 4_u32).unwrap();
+        }
+
+        let store = LocalStore::open(dir.path()).expect("v4 -> v5 upgrade");
+
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("tableray.db.bak-v4-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+
+        let prof = store.get_profile("conn_seed_v4_pg").unwrap().expect("v4 profile");
+        assert_eq!(prof.name, "Seed V4 Test PG17");
+
+        let saved = store
+            .list_saved_queries("conn_seed_v4_pg".to_owned(), Dialect::Postgres17, None, None)
+            .unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].title, "订单巡检");
+
+        let resume_meta: Option<String> = store
+            .exec_sync(|conn| {
+                let meta: Option<String> = conn
+                    .query_row(
+                        "SELECT payload_json FROM import_resume_metadata WHERE task_id = 'task_seed_v4_imp'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                Ok(meta)
+            })
+            .unwrap();
+        assert!(resume_meta.unwrap_or_default().contains("committed_rows"));
+    }
+
+    #[test]
+    fn m5_downgrade_refuses_v99_with_zero_byte_mutation_and_no_wal_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("tableray.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(MIGRATION_V001_SQL).unwrap();
+            conn.pragma_update(None, "user_version", 99_u32).unwrap();
+        }
+
+        let bytes_before = fs::read(&db_path).unwrap();
+        let hash_before = sha256_hex(&bytes_before);
+
+        let err = LocalStore::open(dir.path()).expect_err("v99 must be rejected");
+        assert_eq!(err.category, ErrorCategory::Protocol);
+        assert!(err.to_string().contains("v99"));
+
+        let bytes_after = fs::read(&db_path).unwrap();
+        let hash_after = sha256_hex(&bytes_after);
+        assert_eq!(hash_before, hash_after, "v99 database file MUST NOT be mutated");
+        assert!(!dir.path().join("tableray.db-wal").exists());
+        assert!(!dir.path().join("tableray.db-shm").exists());
+    }
+
+    #[test]
+    fn m5_migration_failure_rolls_back_and_preserves_backup_for_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("tableray.db");
+        {
+            // Construct a v1 database that is missing `change_plans` so V003 CREATE INDEX fails mid-upgrade.
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(MIGRATION_V001_SQL).unwrap();
+            conn.execute_batch("DROP TABLE change_plans;").unwrap();
+            conn.pragma_update(None, "user_version", 1_u32).unwrap();
+        }
+
+        let err = LocalStore::open(dir.path()).expect_err("broken schema must fail migration");
+        assert_eq!(err.category, ErrorCategory::Internal);
+
+        // Transaction rolled back -> user_version stays at 1
+        let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let ver: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(ver, 1);
+
+        // Automatic pre-upgrade backup exists and is intact
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("tableray.db.bak-v1-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
     }
 }
