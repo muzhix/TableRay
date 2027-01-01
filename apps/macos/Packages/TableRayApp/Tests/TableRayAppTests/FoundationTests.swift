@@ -46,7 +46,10 @@ struct FoundationTests {
         #expect(meta.driverSummaries.count == 2)
 
         #if DEBUG
-            let rounds = 3
+            // Debug keeps the relaxed 80 ms budget, but P95 needs enough samples.
+            // Three rounds made P95 identical to Max, so one cold/noisy GitHub runner
+            // sample failed the gate even when P50 stayed near 36 ms.
+            let rounds = 20
             let budgetMs = 80.0
         #else
             let rounds = 20
@@ -55,7 +58,8 @@ struct FoundationTests {
         let report = try await client.runSyntheticStreamBenchmark(
             totalRows: 100_000,
             columnCount: 20,
-            rounds: rounds
+            rounds: rounds,
+            warmupRounds: 1
         )
         let summary = String(
             format: "[S2-Swift] 100k x 20 (%d rounds): first P50=%.2fms P95=%.2fms Max=%.2fms | full P50=%.2fms",

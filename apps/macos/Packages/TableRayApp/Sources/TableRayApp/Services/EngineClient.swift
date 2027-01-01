@@ -123,14 +123,16 @@ public final class EngineClient: @unchecked Sendable {
     public func runSyntheticStreamBenchmark(
         totalRows: UInt64 = 100_000,
         columnCount: UInt32 = 20,
-        rounds: Int = 20
+        rounds: Int = 20,
+        warmupRounds: Int = 1
     ) async throws -> SyntheticBatchBenchReport {
         var firstBatchMs: [Double] = []
         var fullStreamMs: [Double] = []
         firstBatchMs.reserveCapacity(rounds)
         fullStreamMs.reserveCapacity(rounds)
 
-        for _ in 0 ..< rounds {
+        let totalRounds = max(0, warmupRounds) + max(0, rounds)
+        for round in 0 ..< totalRounds {
             let runId = try handle.startSyntheticStream(
                 totalRows: totalRows,
                 columnCount: columnCount
@@ -140,6 +142,7 @@ public final class EngineClient: @unchecked Sendable {
 
             var cursor: UInt64 = 0
             var batchIdx = 0
+            var firstBatchElapsedMs = 0.0
             while true {
                 let ffiBatch = try handle.readBatch(
                     runId: runId,
@@ -149,7 +152,7 @@ public final class EngineClient: @unchecked Sendable {
                 )
                 let decoded = EngineBridgeMapper.fromFfiBatch(ffiBatch)
                 if batchIdx == 0 {
-                    firstBatchMs.append(Self.durationToMs(startTime.duration(to: .now)))
+                    firstBatchElapsedMs = Self.durationToMs(startTime.duration(to: .now))
                 }
                 cursor += UInt64(decoded.rows.count)
                 batchIdx += 1
@@ -157,8 +160,12 @@ public final class EngineClient: @unchecked Sendable {
                     break
                 }
             }
-            fullStreamMs.append(Self.durationToMs(startTime.duration(to: .now)))
+            let fullElapsedMs = Self.durationToMs(startTime.duration(to: .now))
             _ = handle.closeStream(runId: runId)
+            if round >= warmupRounds {
+                firstBatchMs.append(firstBatchElapsedMs)
+                fullStreamMs.append(fullElapsedMs)
+            }
         }
 
         firstBatchMs.sort()
