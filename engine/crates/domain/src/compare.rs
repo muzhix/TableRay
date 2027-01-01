@@ -489,6 +489,7 @@ pub struct PrecheckItem {
 pub enum MigrationBundleMode {
     SingleSqlFile,
     DirectoryBundle,
+    PrechecksOnly,
 }
 
 /// Rendering options for deterministic vs timestamped audit SQL output.
@@ -553,6 +554,9 @@ pub struct EmittedMigrationSql {
     pub summary: String,
     pub requires_non_tx: bool,
     pub risk_reason_extra: Option<String>,
+    /// Optional explicit phase override (e.g., splitting `ModifyIndex` into Phase 2 DropIndex + Phase 7 AddIndex,
+    /// or scheduling metadata-only index comment/visibility updates in Phase 6).
+    pub phase_override: Option<MigrationStepPhase>,
 }
 
 /// Pure synchronous SPI for dialect-specific schema normalization (`ADR-0012`).
@@ -594,8 +598,32 @@ pub trait DialectNormalizer: Send + Sync {
         }
         let ordinal_delta = dropped.ordinal.abs_diff(added.ordinal);
         score += 10u32.saturating_sub(ordinal_delta.min(10));
+        score += compute_column_name_similarity_bonus(&dropped.name, &added.name);
         score
     }
+}
+
+/// Deterministic column-name similarity bonus (0..=25) favoring shared snake_case tokens
+/// or common prefix/suffix (e.g. `customer_phone` <-> `buyer_phone`).
+fn compute_column_name_similarity_bonus(old_name: &str, new_name: &str) -> u32 {
+    let a = old_name.trim().to_ascii_lowercase();
+    let b = new_name.trim().to_ascii_lowercase();
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+    let a_tokens: Vec<&str> = a.split('_').filter(|t| !t.is_empty()).collect();
+    let b_tokens: Vec<&str> = b.split('_').filter(|t| !t.is_empty()).collect();
+    let shared_tokens = a_tokens.iter().filter(|tok| b_tokens.contains(tok)).count();
+    let max_tokens = a_tokens.len().max(b_tokens.len()).max(1);
+    let token_bonus = ((shared_tokens * 20) / max_tokens) as u32;
+
+    let same_suffix = a_tokens.last().is_some() && a_tokens.last() == b_tokens.last();
+    let suffix_bonus = if same_suffix && a_tokens.len() > 1 && b_tokens.len() > 1 {
+        5
+    } else {
+        0
+    };
+    (token_bonus + suffix_bonus).min(25)
 }
 
 /// Pure synchronous SPI for dialect-specific migration DDL and precheck SQL emission (`ADR-0012`).
@@ -741,11 +769,20 @@ pub fn format_column_default_clause(
         ColumnDefaultKind::Literal(val) => {
             let trimmed = val.trim();
             let already_quoted = is_safely_single_quoted(trimmed);
+            let is_pg_cast_literal = dialect == Dialect::Postgres17
+                && trimmed.find("::").is_some_and(|idx| {
+                    let lhs = trimmed[..idx].trim();
+                    let rhs = trimmed[idx + 2..].trim();
+                    is_safely_single_quoted(lhs)
+                        && !rhs.is_empty()
+                        && !rhs.contains(';')
+                        && !rhs.contains("--")
+                });
             let unquoted_numeric_or_bool = is_numeric_or_bool_type(data_type)
                 && (trimmed.eq_ignore_ascii_case("true")
                     || trimmed.eq_ignore_ascii_case("false")
                     || trimmed.parse::<f64>().is_ok());
-            if already_quoted || unquoted_numeric_or_bool {
+            if already_quoted || is_pg_cast_literal || unquoted_numeric_or_bool {
                 format!(" DEFAULT {trimmed}")
             } else {
                 format!(" DEFAULT {}", quote_sql_string(val))
@@ -780,6 +817,9 @@ pub fn format_column_default_clause(
 ///   because PG 17.0..17.99 are all patch releases of major version 17!)
 #[must_use]
 pub fn parse_dialect_major_minor(dialect: Dialect, raw_version: &str) -> Option<(u32, u32)> {
+    if dialect == Dialect::MySql84 && raw_version.to_ascii_lowercase().contains("mariadb") {
+        return None;
+    }
     let token = raw_version
         .split(|c: char| !(c.is_ascii_digit() || c == '.'))
         .find(|part| !part.is_empty() && part.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
@@ -1057,6 +1097,33 @@ mod tests {
                 &ColumnDefaultKind::Expression("CURRENT_TIMESTAMP".to_owned())
             ),
             " DEFAULT CURRENT_TIMESTAMP"
+        );
+        // E-01 regression: PG `'literal'::type` must NEVER be double-quoted.
+        assert_eq!(
+            format_column_default_clause(
+                Dialect::Postgres17,
+                "character varying(32)",
+                &ColumnDefaultKind::Literal("'pending'::character varying".to_owned())
+            ),
+            " DEFAULT 'pending'::character varying"
+        );
+        assert_eq!(
+            format_column_default_clause(
+                Dialect::Postgres17,
+                "character varying(32)",
+                &ColumnDefaultKind::Expression("'pending'::character varying".to_owned())
+            ),
+            " DEFAULT 'pending'::character varying"
+        );
+        // E-14 regression: reject MariaDB fork version string for MySQL 8.4 baseline.
+        assert_eq!(
+            parse_dialect_major_minor(Dialect::MySql84, "8.4.4-MariaDB"),
+            None
+        );
+        // E-14 regression: name similarity bonus favors shared snake_case tokens.
+        assert!(
+            compute_column_name_similarity_bonus("customer_phone", "buyer_phone")
+                > compute_column_name_similarity_bonus("customer_phone", "shipping_city")
         );
     }
 }

@@ -66,6 +66,9 @@ public extension SchemaCompareViewModel {
         let targetSchemaOpt = normalizeOptionalSchema(targetSchema, dialect: target.profile.dialect)
         let desiredScope = makeScope(schema: desiredSchemaOpt, tableName: focusedTableName)
         let targetScope = makeScope(schema: targetSchemaOpt, tableName: focusedTableName)
+        // ADR-0012 / E-08: NEVER persist either side's snapshot when ANY side is Protected / ReadOnlyGuard.
+        let allowLocalStore = desired.profile.safetyProfile == .standard
+            && target.profile.safetyProfile == .standard
 
         do {
             async let desiredTask = engine.captureDatabaseSchemaSnapshot(
@@ -74,7 +77,8 @@ public extension SchemaCompareViewModel {
                 schema: desiredSchemaOpt,
                 scope: desiredScope,
                 passwordOrToken: desired.secrets.db,
-                sshPassword: desired.secrets.ssh
+                sshPassword: desired.secrets.ssh,
+                allowLocalStore: allowLocalStore
             )
             async let targetTask = engine.captureDatabaseSchemaSnapshot(
                 connectionId: target.profile.connectionId,
@@ -82,7 +86,8 @@ public extension SchemaCompareViewModel {
                 schema: targetSchemaOpt,
                 scope: targetScope,
                 passwordOrToken: target.secrets.db,
-                sshPassword: target.secrets.ssh
+                sshPassword: target.secrets.ssh,
+                allowLocalStore: allowLocalStore
             )
             let (dSnap, tSnap) = try await (desiredTask, targetTask)
             desiredSnapshot = dSnap
@@ -90,12 +95,6 @@ public extension SchemaCompareViewModel {
             isConfigStale = false
             staleConfigDetail = nil
             recomputeDiffAndPlan(applyDefaults: true)
-            if hasStrictSafetyGuard {
-                statusBanner = (
-                    message: "安全护栏生效：本次比较快照与迁移计划仅驻留内存，不写入本地历史库。",
-                    isWarning: false
-                )
-            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -113,8 +112,15 @@ public extension SchemaCompareViewModel {
         if let sshPassword, !sshPassword.isEmpty {
             transientSshPasswords[prompt.profile.connectionId] = sshPassword
         }
+        let purpose = pendingCredentialPurpose
+        pendingCredentialPurpose = .captureAndCompare
         credentialPrompt = nil
-        Task { await captureAndCompare() }
+        switch purpose {
+        case .captureAndCompare:
+            Task { await captureAndCompare() }
+        case let .discovery(isTarget):
+            Task { await refreshEndpointDiscovery(isTarget: isTarget, forceNetwork: true) }
+        }
     }
 
     /// Copies the rendered migration SQL to the macOS pasteboard.
@@ -125,20 +131,10 @@ public extension SchemaCompareViewModel {
         statusBanner = (message: "已复制迁移 SQL 到剪贴板（共 \(plan.steps.count) 步，仅导出审查，未执行）。", isWarning: false)
     }
 
-    /// Exports only the read-only precheck SQL via `NSSavePanel`.
+    /// Exports only the read-only precheck SQL atomically via Rust `exportMigrationBundle(.prechecksOnly)` (`0600` +
+    /// `fsync`).
     func exportPrechecksOnly() {
-        guard let plan else { return }
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = defaultExportBaseName() + "-prechecks.sql"
-        panel.canCreateDirectories = true
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                try plan.renderedPrechecksSql.write(to: url, atomically: true, encoding: .utf8)
-                statusBanner = (message: "已导出只读前置预检查询：\(url.lastPathComponent)", isWarning: false)
-            } catch {
-                errorMessage = "导出预检查询失败：\(error.localizedDescription)"
-            }
-        }
+        exportMigrationBundle(mode: .prechecksOnly)
     }
 
     /// Exports the `PlanOnly` migration bundle atomically via `NSSavePanel` -> Rust `exportMigrationBundle`.
@@ -150,26 +146,33 @@ public extension SchemaCompareViewModel {
         case .singleSqlFile:
             panel.title = "导出迁移 SQL（PlanOnly）"
             panel.nameFieldStringValue = defaultExportBaseName() + ".sql"
+        case .prechecksOnly:
+            panel.title = "仅导出只读前置预检查询"
+            panel.nameFieldStringValue = defaultExportBaseName() + "-prechecks.sql"
         case .directoryBundle:
             panel.title = "导出完整迁移目录包（migration.sql / prechecks.sql / report.md）"
             panel.nameFieldStringValue = defaultExportBaseName() + "-bundle"
         }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
+            // Freeze & persist plan via `prepareMigrationPlan` ONLY on explicit export (respects
+            // Protected/ReadOnlyGuard).
+            let exportPlan = try freezePlanForExport() ?? plan
             let receipt = try engine.exportMigrationBundle(
-                planJson: plan.planJson,
+                planJson: exportPlan.planJson,
                 outputPath: url.path,
                 bundleMode: mode
             )
             let countDesc = receipt.writtenFiles.count == 1
                 ? url.lastPathComponent
                 : "\(url.lastPathComponent)（\(receipt.writtenFiles.count) 个文件）"
+            let verb = mode == .prechecksOnly ? "已原子导出只读预检查询" : "已原子导出迁移脚本"
             statusBanner = (
-                message: "已原子导出迁移脚本：\(countDesc)（\(receipt.totalBytes) 字节）。请经评审后在目标环境执行。",
+                message: "\(verb)：\(countDesc)（\(receipt.totalBytes) 字节）。请经评审后在目标环境执行。",
                 isWarning: false
             )
         } catch {
-            errorMessage = "导出迁移脚本失败：\(error.localizedDescription)"
+            errorMessage = "导出失败：\(error.localizedDescription)"
         }
     }
 
@@ -223,6 +226,7 @@ public extension SchemaCompareViewModel {
         if let dbSecret, !requiresSsh || sshSecret != nil {
             return (dbSecret, sshSecret)
         }
+        pendingCredentialPurpose = .captureAndCompare
         credentialPrompt = SchemaCompareCredentialPrompt(
             sideLabel: sideLabel,
             profile: profile,

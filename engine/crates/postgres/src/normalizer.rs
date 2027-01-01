@@ -2,11 +2,12 @@ use tableray_domain::{
     ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointIdentity, Dialect, DialectColumnMeta,
     DialectIndexMeta, DialectNormalizer, DialectSqlEmitter, DialectTableMeta, EmittedMigrationSql,
     EngineError, ErrorCategory, ExecutionPhase, IndexKind, IndexSchemaSpec, IndexSortDirection,
-    KnownEffect, NormalizedColumnMeta, NormalizedColumnSpec, NormalizedDefaultKind,
-    NormalizedIndexKeyPart, NormalizedIndexMeta, NormalizedIndexSpec, NormalizedTableMeta,
-    NormalizedTableSpec, NormalizedTypeFamily, PrecheckItem, PrecheckSeverity, SchemaDiffAction,
-    SchemaDiffItem, TableSchemaSnapshot, UncoveredSchemaItem, format_column_default_clause,
-    quote_pg_ident, quote_sql_string, validate_dialect_token, validate_sql_identifier,
+    KnownEffect, MigrationStepPhase, NormalizedColumnMeta, NormalizedColumnSpec,
+    NormalizedDefaultKind, NormalizedIndexKeyPart, NormalizedIndexMeta, NormalizedIndexSpec,
+    NormalizedTableMeta, NormalizedTableSpec, NormalizedTypeFamily, PrecheckItem, PrecheckSeverity,
+    SchemaDiffAction, SchemaDiffItem, TableSchemaSnapshot, UncoveredSchemaItem,
+    format_column_default_clause, quote_pg_ident, quote_sql_string, validate_dialect_token,
+    validate_sql_identifier,
 };
 
 /// PostgreSQL 17 strongly-typed dialect normalizer (`plan-m5.md §3.2.2`).
@@ -303,13 +304,15 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
 
         match &item.action {
             SchemaDiffAction::CreateTable { desired_table } => {
-                emit_pg_create_table_sql(schema, desired_table, pg_index_concurrently)
+                // Brand-new empty tables never benefit from CONCURRENTLY and shouldn't force non-tx.
+                emit_pg_create_table_sql(schema, desired_table, false)
             }
             SchemaDiffAction::DropTable { .. } => Ok(vec![EmittedMigrationSql {
                 sql: format!("DROP TABLE {tbl}"),
                 summary: item.summary.clone(),
                 requires_non_tx: false,
                 risk_reason_extra: None,
+                phase_override: None,
             }]),
             SchemaDiffAction::AlterTableMeta {
                 desired_comment,
@@ -328,6 +331,7 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::AddColumn { desired_column, .. } => {
@@ -338,6 +342,7 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }];
                 if let Some(c) = desired_column.comment.as_deref().filter(|s| !s.is_empty()) {
                     out.push(EmittedMigrationSql {
@@ -349,6 +354,7 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                         summary: format!("设置列 \"{}\" 注释", desired_column.name),
                         requires_non_tx: false,
                         risk_reason_extra: None,
+                        phase_override: None,
                     });
                 }
                 Ok(out)
@@ -363,32 +369,42 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::AlterColumn {
                 desired_column,
+                target_column,
                 type_changed,
                 nullable_changed,
                 default_changed,
                 comment_changed,
+                charset_or_collation_changed,
+                extra_changed,
                 ..
             } => emit_pg_alter_column_steps(
                 &tbl,
                 desired_column,
+                target_column,
                 *type_changed,
                 *nullable_changed,
                 *default_changed,
                 *comment_changed,
+                *charset_or_collation_changed,
+                *extra_changed,
             ),
             SchemaDiffAction::RenameColumn {
                 old_name,
                 new_name,
                 desired_column,
+                target_column,
                 also_alters_definition,
                 type_changed,
                 nullable_changed,
                 default_changed,
                 comment_changed,
+                charset_or_collation_changed,
+                extra_changed,
                 ..
             } => {
                 validate_sql_identifier(old_name, "column")?;
@@ -402,15 +418,19 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                     summary: format!("重命名列 \"{old_name}\" → \"{new_name}\""),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }];
                 if *also_alters_definition {
                     let extra = emit_pg_alter_column_steps(
                         &tbl,
                         desired_column,
+                        target_column,
                         *type_changed,
                         *nullable_changed,
                         *default_changed,
                         *comment_changed,
+                        *charset_or_collation_changed,
+                        *extra_changed,
                     )?;
                     out.extend(extra);
                 }
@@ -430,14 +450,46 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::ModifyIndex {
                 desired_index,
                 target_index,
-                ..
+                desired_normalized,
+                target_normalized,
             } => {
                 validate_sql_identifier(&target_index.name, "index")?;
+                let only_comment = desired_normalized.kind == target_normalized.kind
+                    && desired_normalized.method == target_normalized.method
+                    && desired_normalized.key_parts == target_normalized.key_parts
+                    && desired_normalized.include_columns == target_normalized.include_columns
+                    && desired_normalized.dialect_meta == target_normalized.dialect_meta
+                    && desired_normalized.comment != target_normalized.comment;
+                if only_comment {
+                    let comment_sql =
+                        match desired_index.comment.as_deref().filter(|s| !s.is_empty()) {
+                            Some(c) => format!(
+                                "COMMENT ON INDEX {}.{} IS {}",
+                                quote_pg_ident(schema),
+                                quote_pg_ident(&desired_index.name),
+                                quote_sql_string(c)
+                            ),
+                            None => format!(
+                                "COMMENT ON INDEX {}.{} IS NULL",
+                                quote_pg_ident(schema),
+                                quote_pg_ident(&desired_index.name)
+                            ),
+                        };
+                    return Ok(vec![EmittedMigrationSql {
+                        sql: comment_sql,
+                        summary: item.summary.clone(),
+                        requires_non_tx: false,
+                        risk_reason_extra: None,
+                        phase_override: Some(MigrationStepPhase::AlterTableMeta),
+                    }]);
+                }
+
                 let mut out = vec![EmittedMigrationSql {
                     sql: format!(
                         "DROP INDEX {}.{}",
@@ -447,13 +499,14 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                     summary: format!("移除旧索引 \"{}\" 以便重建", target_index.name),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: Some(MigrationStepPhase::DropIndex),
                 }];
-                out.extend(emit_pg_add_index_sql(
-                    schema,
-                    &tbl,
-                    desired_index,
-                    pg_index_concurrently,
-                )?);
+                let mut rebuilt =
+                    emit_pg_add_index_sql(schema, &tbl, desired_index, pg_index_concurrently)?;
+                for stmt in &mut rebuilt {
+                    stmt.phase_override = Some(MigrationStepPhase::AddIndex);
+                }
+                out.extend(rebuilt);
                 Ok(out)
             }
         }
@@ -576,7 +629,15 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                 }
             }
             SchemaDiffAction::RenameColumn {
-                old_name, new_name, ..
+                old_name,
+                new_name,
+                desired_column,
+                target_column,
+                desired_normalized,
+                target_normalized,
+                also_alters_definition,
+                nullable_changed,
+                ..
             } => {
                 let old_lit = quote_sql_string(old_name);
                 let new_lit = quote_sql_string(new_name);
@@ -585,13 +646,51 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
                     title: format!(
                         "确认 \"{target_label}\" 存在旧列 \"{old_name}\" 且未占用新列名 \"{new_name}\""
                     ),
-                    target_table: target_label,
+                    target_table: target_label.clone(),
                     severity: PrecheckSeverity::Warning,
                     sql: format!(
                         "SELECT a.attname FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = {schema_lit} AND c.relname = {tbl_lit} AND a.attname IN ({old_lit}, {new_lit}) AND NOT a.attisdropped;"
                     ),
                     expected_condition: format!("仅返回 1 行 \"{old_name}\"（不含 \"{new_name}\"）"),
                 });
+                if *also_alters_definition {
+                    let old_q = quote_pg_ident(old_name);
+                    if *nullable_changed && target_column.nullable && !desired_column.nullable {
+                        out.push(PrecheckItem {
+                            id: format!("precheck::{}::null_rows", item.diff_item_id),
+                            title: format!(
+                                "校验 \"{target_label}\".\"{old_name}\" 是否存在 NULL 行（改名并改为 NOT NULL 前必检）"
+                            ),
+                            target_table: target_label.clone(),
+                            severity: PrecheckSeverity::Critical,
+                            sql: format!(
+                                "SELECT COUNT(*) AS null_rows FROM {tbl} WHERE {old_q} IS NULL;"
+                            ),
+                            expected_condition: "null_rows = 0".to_owned(),
+                        });
+                    }
+                    if let Some(new_len) = desired_normalized.char_max_length {
+                        let narrowed = target_normalized
+                            .char_max_length
+                            .map_or(target_normalized.canonical_type == "text", |old_len| {
+                                new_len < old_len
+                            });
+                        if narrowed {
+                            out.push(PrecheckItem {
+                                id: format!("precheck::{}::char_overflow", item.diff_item_id),
+                                title: format!(
+                                    "校验 \"{target_label}\".\"{old_name}\" 是否存在超长数据（改名后长度限制 {new_len}）"
+                                ),
+                                target_table: target_label,
+                                severity: PrecheckSeverity::Critical,
+                                sql: format!(
+                                    "SELECT COUNT(*) AS overflow_rows FROM {tbl} WHERE char_length({old_q}) > {new_len};"
+                                ),
+                                expected_condition: "overflow_rows = 0".to_owned(),
+                            });
+                        }
+                    }
+                }
             }
             SchemaDiffAction::DropColumn { target_column, .. } => {
                 let col_lit = quote_sql_string(&target_column.name);
@@ -667,6 +766,7 @@ fn emit_pg_create_table_sql(
                 summary: format!("设置列 \"{}\" 注释", col.name),
                 requires_non_tx: false,
                 risk_reason_extra: None,
+                phase_override: None,
             });
         }
     }
@@ -700,6 +800,7 @@ fn emit_pg_create_table_sql(
         ),
         requires_non_tx: false,
         risk_reason_extra: None,
+        phase_override: None,
     }];
 
     if let Some(c) = table.comment.as_deref().filter(|s| !s.is_empty()) {
@@ -708,6 +809,7 @@ fn emit_pg_create_table_sql(
             summary: format!("设置表 \"{schema}.{}\" 注释", table.identity.object_name),
             requires_non_tx: false,
             risk_reason_extra: None,
+            phase_override: None,
         });
     }
     out.extend(comment_steps);
@@ -755,9 +857,11 @@ fn format_pg_column_def(col: &ColumnSchemaSpec) -> Result<String, EngineError> {
 
     let mut sql = format!("{} {data_type}", quote_pg_ident(&col.name));
     let mut identity_clause: Option<&str> = None;
+    let mut gen_expr: Option<&str> = None;
     if let DialectColumnMeta::Postgres {
         collation,
         identity,
+        generation_expression,
         ..
     } = &col.dialect_meta
     {
@@ -768,6 +872,17 @@ fn format_pg_column_def(col: &ColumnSchemaSpec) -> Result<String, EngineError> {
             sql.push_str(&format!(" COLLATE {}", quote_pg_ident(co.trim())));
         }
         identity_clause = identity.as_deref().filter(|s| !s.trim().is_empty());
+        gen_expr = generation_expression
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
+    }
+
+    if let Some(expr) = gen_expr {
+        sql.push_str(&format!(" GENERATED ALWAYS AS ({}) STORED", expr.trim()));
+        if !col.nullable {
+            sql.push_str(" NOT NULL");
+        }
+        return Ok(sql);
     }
 
     if !col.nullable {
@@ -789,25 +904,47 @@ fn format_pg_column_def(col: &ColumnSchemaSpec) -> Result<String, EngineError> {
     Ok(sql)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_pg_alter_column_steps(
     tbl: &str,
     desired_column: &ColumnSchemaSpec,
+    target_column: &ColumnSchemaSpec,
     type_changed: bool,
     nullable_changed: bool,
     default_changed: bool,
     comment_changed: bool,
+    charset_or_collation_changed: bool,
+    extra_changed: bool,
 ) -> Result<Vec<EmittedMigrationSql>, EngineError> {
     validate_sql_identifier(&desired_column.name, "column")?;
     let col_q = quote_pg_ident(&desired_column.name);
     let data_type = desired_column.data_type.trim();
     let mut out = Vec::new();
 
-    if type_changed {
+    if type_changed || charset_or_collation_changed {
+        let collate_clause =
+            if let DialectColumnMeta::Postgres { collation, .. } = &desired_column.dialect_meta {
+                collation
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("default"))
+                    .map(|co| format!(" COLLATE {}", quote_pg_ident(co.trim())))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+        let summary = if type_changed && charset_or_collation_changed {
+            format!("修改列 \"{}\" 类型与排序规则", desired_column.name)
+        } else if charset_or_collation_changed {
+            format!("修改列 \"{}\" 排序规则", desired_column.name)
+        } else {
+            format!("修改列 \"{}\" 数据类型为 {data_type}", desired_column.name)
+        };
         out.push(EmittedMigrationSql {
-            sql: format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} TYPE {data_type}"),
-            summary: format!("修改列 \"{}\" 数据类型为 {data_type}", desired_column.name),
+            sql: format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} TYPE {data_type}{collate_clause}"),
+            summary,
             requires_non_tx: false,
             risk_reason_extra: None,
+            phase_override: None,
         });
     }
     if nullable_changed {
@@ -821,7 +958,64 @@ fn emit_pg_alter_column_steps(
             summary: format!("修改列 \"{}\" 可空性（{clause}）", desired_column.name),
             requires_non_tx: false,
             risk_reason_extra: None,
+            phase_override: None,
         });
+    }
+    if extra_changed {
+        let target_id = match &target_column.dialect_meta {
+            DialectColumnMeta::Postgres { identity, .. } => {
+                identity.as_deref().filter(|s| !s.trim().is_empty())
+            }
+            _ => None,
+        };
+        let desired_id = match &desired_column.dialect_meta {
+            DialectColumnMeta::Postgres { identity, .. } => {
+                identity.as_deref().filter(|s| !s.trim().is_empty())
+            }
+            _ => None,
+        };
+        match (target_id, desired_id) {
+            (None, Some(mode)) => {
+                let id_kw = if mode.eq_ignore_ascii_case("ALWAYS") {
+                    "ALWAYS"
+                } else {
+                    "BY DEFAULT"
+                };
+                out.push(EmittedMigrationSql {
+                    sql: format!(
+                        "ALTER TABLE {tbl} ALTER COLUMN {col_q} ADD GENERATED {id_kw} AS IDENTITY"
+                    ),
+                    summary: format!("为列 \"{}\" 添加 IDENTITY（{id_kw}）", desired_column.name),
+                    requires_non_tx: false,
+                    risk_reason_extra: None,
+                    phase_override: None,
+                });
+            }
+            (Some(_), Some(mode)) => {
+                let id_kw = if mode.eq_ignore_ascii_case("ALWAYS") {
+                    "ALWAYS"
+                } else {
+                    "BY DEFAULT"
+                };
+                out.push(EmittedMigrationSql {
+                    sql: format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} SET GENERATED {id_kw}"),
+                    summary: format!("修改列 \"{}\" IDENTITY 模式为 {id_kw}", desired_column.name),
+                    requires_non_tx: false,
+                    risk_reason_extra: None,
+                    phase_override: None,
+                });
+            }
+            (Some(_), None) => {
+                out.push(EmittedMigrationSql {
+                    sql: format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} DROP IDENTITY IF EXISTS"),
+                    summary: format!("移除列 \"{}\" 的 IDENTITY 属性", desired_column.name),
+                    requires_non_tx: false,
+                    risk_reason_extra: None,
+                    phase_override: None,
+                });
+            }
+            (None, None) => {}
+        }
     }
     if default_changed {
         let sql = match &desired_column.default_value {
@@ -839,6 +1033,7 @@ fn emit_pg_alter_column_steps(
             summary: format!("修改列 \"{}\" 默认值", desired_column.name),
             requires_non_tx: false,
             risk_reason_extra: None,
+            phase_override: None,
         });
     }
     if comment_changed {
@@ -851,6 +1046,7 @@ fn emit_pg_alter_column_steps(
             summary: format!("更新列 \"{}\" 注释", desired_column.name),
             requires_non_tx: false,
             risk_reason_extra: None,
+            phase_override: None,
         });
     }
 
@@ -926,6 +1122,17 @@ fn emit_pg_add_index_sql(
         }
         sql.push_str(&format!(" INCLUDE ({})", inc_quoted.join(", ")));
     }
+    if let DialectIndexMeta::Postgres {
+        tablespace: Some(ts),
+        ..
+    } = &idx.dialect_meta
+    {
+        let ts_trimmed = ts.trim();
+        if !ts_trimmed.is_empty() && !ts_trimmed.eq_ignore_ascii_case("pg_default") {
+            validate_sql_identifier(ts_trimmed, "tablespace")?;
+            sql.push_str(&format!(" TABLESPACE {}", quote_pg_ident(ts_trimmed)));
+        }
+    }
 
     let mut out = vec![EmittedMigrationSql {
         sql,
@@ -936,6 +1143,7 @@ fn emit_pg_add_index_sql(
         } else {
             None
         },
+        phase_override: None,
     }];
 
     if let Some(c) = idx.comment.as_deref().filter(|s| !s.is_empty()) {
@@ -949,6 +1157,7 @@ fn emit_pg_add_index_sql(
             summary: format!("设置索引 \"{}\" 注释", idx.name),
             requires_non_tx: false,
             risk_reason_extra: None,
+            phase_override: None,
         });
     }
 
@@ -964,40 +1173,66 @@ fn normalize_comment(comment: Option<&str>) -> Option<String> {
 }
 
 /// Strips redundant explicit schema qualification matching the table's own schema
-/// (collapsing `search_path` differences such as `public.orders_id_seq` vs `orders_id_seq`).
+/// (collapsing `search_path` differences such as `public.orders_id_seq` vs `orders_id_seq`),
+/// without mutating ordinary string literal defaults like `'public.example.com'`.
 pub(crate) fn strip_pg_schema_prefix(expr: &str, schema_name: &str) -> String {
-    let mut out = expr.to_owned();
+    if schema_name.is_empty() {
+        return expr.to_owned();
+    }
     let quoted_prefix = format!("\"{schema_name}\".");
     let plain_prefix = format!("{schema_name}.");
-    out = out.replace(&quoted_prefix, "");
-    // Only replace plain `schema.` inside sequence/identifier tokens (start, whitespace, `(`, `'`).
-    out = replace_boundary_prefix(&out, &plain_prefix);
-    out
-}
-
-fn replace_boundary_prefix(input: &str, prefix: &str) -> String {
-    if prefix.is_empty() || !input.contains(prefix) {
-        return input.to_owned();
-    }
-    let mut result = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let pbytes = prefix.as_bytes();
+    let bytes = expr.as_bytes();
+    let mut out = String::with_capacity(expr.len());
     let mut i = 0;
+
     while i < bytes.len() {
-        let at_boundary = i == 0
-            || matches!(
-                bytes[i - 1],
-                b' ' | b'\t' | b'\n' | b'(' | b'\'' | b',' | b'='
-            );
-        if at_boundary && input[i..].starts_with(prefix) {
-            i += pbytes.len();
+        if bytes[i] == b'\'' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            let literal = &expr[start..i];
+            let after = expr[i..].trim_start();
+            let is_regclass = after.len() >= 10 && after[..10].eq_ignore_ascii_case("::regclass");
+            if is_regclass && literal.len() >= 2 {
+                let inner = &literal[1..literal.len() - 1];
+                let stripped = inner
+                    .strip_prefix(&quoted_prefix)
+                    .or_else(|| inner.strip_prefix(&plain_prefix))
+                    .unwrap_or(inner);
+                out.push('\'');
+                out.push_str(stripped);
+                out.push('\'');
+            } else {
+                out.push_str(literal);
+            }
             continue;
         }
-        let ch = input[i..].chars().next().unwrap();
-        result.push(ch);
+
+        if expr[i..].starts_with(&quoted_prefix) {
+            i += quoted_prefix.len();
+            continue;
+        }
+        let at_boundary =
+            i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'\n' | b'(' | b',' | b'=');
+        if at_boundary && expr[i..].starts_with(&plain_prefix) {
+            i += plain_prefix.len();
+            continue;
+        }
+        let ch = expr[i..].chars().next().unwrap();
+        out.push(ch);
         i += ch.len_utf8();
     }
-    result
+    out
 }
 
 fn normalize_pg_default(def: &ColumnDefaultKind, schema_name: &str) -> NormalizedDefaultKind {
@@ -1012,10 +1247,11 @@ fn normalize_pg_default(def: &ColumnDefaultKind, schema_name: &str) -> Normalize
         ColumnDefaultKind::Expression(expr) => {
             let trimmed = strip_pg_schema_prefix(expr.trim(), schema_name);
             let collapsed = strip_pg_literal_cast(&trimmed);
-            // If stripping cast leaves a pure single-quoted literal (e.g. `'active'::character varying`),
-            // fold to `NormalizedDefaultKind::Literal`.
             if collapsed.len() >= 2 && collapsed.starts_with('\'') && collapsed.ends_with('\'') {
                 return NormalizedDefaultKind::Literal(unquote_single_quoted(collapsed));
+            }
+            if collapsed.parse::<f64>().is_ok() {
+                return NormalizedDefaultKind::Literal(collapsed.to_owned());
             }
             let lower = collapsed.to_ascii_lowercase();
             if lower == "now()" || lower == "current_timestamp" {
@@ -1027,7 +1263,7 @@ fn normalize_pg_default(def: &ColumnDefaultKind, schema_name: &str) -> Normalize
 }
 
 fn strip_pg_literal_cast(s: &str) -> &str {
-    // Handles `'foo'::character varying`, `'foo'::text`, `'foo'::bpchar`, `0::bigint`
+    // Handles `'foo'::character varying`, `'foo'::text`, `'foo'::bpchar`, `0::bigint`, `'0'::numeric`
     if let Some(idx) = s.rfind("::") {
         let lhs = s[..idx].trim();
         let rhs = s[idx + 2..].trim().to_ascii_lowercase();
@@ -1038,6 +1274,25 @@ fn strip_pg_literal_cast(s: &str) -> &str {
                 "character varying" | "varchar" | "text" | "bpchar" | "character"
             );
         if is_redundant_string_cast {
+            return lhs;
+        }
+        let is_numeric_cast = matches!(
+            rhs.as_str(),
+            "smallint"
+                | "int2"
+                | "integer"
+                | "int4"
+                | "bigint"
+                | "int8"
+                | "numeric"
+                | "real"
+                | "double precision"
+        ) && (lhs.parse::<f64>().is_ok()
+            || (lhs.len() >= 2
+                && lhs.starts_with('\'')
+                && lhs.ends_with('\'')
+                && lhs[1..lhs.len() - 1].parse::<f64>().is_ok()));
+        if is_numeric_cast {
             return lhs;
         }
     }
@@ -1351,5 +1606,79 @@ mod tests {
             norm_a.columns[1].default_value,
             NormalizedDefaultKind::Literal("pending".to_owned())
         );
+    }
+
+    #[test]
+    fn pg_remediation_emits_collate_identity_generated_col_and_preserves_literal_prefix() {
+        // E-13: `strip_pg_schema_prefix` must preserve ordinary string literal `'public.example.com'`
+        // while stripping schema prefix in `nextval('public.orders_id_seq'::regclass)`.
+        assert_eq!(
+            strip_pg_schema_prefix("'public.example.com'", "public"),
+            "'public.example.com'"
+        );
+        assert_eq!(
+            strip_pg_schema_prefix("nextval('public.orders_id_seq'::regclass)", "public"),
+            "nextval('orders_id_seq'::regclass)"
+        );
+
+        // E-06: `format_pg_column_def` preserves GENERATED ALWAYS AS (...) STORED.
+        let gen_col = ColumnSchemaSpec {
+            ordinal: 0,
+            name: "full_name".to_owned(),
+            data_type: "text".to_owned(),
+            nullable: true,
+            default_value: ColumnDefaultKind::None,
+            is_primary_key: false,
+            comment: None,
+            dialect_meta: DialectColumnMeta::Postgres {
+                collation: None,
+                identity: None,
+                generation_expression: Some("first_name || ' ' || last_name".to_owned()),
+                storage: None,
+            },
+        };
+        let gen_sql = format_pg_column_def(&gen_col).unwrap();
+        assert!(gen_sql.contains("GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED"));
+
+        // E-02: `emit_pg_alter_column_steps` emits COLLATE and IDENTITY transitions instead of 0 SQL.
+        let target_col = ColumnSchemaSpec {
+            ordinal: 0,
+            name: "seq_id".to_owned(),
+            data_type: "bigint".to_owned(),
+            nullable: false,
+            default_value: ColumnDefaultKind::None,
+            is_primary_key: false,
+            comment: None,
+            dialect_meta: DialectColumnMeta::Postgres {
+                collation: None,
+                identity: Some("BY DEFAULT".to_owned()),
+                generation_expression: None,
+                storage: None,
+            },
+        };
+        let desired_col = ColumnSchemaSpec {
+            dialect_meta: DialectColumnMeta::Postgres {
+                collation: Some("C".to_owned()),
+                identity: Some("ALWAYS".to_owned()),
+                generation_expression: None,
+                storage: None,
+            },
+            ..target_col.clone()
+        };
+        let steps = emit_pg_alter_column_steps(
+            "\"public\".\"orders\"",
+            &desired_col,
+            &target_col,
+            false,
+            false,
+            false,
+            false,
+            true,
+            true,
+        )
+        .unwrap();
+        assert_eq!(steps.len(), 2);
+        assert!(steps[0].sql.contains("COLLATE \"C\""));
+        assert!(steps[1].sql.contains("SET GENERATED ALWAYS"));
     }
 }

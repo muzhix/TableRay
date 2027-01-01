@@ -554,6 +554,7 @@ impl From<MigrationStep> for FfiMigrationStep {
 pub enum FfiMigrationBundleMode {
     SingleSqlFile,
     DirectoryBundle,
+    PrechecksOnly,
 }
 
 impl From<FfiMigrationBundleMode> for MigrationBundleMode {
@@ -561,6 +562,7 @@ impl From<FfiMigrationBundleMode> for MigrationBundleMode {
         match v {
             FfiMigrationBundleMode::SingleSqlFile => Self::SingleSqlFile,
             FfiMigrationBundleMode::DirectoryBundle => Self::DirectoryBundle,
+            FfiMigrationBundleMode::PrechecksOnly => Self::PrechecksOnly,
         }
     }
 }
@@ -570,6 +572,7 @@ impl From<MigrationBundleMode> for FfiMigrationBundleMode {
         match v {
             MigrationBundleMode::SingleSqlFile => Self::SingleSqlFile,
             MigrationBundleMode::DirectoryBundle => Self::DirectoryBundle,
+            MigrationBundleMode::PrechecksOnly => Self::PrechecksOnly,
         }
     }
 }
@@ -589,6 +592,7 @@ pub struct FfiMigrationPlan {
     pub permission_gaps: Vec<FfiSchemaPermissionGap>,
     pub rendered_sql: String,
     pub rendered_sql_deterministic: String,
+    pub rendered_prechecks_sql: String,
     pub created_at: String,
     pub persisted_to_local_store: bool,
     /// Lossless JSON passed into `export_migration_bundle` (supports memory-only Protected/ReadOnlyGuard plans).
@@ -599,6 +603,7 @@ impl TryFrom<MigrationPlan> for FfiMigrationPlan {
     type Error = FfiError;
 
     fn try_from(v: MigrationPlan) -> Result<Self, Self::Error> {
+        let rendered_prechecks_sql = tableray_runtime::CoreEngineFacade::render_prechecks_sql(&v);
         let plan_json = serde_json::to_string(&v).map_err(|err| {
             FfiError::from(EngineError::new(
                 ErrorCategory::Internal,
@@ -623,6 +628,7 @@ impl TryFrom<MigrationPlan> for FfiMigrationPlan {
             permission_gaps: v.permission_gaps.into_iter().map(Into::into).collect(),
             rendered_sql: v.rendered_sql,
             rendered_sql_deterministic: v.rendered_sql_deterministic,
+            rendered_prechecks_sql,
             created_at: v.created_at,
             persisted_to_local_store: v.persisted_to_local_store,
             plan_json,

@@ -1,6 +1,8 @@
 import SwiftUI
 
 /// Single diff row rendered inside a table group in `SchemaCompareDiffTreeView`.
+/// Uses a clean left semantic accent bar (aligned with `DESIGN.md §4.2`) instead of noisy full-row tint blocks,
+/// and preserves independent VoiceOver focusability for the checkbox and row detail action.
 struct SchemaCompareDiffItemRow: View {
     let item: AppSchemaDiffItem
     let isSelected: Bool
@@ -8,8 +10,14 @@ struct SchemaCompareDiffItemRow: View {
     let onToggleCheck: () -> Void
     let onFocus: () -> Void
 
+    @State private var isHovering = false
+
     var body: some View {
         HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(categoryColor)
+                .frame(width: 3, height: 18)
+
             Button(action: onToggleCheck) {
                 Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                     .font(.system(size: 13))
@@ -23,45 +31,55 @@ struct SchemaCompareDiffItemRow: View {
                     Text(categorySymbol)
                         .font(.system(size: 12, weight: .bold, design: .monospaced))
                         .foregroundStyle(categoryColor)
-                        .frame(width: 14)
+                        .frame(width: 12)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.summary)
                             .font(.system(size: 11.5))
                             .foregroundStyle(SemanticTokens.primaryText)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                         if item.isMetadataOnly {
                             Text("仅元数据")
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(SemanticTokens.secondaryText)
                         }
                     }
-                    Spacer()
+                    Spacer(minLength: 4)
                     riskBadge
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(
+                AccessibilityHelpers.schemaCompareDiffRowDescription(
+                    tableName: item.tableName,
+                    category: item.category,
+                    summary: item.summary,
+                    riskLevel: item.riskLevel,
+                    isSelected: isSelected
+                )
+            )
+            .accessibilityAction(named: isSelected ? "取消勾选" : "勾选纳入脚本", onToggleCheck)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(
-            isActive ? SemanticTokens.selectionTintFill : rowTintSurface,
-            in: RoundedRectangle(cornerRadius: 6)
-        )
+        .background(rowBackground, in: RoundedRectangle(cornerRadius: 6))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
-                .stroke(isActive ? SemanticTokens.selectionTintBorder : .clear, lineWidth: 1)
+                .strokeBorder(isActive ? SemanticTokens.selectionTintBorder : .clear, lineWidth: 1)
         )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            AccessibilityHelpers.schemaCompareDiffRowDescription(
-                tableName: item.tableName,
-                category: item.category,
-                summary: item.summary,
-                riskLevel: item.riskLevel,
-                isSelected: isSelected
-            )
-        )
+        .onHover { isHovering = $0 }
+        .help("\(item.tableKey) · \(item.summary)")
+    }
+
+    private var rowBackground: Color {
+        if isActive {
+            return SemanticTokens.selectionTintFill
+        }
+        if isHovering {
+            return SemanticTokens.elevatedCardHoverSurface
+        }
+        return isSelected ? rowTintSurface.opacity(0.45) : .clear
     }
 
     private var categorySymbol: String {

@@ -560,7 +560,7 @@ pub trait DialectNormalizer: Send + Sync {
 | `M5-09` | 可访问性 / 窄窗 | 全站 VoiceOver、高对比度、减少动态效果、IME 与窄窗双态 | `自动化已完成` | 2027-01-01 | `AppMotion.swift`、`AccessibilityHelpers.swift`；commit `e553a5a` | `M5AccessibilityAndCompareUiTests` 6/6 | 真机 IME/三断点/VoiceOver 朗读待人工 |
 | `M5-10` | SQLite 迁移演练 | `V005` 索引迁移与 `v1/v4 → v5` 升级备份、`v99` 降级拒写 | `已完成` | 2027-01-01 | `V005`、升降级演练；commit `8ed839a` | `m5_upgrades_v1/v4_fixture_to_v5_*` 与 `v99` 拒写单测全绿 | 无 |
 | `M5-11` | 双库与离线一致性 | 双库 `T05` 闭环、黄金快照字节级一致与全量回归 | `已完成` | 2027-01-01 | `fixtures/snapshots/`、`m5_t05_compare.rs`、`M5SchemaCompareParityTests`、[T05.md](acceptance/T05.md) | `./scripts/check.sh` 全绿（Rust 86 passed / 2 ignored；Swift Testing 82）；重置夹具后 `./scripts/test-dbs.sh --all` 全绿 | 首次 `--all` 因 4 日容器残留 D07 行导致 M2 失败，reset 后复跑通过 |
-| `M5-12` | `R4` & 5 人内测 | `R4 · 比较` 视觉评审、5 人安全理解内测与 M6 准入签收 | `手册已就绪 / 待人工执行` | — | [M5-manual-acceptance.md](acceptance/M5-manual-acceptance.md)、[M5-beta-study.md](acceptance/M5-beta-study.md)、[fixtures/m5/](../fixtures/m5/) | 自动化部分已归档；手册已补齐 T05 实库灌入步骤与连接参数；真机截图与 5 人答卷未采集 | **阻断 M6 签收**：R4 与 15/15 内测待人工 |
+| `M5-12` | `R4` & 5 人内测 | `R4 · 比较` 视觉评审、5 人安全理解内测与 M6 准入签收 | `整改收口已完成 / 待人工执行` | — | [m5-review-and-remediation.md](m5-review-and-remediation.md)、[M5-manual-acceptance.md](acceptance/M5-manual-acceptance.md)、[M5-beta-study.md](acceptance/M5-beta-study.md)、[fixtures/m5/](../fixtures/m5/) | 已完成 M5 全面审查与 P0/P1/P2 整改（双端库/Schema/表联动下拉选择、弹窗统一、PG 默认值与 `COLLATE`/`IDENTITY` 修复、裁决卡方向修正、主动作层级与可访问性收口）；Rust 全量单测、`cargo deny`、边界/UniFFI 零漂移、SwiftLint `--strict` 0 违例、Swift Testing 83/83、`./scripts/test-dbs.sh --m5` 均全绿 | **阻断 M6 签收**：R4 真机截图与 15/15 5 人内测待人工；远端双轨 CI 未验证 |
 
 ### 7.2 `R4 · 比较` 视觉与交互评审记录（`M5-12` 填写）
 

@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Right-top inspection pane: dual-endpoint structured definition Diff for normal items,
 /// or explicit 3-way human adjudication card for `RenameCandidate` (`plan-m5.md §3.5.2`).
+/// Maintains strict window-wide spatial consistency: LEFT is ALWAYS Desired (Source),
+/// RIGHT is ALWAYS Target (To Be Modified).
 public struct SchemaCompareDetailTopView: View {
     @Bindable public var viewModel: SchemaCompareViewModel
 
@@ -53,6 +55,10 @@ public struct SchemaCompareDetailTopView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
+        )
     }
 
     private var permissionGapExplanationCard: some View {
@@ -66,10 +72,14 @@ public struct SchemaCompareDetailTopView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
+        )
     }
 
     private var placeholderHint: some View {
-        Text("在左侧差异树选择任意表差异或候选改名项以审查双端结构对照。")
+        Text("在左侧差异树选择任意表差异或候选改名项以审查双端结构对照（支持 ↑ / ↓ 切换、Space 勾选）。")
             .font(.callout)
             .foregroundStyle(SemanticTokens.secondaryText)
             .frame(maxWidth: .infinity, alignment: .center)
@@ -83,6 +93,9 @@ private struct SchemaCompareDiffDetailCard: View {
 
     var body: some View {
         let isSelected = viewModel.selectedItemIds.contains(item.diffItemId)
+        let desiredAbsent = item.desiredSummary == nil || item.category == .deletion
+        let targetAbsent = item.targetSummary == nil || item.category == .addition
+
         VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
             HStack(spacing: SemanticTokens.spacingSM) {
                 Text(item.tableKey)
@@ -105,29 +118,42 @@ private struct SchemaCompareDiffDetailCard: View {
             }
 
             if let reason = item.riskReason {
-                riskCallout(reason: reason)
+                AppInlineCallout(
+                    reason,
+                    systemImage: "exclamationmark.shield.fill",
+                    color: item.riskLevel == .high ? SemanticTokens.dangerAccent : SemanticTokens.warningAccent
+                )
             }
 
             if let renameRef = item.affectedByRenameCandidateId {
-                HStack(spacing: 6) {
-                    Image(systemName: "info.circle.fill")
-                        .foregroundStyle(SemanticTokens.interactiveAccent)
-                    Text("关联候选改名（\(renameRef)）：若将对应列裁决为改名且索引仅列名变化，引擎将自动抑制冗余的删建索引。")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(SemanticTokens.secondaryText)
-                }
+                AppInlineCallout(
+                    "关联候选改名（\(renameRef)）：若将对应列裁决为改名且索引仅列名变化，引擎将自动抑制冗余的删建索引。",
+                    systemImage: "info.circle.fill",
+                    color: SemanticTokens.interactiveAccent
+                )
             }
 
+            // Strictly align with top direction bar: LEFT = Desired (Source), RIGHT = Target (To Be Modified).
             HStack(alignment: .top, spacing: SemanticTokens.spacingMD) {
                 SchemaCompareDefinitionBox(
                     title: "期望结构（源端定义）",
                     definition: item.desiredSummary ?? "（期望端不存在此对象）",
-                    accentSurface: SemanticTokens.diffAddedSurface
+                    isAbsentPlaceholder: desiredAbsent,
+                    accentSurface: desiredAbsent
+                        ? SemanticTokens.subtleSurface
+                        : (item.category == .addition
+                            ? SemanticTokens.diffAddedSurface
+                            : SemanticTokens.diffModifiedSurface)
                 )
                 SchemaCompareDefinitionBox(
-                    title: "目标端当前定义（准备修改）",
+                    title: "准备修改（目标端当前定义）",
                     definition: item.targetSummary ?? "（目标端当前不存在此对象）",
-                    accentSurface: SemanticTokens.diffRemovedSurface
+                    isAbsentPlaceholder: targetAbsent,
+                    accentSurface: targetAbsent
+                        ? SemanticTokens.subtleSurface
+                        : (item.category == .deletion
+                            ? SemanticTokens.diffRemovedSurface
+                            : SemanticTokens.diffModifiedSurface)
                 )
             }
         }
@@ -135,23 +161,7 @@ private struct SchemaCompareDiffDetailCard: View {
         .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(SemanticTokens.borderSubtle, lineWidth: 1)
-        )
-    }
-
-    private func riskCallout(reason: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.shield.fill")
-                .foregroundStyle(item.riskLevel == .high ? SemanticTokens.dangerAccent : SemanticTokens.warningAccent)
-            Text(reason)
-                .font(.system(size: 12))
-                .foregroundStyle(SemanticTokens.primaryText)
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            item.riskLevel == .high ? SemanticTokens.bannerDangerSurface : SemanticTokens.bannerWarningSurface,
-            in: RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
         )
     }
 }
@@ -164,16 +174,19 @@ private struct SchemaCompareRenameCardView: View {
         let current = viewModel.renameDecisions[candidate.candidateId] ?? .unresolved
         VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
             headerSection
+            // Strictly align LEFT = Desired (Source new column), RIGHT = Target (Current old column to modify).
             HStack(alignment: .top, spacing: SemanticTokens.spacingMD) {
                 SchemaCompareDefinitionBox(
-                    title: "目标端旧列（\(candidate.oldColumnName)）",
-                    definition: candidate.oldColumnSummary,
-                    accentSurface: SemanticTokens.diffRemovedSurface
+                    title: "期望结构 · 源端新列（\(candidate.newColumnName)）",
+                    definition: candidate.newColumnSummary,
+                    isAbsentPlaceholder: false,
+                    accentSurface: SemanticTokens.diffAddedSurface
                 )
                 SchemaCompareDefinitionBox(
-                    title: "期望端新列（\(candidate.newColumnName)）",
-                    definition: candidate.newColumnSummary,
-                    accentSurface: SemanticTokens.diffAddedSurface
+                    title: "准备修改 · 目标端旧列（\(candidate.oldColumnName)）",
+                    definition: candidate.oldColumnSummary,
+                    isAbsentPlaceholder: false,
+                    accentSurface: SemanticTokens.diffRemovedSurface
                 )
             }
             impactNotes
@@ -186,13 +199,13 @@ private struct SchemaCompareRenameCardView: View {
         .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(SemanticTokens.bannerWarningBorder, lineWidth: 1)
+                .strokeBorder(SemanticTokens.bannerWarningBorder, lineWidth: 1)
         )
         .accessibilityIdentifier("schemaCompare.renameAdjudicationCard")
     }
 
     private var headerSection: some View {
-        HStack {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: "arrow.left.arrow.right.circle.fill")
                 .font(.title3)
                 .foregroundStyle(SemanticTokens.warningAccent)
@@ -200,7 +213,7 @@ private struct SchemaCompareRenameCardView: View {
                 Text("候选改名人工裁决 · \(candidate.tableKey)")
                     .font(.headline)
                 Text(
-                    "目标端旧列 `\(candidate.oldColumnName)` 与期望端新列 `\(candidate.newColumnName)` "
+                    "目标端旧列 \(candidate.oldColumnName) 与期望端新列 \(candidate.newColumnName)"
                         + "（兼容评分 \(candidate.compatibilityScore)）默认不纳入计划，请人工二选一裁决。"
                 )
                 .font(.caption)
@@ -227,26 +240,36 @@ private struct SchemaCompareRenameCardView: View {
     }
 
     private func decisionButtons(current: AppRenameDecision) -> some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
-            decisionOptionButton(
-                title: "按改名处理 (RENAME COLUMN)",
-                subtitle: "保留原列数据，重命名列",
-                isSelected: current == .renameColumn,
-                action: { viewModel.setRenameDecision(candidate: candidate, decision: .renameColumn) }
-            )
-            decisionOptionButton(
-                title: "拆分为独立增列 + 删列",
-                subtitle: "默认仅勾新增列，删列需另行勾选",
-                isSelected: current == .separateDropAndAdd,
-                action: { viewModel.setRenameDecision(candidate: candidate, decision: .separateDropAndAdd) }
-            )
-            decisionOptionButton(
-                title: "暂不处理（未裁决）",
-                subtitle: "不写入 SQL，记入未处理清单",
-                isSelected: current == .unresolved,
-                action: { viewModel.setRenameDecision(candidate: candidate, decision: .unresolved) }
-            )
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: SemanticTokens.spacingSM) {
+                decisionOptionsContent(current: current)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                decisionOptionsContent(current: current)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func decisionOptionsContent(current: AppRenameDecision) -> some View {
+        decisionOptionButton(
+            title: "按改名处理 (RENAME COLUMN)",
+            subtitle: "保留目标端原列数据并重命名",
+            isSelected: current == .renameColumn,
+            action: { viewModel.setRenameDecision(candidate: candidate, decision: .renameColumn) }
+        )
+        decisionOptionButton(
+            title: "拆分为独立增列 + 删列",
+            subtitle: "默认仅勾新增列，删列需另行勾选",
+            isSelected: current == .separateDropAndAdd,
+            action: { viewModel.setRenameDecision(candidate: candidate, decision: .separateDropAndAdd) }
+        )
+        decisionOptionButton(
+            title: "暂不处理（未裁决）",
+            subtitle: "不写入 SQL，记入未处理清单",
+            isSelected: current == .unresolved,
+            action: { viewModel.setRenameDecision(candidate: candidate, decision: .unresolved) }
+        )
     }
 
     private var separateCheckboxes: some View {
@@ -257,7 +280,7 @@ private struct SchemaCompareRenameCardView: View {
                     set: { _ in viewModel.toggleDiffItemSelection(candidate.separateAddDiffItemId) }
                 )
             ) {
-                Text("勾选：新增列 `\(candidate.newColumnName)`")
+                Text("勾选：新增列 \(candidate.newColumnName)")
                     .font(.system(size: 12, design: .monospaced))
             }
             .toggleStyle(.checkbox)
@@ -268,7 +291,7 @@ private struct SchemaCompareRenameCardView: View {
                     set: { _ in viewModel.toggleDiffItemSelection(candidate.separateDropDiffItemId) }
                 )
             ) {
-                Text("勾选（高风险）：删除旧列 `\(candidate.oldColumnName)`")
+                Text("勾选（高风险）：删除目标端旧列 \(candidate.oldColumnName)")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(SemanticTokens.dangerAccent)
             }
@@ -291,10 +314,12 @@ private struct SchemaCompareRenameCardView: View {
                     Text(title)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(SemanticTokens.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(subtitle)
                     .font(.system(size: 10.5))
                     .foregroundStyle(SemanticTokens.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -304,7 +329,10 @@ private struct SchemaCompareRenameCardView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7)
-                    .stroke(isSelected ? SemanticTokens.selectionTintBorder : SemanticTokens.borderSubtle, lineWidth: 1)
+                    .strokeBorder(
+                        isSelected ? SemanticTokens.selectionTintBorder : SemanticTokens.borderSubtle,
+                        lineWidth: 1
+                    )
             )
         }
         .buttonStyle(.plain)
@@ -314,6 +342,7 @@ private struct SchemaCompareRenameCardView: View {
 private struct SchemaCompareDefinitionBox: View {
     let title: String
     let definition: String
+    let isAbsentPlaceholder: Bool
     let accentSurface: Color
 
     var body: some View {
@@ -323,11 +352,15 @@ private struct SchemaCompareDefinitionBox: View {
                 .foregroundStyle(SemanticTokens.secondaryText)
             Text(definition)
                 .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(SemanticTokens.primaryText)
+                .foregroundStyle(isAbsentPlaceholder ? SemanticTokens.tertiaryText : SemanticTokens.primaryText)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
                 .background(accentSurface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.5)
+                )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

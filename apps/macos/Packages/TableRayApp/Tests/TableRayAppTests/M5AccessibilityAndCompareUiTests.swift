@@ -162,6 +162,61 @@ struct M5AccessibilityAndCompareUiTests {
         #expect(viewModel.statusBanner?.isWarning == true)
     }
 
+    @Test("Remediation: selectionStats matches plan after separateDropAndAdd, and endpoint switches clear stale DB")
+    @MainActor
+    func remediationSelectionStatsAndEndpointSelectionGuards() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tr_m5_remed_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = try EngineClient(dataDir: dir)
+        let viewModel = SchemaCompareViewModel(engine: engine, keychain: InMemoryKeychainStore())
+
+        let (desiredJson, targetJson) = Self.makeSyntheticMySqlSnapshotPair()
+        try viewModel.loadOfflineSnapshots(desiredJson: desiredJson, targetJson: targetJson)
+
+        let diff = try #require(viewModel.diff)
+        let candidate = try #require(diff.renameCandidates.first)
+        viewModel.setRenameDecision(candidate: candidate, decision: .separateDropAndAdd)
+        let plan = try #require(viewModel.plan)
+
+        // selectionStats.unhandledOrUncovered must agree with Rust plan unhandled totals (no double-subtraction).
+        let expectedUnhandled = plan.unselectedItems.count
+            + plan.unresolvedRenames.count
+            + plan.uncoveredItems.count
+            + plan.permissionGaps.count
+        #expect(viewModel.selectionStats.unhandledOrUncovered == expectedUnhandled)
+
+        // PrechecksOnly atomic export goes through Rust engine and creates a readable SQL file.
+        let precheckFile = dir.appendingPathComponent("only-prechecks.sql")
+        let receipt = try engine.exportMigrationBundle(
+            planJson: plan.planJson,
+            outputPath: precheckFile.path,
+            bundleMode: .prechecksOnly
+        )
+        #expect(receipt.bundleMode == .prechecksOnly)
+        #expect(FileManager.default.fileExists(atPath: precheckFile.path))
+
+        // Switching to a profile without a default database MUST clear the previous database name.
+        var draftA = AppProfileDraft(name: "Conn A", host: "127.0.0.1", port: 13306, username: "u")
+        draftA.defaultDatabase = "shop_dev"
+        var draftB = AppProfileDraft(name: "Conn B", host: "127.0.0.1", port: 13306, username: "u")
+        draftB.defaultDatabase = ""
+        let profA = try engine.saveProfile(draftA).profile
+        let profB = try engine.saveProfile(draftB).profile
+        viewModel.reloadProfiles()
+        viewModel.selectEndpointConnection(isTarget: false, connectionId: profA.connectionId)
+        #expect(viewModel.desiredDatabase == "shop_dev")
+        viewModel.selectEndpointConnection(isTarget: false, connectionId: profB.connectionId)
+        #expect(viewModel.desiredDatabase.isEmpty)
+
+        // Same endpoint pair guard detects identical (connection, db).
+        viewModel.desiredConnectionId = profA.connectionId
+        viewModel.targetConnectionId = profA.connectionId
+        viewModel.desiredDatabase = "shop_dev"
+        viewModel.targetDatabase = "shop_dev"
+        #expect(viewModel.isSameEndpointPair)
+    }
+
     private func resolvedAlpha(_ color: NSColor, appearance: NSAppearance) -> CGFloat {
         var alpha: CGFloat = 0
         appearance.performAsCurrentDrawingAppearance {

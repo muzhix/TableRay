@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Top filter & search control strip for the Schema Compare workspace (`plan-m5.md §3.5.2`).
+/// Automatically wraps into two clean rows on narrow windows (`< 1120 pt`) so trailing filter chips
+/// (`候选改名`, `未覆盖`) are never silently clipped off-screen.
 public struct SchemaCompareFilterBar: View {
     @Bindable public var viewModel: SchemaCompareViewModel
     public let isCompactWidth: Bool
@@ -12,13 +14,29 @@ public struct SchemaCompareFilterBar: View {
     }
 
     public var body: some View {
-        HStack(spacing: SemanticTokens.spacingSM) {
-            filterChipStrip
-            Spacer(minLength: 8)
-            searchBox
-            metadataToggle
-            if viewModel.isSingleTableScope {
-                expandScopeButton
+        Group {
+            if isCompactWidth {
+                VStack(alignment: .leading, spacing: 6) {
+                    filterChipStrip
+                    HStack(spacing: SemanticTokens.spacingSM) {
+                        searchBox
+                        Spacer(minLength: 4)
+                        metadataToggle
+                        if viewModel.isSingleTableScope {
+                            expandScopeButton
+                        }
+                    }
+                }
+            } else {
+                HStack(spacing: SemanticTokens.spacingSM) {
+                    filterChipStrip
+                    Spacer(minLength: 8)
+                    searchBox
+                    metadataToggle
+                    if viewModel.isSingleTableScope {
+                        expandScopeButton
+                    }
+                }
             }
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
@@ -27,44 +45,42 @@ public struct SchemaCompareFilterBar: View {
     }
 
     private var filterChipStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(SchemaCompareFilterKind.allCases) { kind in
-                    let isSelected = viewModel.filterKind == kind
-                    let count = countForFilter(kind)
-                    Button {
-                        viewModel.filterKind = kind
-                        if kind == .uncovered {
-                            viewModel.activeSelection = .uncoveredSummary
-                            viewModel.bottomTab = .unhandled
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(kind.rawValue)
-                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
-                            Text("\(count)")
-                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    isSelected
-                                        ? SemanticTokens.onAccentForeground.opacity(0.22)
-                                        : SemanticTokens.neutralChipSurface,
-                                    in: Capsule()
-                                )
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .foregroundStyle(isSelected ? SemanticTokens.onAccentForeground : SemanticTokens.primaryText)
-                        .background(
-                            isSelected ? SemanticTokens.interactiveAccent : SemanticTokens.controlSurface,
-                            in: RoundedRectangle(cornerRadius: 6)
-                        )
+        HStack(spacing: 4) {
+            ForEach(SchemaCompareFilterKind.allCases) { kind in
+                let isSelected = viewModel.filterKind == kind
+                let count = countForFilter(kind)
+                Button {
+                    viewModel.filterKind = kind
+                    if kind == .uncovered {
+                        viewModel.activeSelection = .uncoveredSummary
+                        viewModel.bottomTab = .unhandled
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(kind.rawValue) \(count) 项")
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(kind.rawValue)
+                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                        Text("\(count)")
+                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                isSelected
+                                    ? SemanticTokens.onAccentForeground.opacity(0.22)
+                                    : SemanticTokens.neutralChipSurface,
+                                in: Capsule()
+                            )
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(isSelected ? SemanticTokens.onAccentForeground : SemanticTokens.primaryText)
+                    .background(
+                        isSelected ? SemanticTokens.interactiveAccent : SemanticTokens.controlSurface,
+                        in: RoundedRectangle(cornerRadius: 6)
+                    )
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(kind.rawValue) \(count) 项")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
@@ -83,7 +99,7 @@ public struct SchemaCompareFilterBar: View {
                     }
                 }
             )
-            .frame(width: isCompactWidth ? 130 : 176, height: 18)
+            .frame(width: isCompactWidth ? 180 : 176, height: 18)
             if !viewModel.searchText.isEmpty {
                 Button {
                     viewModel.searchText = ""
@@ -98,10 +114,10 @@ public struct SchemaCompareFilterBar: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(SemanticTokens.controlSurface, in: RoundedRectangle(cornerRadius: 6))
+        .background(SemanticTokens.textBackground, in: RoundedRectangle(cornerRadius: 6))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
-                .stroke(SemanticTokens.borderSubtle, lineWidth: 1)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
         )
     }
 

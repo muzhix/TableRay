@@ -31,7 +31,8 @@ public struct SchemaCompareWindowContainer: View {
 }
 
 /// Dedicated cross-environment Schema Compare workspace (`plan-m5.md §3.5.2`).
-/// Supports wide side-by-side split (`>= 1120 pt`) and narrow segmented dual-pane (`< 1120 pt`, covering `1024x700`).
+/// Supports wide side-by-side split (`>= 1120 pt`), narrow segmented dual-pane (`< 1120 pt`, covering `1024x700`),
+/// and keyboard navigation (`↑`/`↓` diff traversal, `Space` selection toggle).
 public struct SchemaCompareView: View {
     @Bindable public var viewModel: SchemaCompareViewModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,13 +52,14 @@ public struct SchemaCompareView: View {
                     Divider()
                     compareWorkspaceBody(isCompact: isCompact)
                     Divider()
-                    SchemaCompareFooterBar(viewModel: viewModel)
+                    SchemaCompareFooterBar(viewModel: viewModel, isCompactWidth: isCompact)
                 } else {
                     emptyOnboardingState
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SemanticTokens.canvasSurface)
+            .background(keyboardNavigationShortcuts)
         }
         .frame(minWidth: 1024, minHeight: 680)
         .sheet(isPresented: $viewModel.isEndpointSheetPresented) {
@@ -143,6 +145,20 @@ public struct SchemaCompareView: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: 500)
 
+            if let table = viewModel.focusedTableName, !table.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "tablecells")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SemanticTokens.interactiveAccent)
+                    Text("已预选单表快速比较：\(table)")
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(SemanticTokens.primaryText)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(SemanticTokens.neutralChipSurface, in: Capsule())
+            }
+
             HStack(spacing: SemanticTokens.spacingSM) {
                 Button("配置比较双端…") {
                     viewModel.isEndpointSheetPresented = true
@@ -153,10 +169,50 @@ public struct SchemaCompareView: View {
                     Task { await viewModel.captureAndCompare() }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(viewModel.desiredProfile == nil || viewModel.targetProfile == nil || viewModel.isCapturing)
+                .disabled(
+                    viewModel.desiredProfile == nil
+                        || viewModel.targetProfile == nil
+                        || viewModel.isSameEndpointPair
+                        || viewModel.isCapturing
+                )
             }
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var keyboardNavigationShortcuts: some View {
+        Group {
+            Button("") { moveSelection(delta: -1) }
+                .keyboardShortcut(.upArrow, modifiers: [])
+            Button("") { moveSelection(delta: 1) }
+                .keyboardShortcut(.downArrow, modifiers: [])
+            Button("") { toggleActiveDiffItemSelection() }
+                .keyboardShortcut(.space, modifiers: [])
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func moveSelection(delta: Int) {
+        guard !viewModel.isEndpointSheetPresented, viewModel.credentialPrompt == nil,
+              !(NSApp.keyWindow?.firstResponder is NSTextView) else { return }
+        let order = viewModel.visibleKeyboardSelectionOrder()
+        guard !order.isEmpty else { return }
+        if let current = viewModel.activeSelection, let idx = order.firstIndex(of: current) {
+            let nextIdx = max(0, min(order.count - 1, idx + delta))
+            viewModel.activeSelection = order[nextIdx]
+        } else {
+            viewModel.activeSelection = order.first
+        }
+    }
+
+    private func toggleActiveDiffItemSelection() {
+        guard !viewModel.isEndpointSheetPresented, viewModel.credentialPrompt == nil,
+              !(NSApp.keyWindow?.firstResponder is NSTextView) else { return }
+        if case let .diffItem(itemId) = viewModel.activeSelection {
+            viewModel.toggleDiffItemSelection(itemId)
+        }
     }
 }

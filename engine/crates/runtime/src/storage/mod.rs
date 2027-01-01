@@ -1011,6 +1011,14 @@ fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
 
     if db_version < CURRENT_SCHEMA_VERSION {
         let backup_uri = if db_version > 0 && db_path.exists() {
+            // Flush any uncheckpointed WAL pages into the main database file before copying backup (`E-09`).
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to checkpoint SQLite WAL before upgrade backup: {err}"),
+                    )
+                })?;
             Some(backup_database_file(db_path, db_version)?)
         } else {
             None

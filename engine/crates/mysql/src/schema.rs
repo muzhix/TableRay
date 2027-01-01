@@ -902,7 +902,7 @@ pub(crate) async fn capture_database_schema_snapshot(
                 "information_schema.REFERENTIAL_CONSTRAINTS",
                 &mut permission_gaps,
                 &mut db_uncovered,
-            );
+            )?;
         }
     }
 
@@ -947,7 +947,7 @@ pub(crate) async fn capture_database_schema_snapshot(
                 "information_schema.CHECK_CONSTRAINTS",
                 &mut permission_gaps,
                 &mut db_uncovered,
-            );
+            )?;
         }
     }
 
@@ -991,7 +991,7 @@ pub(crate) async fn capture_database_schema_snapshot(
                 "information_schema.TRIGGERS",
                 &mut permission_gaps,
                 &mut db_uncovered,
-            );
+            )?;
         }
     }
 
@@ -1114,7 +1114,19 @@ fn record_mysql_catalog_gap(
     scope_label: &str,
     permission_gaps: &mut Vec<SchemaPermissionGap>,
     uncovered: &mut Vec<UncoveredSchemaItem>,
-) {
+) -> Result<(), EngineError> {
+    let is_permission_denied = matches!(
+        err,
+        mysql_async::Error::Server(server_err)
+            if matches!(server_err.code, 1044 | 1142 | 1227)
+    );
+    if !is_permission_denied {
+        return Err(map_mysql_error(
+            err,
+            ExecutionPhase::Execute,
+            KnownEffect::None,
+        ));
+    }
     let reason = format!("读取 {scope_label} 受限：{err}");
     permission_gaps.push(SchemaPermissionGap {
         scope_label: scope_label.to_owned(),
@@ -1126,6 +1138,7 @@ fn record_mysql_catalog_gap(
         name: scope_label.to_owned(),
         reason,
     });
+    Ok(())
 }
 
 pub(crate) async fn execute_ddl_step(conn: &mut Conn, sql: &str) -> Result<(), EngineError> {

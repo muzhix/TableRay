@@ -272,11 +272,7 @@ pub(crate) async fn capture_table_schema_snapshot(
             } else {
                 IndexSortDirection::Asc
             };
-            let nulls_order = if (opt & 2) != 0 {
-                Some("FIRST".to_owned())
-            } else {
-                None
-            };
+            let nulls_order = Some(if (opt & 2) != 0 { "FIRST" } else { "LAST" }.to_owned());
 
             if attnum == 0 {
                 has_expr = true;
@@ -695,7 +691,8 @@ pub(crate) async fn capture_database_schema_snapshot(
             .query(
                 "SELECT c.oid, n.nspname, c.relname, c.relkind::text, c.relrowsecurity,
                         COALESCE(ts.spcname, '') AS tablespace_name,
-                        pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment
+                        pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment,
+                        c.relispartition
                  FROM pg_catalog.pg_class c
                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                  LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
@@ -712,7 +709,8 @@ pub(crate) async fn capture_database_schema_snapshot(
             .query(
                 "SELECT c.oid, n.nspname, c.relname, c.relkind::text, c.relrowsecurity,
                         COALESCE(ts.spcname, '') AS tablespace_name,
-                        pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment
+                        pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment,
+                        c.relispartition
                  FROM pg_catalog.pg_class c
                  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                  LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
@@ -737,9 +735,16 @@ pub(crate) async fn capture_database_schema_snapshot(
         let has_rls: bool = row.get(4);
         let ts_raw: String = row.get(5);
         let comment: Option<String> = row.get::<_, Option<String>>(6).filter(|s| !s.is_empty());
+        let is_partition_child: bool = row.get(7);
 
         let fq_name = format!("{ns}.{name}");
         match relkind.as_str() {
+            "r" if is_partition_child => db_uncovered.push(UncoveredSchemaItem {
+                category: "partition_child".to_owned(),
+                name: fq_name,
+                reason: "分区子表（relispartition=true）在 1.0 不参与跨环境自动迁移比较。"
+                    .to_owned(),
+            }),
             "r" => {
                 let key = (ns.clone(), name.clone());
                 oid_to_key.insert(oid, key.clone());
@@ -788,49 +793,55 @@ pub(crate) async fn capture_database_schema_snapshot(
     // Query 8 (collected even when 0 regular tables exist in WholeDatabase/SingleSchema):
     // non-system extensions & user-defined functions in target schemas.
     if single_table_filter.is_none() {
-        if let Ok(ext_rows) = client
-            .query(
-                "SELECT extname FROM pg_catalog.pg_extension WHERE extname <> 'plpgsql' ORDER BY extname ASC",
-                &[],
-            )
-            .await
-        {
-            for r in ext_rows {
-                let extname: String = r.get(0);
-                db_uncovered.push(UncoveredSchemaItem {
-                    category: "extension".to_owned(),
-                    name: extname,
-                    reason: "PostgreSQL 扩展（Extension）在 1.0 仅只读单列于未覆盖清单。".to_owned(),
-                });
-            }
+        let ext_rows = handle_pg_optional_catalog_result(
+            client
+                .query(
+                    "SELECT extname FROM pg_catalog.pg_extension WHERE extname <> 'plpgsql' ORDER BY extname ASC",
+                    &[],
+                )
+                .await,
+            "pg_catalog.pg_extension",
+            &mut permission_gaps,
+            &mut db_uncovered,
+        )?;
+        for r in ext_rows {
+            let extname: String = r.get(0);
+            db_uncovered.push(UncoveredSchemaItem {
+                category: "extension".to_owned(),
+                name: extname,
+                reason: "PostgreSQL 扩展（Extension）在 1.0 仅只读单列于未覆盖清单。".to_owned(),
+            });
         }
-        if let Ok(proc_rows) = client
-            .query(
-                "SELECT n.nspname, p.proname, COUNT(*)::bigint
-                 FROM pg_catalog.pg_proc p
-                 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-                 WHERE n.nspname = ANY($1)
-                 GROUP BY n.nspname, p.proname
-                 ORDER BY n.nspname ASC, p.proname ASC",
-                &[&target_schemas],
-            )
-            .await
-        {
-            for r in proc_rows {
-                let ns: String = r.get(0);
-                let proname: String = r.get(1);
-                let overloads: i64 = r.get(2);
-                let label = if overloads > 1 {
-                    format!("{ns}.{proname} ({overloads} overloads)")
-                } else {
-                    format!("{ns}.{proname}")
-                };
-                db_uncovered.push(UncoveredSchemaItem {
-                    category: "function".to_owned(),
-                    name: label,
-                    reason: "用户自定义函数/过程在 1.0 仅只读单列于未覆盖清单。".to_owned(),
-                });
-            }
+        let proc_rows = handle_pg_optional_catalog_result(
+            client
+                .query(
+                    "SELECT n.nspname, p.proname, COUNT(*)::bigint
+                     FROM pg_catalog.pg_proc p
+                     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+                     WHERE n.nspname = ANY($1)
+                     GROUP BY n.nspname, p.proname
+                     ORDER BY n.nspname ASC, p.proname ASC",
+                    &[&target_schemas],
+                )
+                .await,
+            "pg_catalog.pg_proc",
+            &mut permission_gaps,
+            &mut db_uncovered,
+        )?;
+        for r in proc_rows {
+            let ns: String = r.get(0);
+            let proname: String = r.get(1);
+            let overloads: i64 = r.get(2);
+            let label = if overloads > 1 {
+                format!("{ns}.{proname} ({overloads} overloads)")
+            } else {
+                format!("{ns}.{proname}")
+            };
+            db_uncovered.push(UncoveredSchemaItem {
+                category: "function".to_owned(),
+                name: label,
+                reason: "用户自定义函数/过程在 1.0 仅只读单列于未覆盖清单。".to_owned(),
+            });
         }
     }
 
@@ -908,10 +919,13 @@ pub(crate) async fn capture_database_schema_snapshot(
         let key_defs: Vec<String> = row.get(13);
 
         if is_primary {
+            let key_count = usize::try_from(indnkeyatts.max(0))
+                .unwrap_or(0)
+                .min(indkey.len());
             pk_attnums_by_oid
                 .entry(rel_oid)
                 .or_default()
-                .extend(indkey.iter().copied());
+                .extend(indkey[..key_count].iter().copied());
         }
 
         let mut key_parts = Vec::new();
@@ -932,11 +946,7 @@ pub(crate) async fn capture_database_schema_snapshot(
             } else {
                 IndexSortDirection::Asc
             };
-            let nulls_order = if (opt & 2) != 0 {
-                Some("FIRST".to_owned())
-            } else {
-                None
-            };
+            let nulls_order = Some(if (opt & 2) != 0 { "FIRST" } else { "LAST" }.to_owned());
             if attnum == 0 {
                 has_expr = true;
                 key_parts.push(IndexKeyPart {
@@ -1089,36 +1099,40 @@ pub(crate) async fn capture_database_schema_snapshot(
     }
 
     // Query 5: batch foreign keys
-    let fk_rows = client
-        .query(
-            "SELECT con.conrelid, con.conname,
-                    ARRAY(
-                        SELECT a.attname
-                        FROM unnest(con.conkey) WITH ORDINALITY AS u(attnum, ord)
-                        JOIN pg_catalog.pg_attribute a
-                          ON a.attrelid = con.conrelid AND a.attnum = u.attnum
-                        ORDER BY u.ord
-                    ) AS cols,
-                    rn.nspname AS ref_schema,
-                    rc.relname AS ref_table,
-                    ARRAY(
-                        SELECT ra.attname
-                        FROM unnest(con.confkey) WITH ORDINALITY AS u(attnum, ord)
-                        JOIN pg_catalog.pg_attribute ra
-                          ON ra.attrelid = con.confrelid AND ra.attnum = u.attnum
-                        ORDER BY u.ord
-                    ) AS ref_cols,
-                    con.confupdtype::text,
-                    con.confdeltype::text
-             FROM pg_catalog.pg_constraint con
-             JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid
-             JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
-             WHERE con.conrelid = ANY($1) AND con.contype = 'f'
-             ORDER BY con.conrelid ASC, con.conname ASC",
-            &[&table_oids],
-        )
-        .await
-        .unwrap_or_default();
+    let fk_rows = handle_pg_optional_catalog_result(
+        client
+            .query(
+                "SELECT con.conrelid, con.conname,
+                        ARRAY(
+                            SELECT a.attname
+                            FROM unnest(con.conkey) WITH ORDINALITY AS u(attnum, ord)
+                            JOIN pg_catalog.pg_attribute a
+                              ON a.attrelid = con.conrelid AND a.attnum = u.attnum
+                            ORDER BY u.ord
+                        ) AS cols,
+                        rn.nspname AS ref_schema,
+                        rc.relname AS ref_table,
+                        ARRAY(
+                            SELECT ra.attname
+                            FROM unnest(con.confkey) WITH ORDINALITY AS u(attnum, ord)
+                            JOIN pg_catalog.pg_attribute ra
+                              ON ra.attrelid = con.confrelid AND ra.attnum = u.attnum
+                            ORDER BY u.ord
+                        ) AS ref_cols,
+                        con.confupdtype::text,
+                        con.confdeltype::text
+                 FROM pg_catalog.pg_constraint con
+                 JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid
+                 JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
+                 WHERE con.conrelid = ANY($1) AND con.contype = 'f'
+                 ORDER BY con.conrelid ASC, con.conname ASC",
+                &[&table_oids],
+            )
+            .await,
+        "pg_catalog.pg_constraint(foreign_key)",
+        &mut permission_gaps,
+        &mut db_uncovered,
+    )?;
 
     let mut fks_by_oid: HashMap<u32, Vec<ForeignKeySpec>> = HashMap::new();
     for row in fk_rows {
@@ -1142,16 +1156,20 @@ pub(crate) async fn capture_database_schema_snapshot(
     }
 
     // Query 6: batch CHECK constraints
-    let chk_rows = client
-        .query(
-            "SELECT con.conrelid, con.conname, pg_catalog.pg_get_constraintdef(con.oid)
-             FROM pg_catalog.pg_constraint con
-             WHERE con.conrelid = ANY($1) AND con.contype = 'c'
-             ORDER BY con.conrelid ASC, con.conname ASC",
-            &[&table_oids],
-        )
-        .await
-        .unwrap_or_default();
+    let chk_rows = handle_pg_optional_catalog_result(
+        client
+            .query(
+                "SELECT con.conrelid, con.conname, pg_catalog.pg_get_constraintdef(con.oid)
+                 FROM pg_catalog.pg_constraint con
+                 WHERE con.conrelid = ANY($1) AND con.contype = 'c'
+                 ORDER BY con.conrelid ASC, con.conname ASC",
+                &[&table_oids],
+            )
+            .await,
+        "pg_catalog.pg_constraint(check)",
+        &mut permission_gaps,
+        &mut db_uncovered,
+    )?;
     let mut chks_by_oid: HashMap<u32, Vec<CheckConstraintSpec>> = HashMap::new();
     for row in chk_rows {
         let rel_oid: u32 = row.get(0);
@@ -1165,27 +1183,31 @@ pub(crate) async fn capture_database_schema_snapshot(
     }
 
     // Query 7: batch triggers + RLS policies
-    let trig_rows = client
-        .query(
-            "SELECT tgrelid, tgname,
-                    CASE
-                        WHEN (tgtype::int & 2) <> 0 THEN 'BEFORE'
-                        WHEN (tgtype::int & 64) <> 0 THEN 'INSTEAD OF'
-                        ELSE 'AFTER'
-                    END AS timing,
-                    concat_ws(' OR ',
-                        CASE WHEN (tgtype::int & 4) <> 0 THEN 'INSERT' END,
-                        CASE WHEN (tgtype::int & 8) <> 0 THEN 'DELETE' END,
-                        CASE WHEN (tgtype::int & 16) <> 0 THEN 'UPDATE' END,
-                        CASE WHEN (tgtype::int & 32) <> 0 THEN 'TRUNCATE' END
-                    ) AS event
-             FROM pg_catalog.pg_trigger
-             WHERE tgrelid = ANY($1) AND NOT tgisinternal
-             ORDER BY tgrelid ASC, tgname ASC",
-            &[&table_oids],
-        )
-        .await
-        .unwrap_or_default();
+    let trig_rows = handle_pg_optional_catalog_result(
+        client
+            .query(
+                "SELECT tgrelid, tgname,
+                        CASE
+                            WHEN (tgtype::int & 2) <> 0 THEN 'BEFORE'
+                            WHEN (tgtype::int & 64) <> 0 THEN 'INSTEAD OF'
+                            ELSE 'AFTER'
+                        END AS timing,
+                        concat_ws(' OR ',
+                            CASE WHEN (tgtype::int & 4) <> 0 THEN 'INSERT' END,
+                            CASE WHEN (tgtype::int & 8) <> 0 THEN 'DELETE' END,
+                            CASE WHEN (tgtype::int & 16) <> 0 THEN 'UPDATE' END,
+                            CASE WHEN (tgtype::int & 32) <> 0 THEN 'TRUNCATE' END
+                        ) AS event
+                 FROM pg_catalog.pg_trigger
+                 WHERE tgrelid = ANY($1) AND NOT tgisinternal
+                 ORDER BY tgrelid ASC, tgname ASC",
+                &[&table_oids],
+            )
+            .await,
+        "pg_catalog.pg_trigger",
+        &mut permission_gaps,
+        &mut db_uncovered,
+    )?;
     let mut trigs_by_oid: HashMap<u32, Vec<TriggerSummary>> = HashMap::new();
     for row in trig_rows {
         let rel_oid: u32 = row.get(0);
@@ -1199,13 +1221,17 @@ pub(crate) async fn capture_database_schema_snapshot(
             });
     }
 
-    let policy_rows = client
-        .query(
-            "SELECT polrelid, polname FROM pg_catalog.pg_policy WHERE polrelid = ANY($1) ORDER BY polrelid ASC, polname ASC",
-            &[&table_oids],
-        )
-        .await
-        .unwrap_or_default();
+    let policy_rows = handle_pg_optional_catalog_result(
+        client
+            .query(
+                "SELECT polrelid, polname FROM pg_catalog.pg_policy WHERE polrelid = ANY($1) ORDER BY polrelid ASC, polname ASC",
+                &[&table_oids],
+            )
+            .await,
+        "pg_catalog.pg_policy",
+        &mut permission_gaps,
+        &mut db_uncovered,
+    )?;
     let mut policies_by_oid: HashMap<u32, Vec<String>> = HashMap::new();
     for row in policy_rows {
         let rel_oid: u32 = row.get(0);
@@ -1341,12 +1367,48 @@ pub(crate) async fn execute_ddl_step(client: &Client, sql: &str) -> Result<(), E
     })
 }
 
+fn handle_pg_optional_catalog_result<T>(
+    result: Result<Vec<T>, tokio_postgres::Error>,
+    scope_label: &str,
+    permission_gaps: &mut Vec<SchemaPermissionGap>,
+    uncovered: &mut Vec<UncoveredSchemaItem>,
+) -> Result<Vec<T>, EngineError> {
+    match result {
+        Ok(rows) => Ok(rows),
+        Err(err) => {
+            let is_permission_denied = err.code().is_some_and(|code| {
+                code == &tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE
+            });
+            if is_permission_denied {
+                let reason = format!("读取 {scope_label} 受限：{err}");
+                permission_gaps.push(SchemaPermissionGap {
+                    scope_label: scope_label.to_owned(),
+                    object_name: None,
+                    reason: reason.clone(),
+                });
+                uncovered.push(UncoveredSchemaItem {
+                    category: "permission_gap".to_owned(),
+                    name: scope_label.to_owned(),
+                    reason,
+                });
+                Ok(Vec::new())
+            } else {
+                Err(map_pg_error(
+                    &err,
+                    ExecutionPhase::Execute,
+                    KnownEffect::None,
+                ))
+            }
+        }
+    }
+}
+
 fn classify_pg_default(expr: &str) -> ColumnDefaultKind {
     let trimmed = expr.trim();
     if trimmed.eq_ignore_ascii_case("null") || trimmed.to_ascii_uppercase().starts_with("NULL::") {
         return ColumnDefaultKind::Null;
     }
-    if trimmed.starts_with('\'') && !trimmed.contains('(') {
+    if tableray_domain::is_safely_single_quoted(trimmed) {
         return ColumnDefaultKind::Literal(trimmed.to_owned());
     }
     if trimmed.eq_ignore_ascii_case("true")

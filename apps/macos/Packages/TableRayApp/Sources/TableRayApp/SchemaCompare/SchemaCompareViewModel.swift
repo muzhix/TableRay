@@ -38,6 +38,12 @@ public enum SchemaCompareCompactPane: String, CaseIterable, Identifiable, Sendab
     public var id: String { rawValue }
 }
 
+/// Purpose for which the in-window temporary credential sheet was opened.
+public enum SchemaCompareCredentialPurpose: Equatable, Sendable {
+    case captureAndCompare
+    case discovery(isTarget: Bool)
+}
+
 /// Lightweight credential prompt shown inside the compare window for unopened profiles
 /// without launching extra main workspace windows.
 public struct SchemaCompareCredentialPrompt: Identifiable, Equatable, Sendable {
@@ -74,6 +80,10 @@ public final class SchemaCompareViewModel {
     public var desiredSchema = ""
     public var targetSchema = ""
     public var focusedTableName: String?
+
+    public var desiredDiscovery = SchemaCompareEndpointDiscoveryState()
+    public var targetDiscovery = SchemaCompareEndpointDiscoveryState()
+    public var pendingCredentialPurpose: SchemaCompareCredentialPurpose = .captureAndCompare
 
     public var bindingMode: AppPlanBindingMode = .onlineProfiles
     public var desiredSnapshot: AppDatabaseSchemaSnapshot?
@@ -169,15 +179,28 @@ public final class SchemaCompareViewModel {
         desiredDatabase = payload.initialDatabase ?? src.defaultDatabase ?? ""
         desiredSchema = payload.initialSchema ?? (src.dialect == .postgres17 ? "public" : "")
         focusedTableName = payload.initialTableName
-        if let peer = profiles.first(where: {
-            $0.connectionId != src.connectionId && $0.dialect == src.dialect
-        }) {
+
+        // Prefer a safe non-production Standard peer; never silently pre-target Protected/Prod.
+        let safePeer = profiles.first(where: {
+            $0.connectionId != src.connectionId
+                && $0.dialect == src.dialect
+                && $0.safetyProfile == .standard
+                && $0.environmentTag.tone != .prod
+        })
+        if let peer = safePeer {
             targetConnectionId = peer.connectionId
-            targetDatabase = peer.defaultDatabase ?? desiredDatabase
+            targetDatabase = peer.defaultDatabase ?? ""
             targetSchema = peer.dialect == .postgres17
                 ? (desiredSchema.isEmpty ? "public" : desiredSchema)
                 : ""
+        } else {
+            targetConnectionId = nil
+            targetDatabase = ""
+            targetSchema = src.dialect == .postgres17 ? "public" : ""
         }
+        // Always open the endpoint configuration sheet on right-click launch so the user explicitly
+        // verifies the target environment/database before capturing snapshots.
+        isEndpointSheetPresented = true
         return true
     }
 
@@ -187,7 +210,10 @@ public final class SchemaCompareViewModel {
         desiredDatabase = first.defaultDatabase ?? ""
         desiredSchema = first.dialect == .postgres17 ? "public" : ""
         guard let second = profiles.first(where: {
-            $0.connectionId != first.connectionId && $0.dialect == first.dialect
+            $0.connectionId != first.connectionId
+                && $0.dialect == first.dialect
+                && $0.safetyProfile == .standard
+                && $0.environmentTag.tone != .prod
         }) else { return }
         targetConnectionId = second.connectionId
         targetDatabase = second.defaultDatabase ?? ""
@@ -195,7 +221,8 @@ public final class SchemaCompareViewModel {
     }
 
     /// Observes `AppRuntime.shared.profileChangeGeneration`.
-    /// Only `configRevision` bumps mark snapshots stale; display-only edits (name/group) keep snapshots valid.
+    /// Both `configRevision` bumps and profile deletions invalidate live online snapshots;
+    /// display-only edits (name/group) keep snapshots valid.
     public func checkConfigRevisionStaleness() {
         guard bindingMode == .onlineProfiles,
               let dSnap = desiredSnapshot,
@@ -211,20 +238,30 @@ public final class SchemaCompareViewModel {
         var changedNames: [String] = []
         if let liveDesired = latestProfiles.first(where: {
             $0.connectionId == dSnap.endpoint.connectionId
-        }), liveDesired.configRevision != dSnap.endpoint.configRevision {
-            let desc = "期望端「\(liveDesired.name)」(r\(dSnap.endpoint.configRevision)→r\(liveDesired.configRevision))"
-            changedNames.append(desc)
+        }) {
+            if liveDesired.configRevision != dSnap.endpoint.configRevision {
+                let desc = "期望端「\(liveDesired.name)」(r\(dSnap.endpoint.configRevision)→r\(liveDesired.configRevision))"
+                changedNames.append(desc)
+            }
+        } else {
+            changedNames.append("期望端「\(dSnap.display.connectionName)」已删除")
         }
+
         if let liveTarget = latestProfiles.first(where: {
             $0.connectionId == tSnap.endpoint.connectionId
-        }), liveTarget.configRevision != tSnap.endpoint.configRevision {
-            let desc = "目标端「\(liveTarget.name)」(r\(tSnap.endpoint.configRevision)→r\(liveTarget.configRevision))"
-            changedNames.append(desc)
+        }) {
+            if liveTarget.configRevision != tSnap.endpoint.configRevision {
+                let desc = "目标端「\(liveTarget.name)」(r\(tSnap.endpoint.configRevision)→r\(liveTarget.configRevision))"
+                changedNames.append(desc)
+            }
+        } else {
+            changedNames.append("目标端「\(tSnap.display.connectionName)」已删除")
         }
+
         if !changedNames.isEmpty {
             isConfigStale = true
             let joined = changedNames.joined(separator: "、")
-            staleConfigDetail = "连接配置已变更（\(joined)），当前比较快照已过期，请重新采集快照后再导出。"
+            staleConfigDetail = "连接配置已变更或删除（\(joined)），当前比较快照已过期，请重新配置并采集快照后再导出。"
         } else {
             isConfigStale = false
             staleConfigDetail = nil

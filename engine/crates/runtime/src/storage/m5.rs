@@ -154,4 +154,38 @@ impl LocalStore {
             Ok((snap_cnt, plan_cnt))
         })
     }
+
+    /// Prunes oldest M5 compare snapshots and migration plans beyond retention caps using V005 indexes (`E-08`).
+    pub fn prune_m5_compare_records(
+        &self,
+        max_snapshots: i64,
+        max_plans: i64,
+    ) -> Result<(), EngineError> {
+        self.exec_sync(move |conn| {
+            conn.execute(
+                "DELETE FROM schema_snapshots
+                 WHERE snapshot_id NOT IN (
+                     SELECT snapshot_id FROM schema_snapshots
+                     ORDER BY captured_at DESC
+                     LIMIT ?1
+                 )",
+                params![max_snapshots.max(1)],
+            )
+            .map_err(|e| storage_err(ExecutionPhase::Execute, e.to_string()))?;
+
+            conn.execute(
+                "DELETE FROM change_plans
+                 WHERE plan_kind = 'migration'
+                   AND plan_id NOT IN (
+                       SELECT plan_id FROM change_plans
+                       WHERE plan_kind = 'migration'
+                       ORDER BY created_at DESC
+                       LIMIT ?1
+                   )",
+                params![max_plans.max(1)],
+            )
+            .map_err(|e| storage_err(ExecutionPhase::Execute, e.to_string()))?;
+            Ok(())
+        })
+    }
 }

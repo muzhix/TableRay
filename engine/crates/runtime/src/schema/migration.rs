@@ -203,10 +203,25 @@ pub fn prepare_migration_plan(
     });
 
     // 4. Emit deterministic SQL statements & read-only prechecks through `DialectSqlEmitter`.
+    // For PG WholeDatabase mode, prepend `CREATE SCHEMA IF NOT EXISTS` for any new table whose schema
+    // does not exist in target snapshot yet (`E-12`).
     let target_schema_override = target.endpoint.schema.as_deref();
-    let mut steps: Vec<MigrationStep> = Vec::new();
+    let existing_target_schemas: BTreeSet<&str> = target
+        .tables
+        .iter()
+        .filter_map(|t| t.identity.schema.as_deref())
+        .collect();
+    let mut created_schemas: BTreeSet<String> = BTreeSet::new();
+
+    let mut staged_steps: Vec<(
+        MigrationStepPhase,
+        String,
+        u32,
+        String,
+        usize,
+        MigrationStep,
+    )> = Vec::new();
     let mut prechecks: Vec<PrecheckItem> = Vec::new();
-    let mut step_index: u32 = 0;
     let mut overall_risk = SchemaRiskLevel::Low;
     let mut has_non_tx = false;
 
@@ -214,41 +229,100 @@ pub fn prepare_migration_plan(
         if item.risk_level > overall_risk {
             overall_risk = item.risk_level;
         }
-        let phase = phase_for_action(&item.action);
+        if desired.endpoint.dialect == Dialect::Postgres17
+            && target_schema_override.is_none()
+            && matches!(item.action, SchemaDiffAction::CreateTable { .. })
+            && let Some(schema_name) = item.schema_name.as_deref()
+            && schema_name != "public"
+            && !existing_target_schemas.contains(schema_name)
+            && created_schemas.insert(schema_name.to_owned())
+        {
+            let schema_sql = format!(
+                "CREATE SCHEMA IF NOT EXISTS {}",
+                tableray_domain::quote_pg_ident(schema_name)
+            );
+            staged_steps.push((
+                MigrationStepPhase::CreateTable,
+                String::new(),
+                0,
+                format!("schema::create::{schema_name}"),
+                0,
+                MigrationStep {
+                    step_index: 0,
+                    phase: MigrationStepPhase::CreateTable,
+                    diff_item_id: format!("schema::create::{schema_name}"),
+                    table_key: schema_name.to_owned(),
+                    object_name: schema_name.to_owned(),
+                    summary: format!("确保目标 Schema \"{schema_name}\" 存在"),
+                    sql: schema_sql,
+                    risk_level: SchemaRiskLevel::Low,
+                    requires_non_tx: false,
+                    risk_reason: None,
+                },
+            ));
+        }
+
+        let default_phase = phase_for_action(&item.action);
+        let (tiebreak_ord, _) = action_tiebreak_key(item);
         let emitted = emitter.emit_step_sql(
             &target.endpoint,
             target_schema_override,
             item,
             request.pg_index_concurrently,
         )?;
-        for stmt in emitted {
+        for (sub_idx, stmt) in emitted.into_iter().enumerate() {
             if stmt.requires_non_tx {
                 has_non_tx = true;
             }
+            let effective_phase = stmt.phase_override.unwrap_or(default_phase);
             let risk_reason = match (&item.risk_reason, &stmt.risk_reason_extra) {
                 (Some(a), Some(b)) => Some(format!("{a} {b}")),
                 (Some(a), None) => Some(a.clone()),
                 (None, Some(b)) => Some(b.clone()),
                 (None, None) => None,
             };
-            steps.push(MigrationStep {
-                step_index,
-                phase,
-                diff_item_id: item.diff_item_id.clone(),
-                table_key: item.table_key.clone(),
-                object_name: item.object_name.clone(),
-                summary: stmt.summary,
-                sql: stmt.sql,
-                risk_level: item.risk_level,
-                requires_non_tx: stmt.requires_non_tx,
-                risk_reason,
-            });
-            step_index += 1;
+            staged_steps.push((
+                effective_phase,
+                item.table_key.clone(),
+                tiebreak_ord,
+                item.diff_item_id.clone(),
+                sub_idx,
+                MigrationStep {
+                    step_index: 0,
+                    phase: effective_phase,
+                    diff_item_id: item.diff_item_id.clone(),
+                    table_key: item.table_key.clone(),
+                    object_name: item.object_name.clone(),
+                    summary: stmt.summary,
+                    sql: stmt.sql,
+                    risk_level: item.risk_level,
+                    requires_non_tx: stmt.requires_non_tx,
+                    risk_reason,
+                },
+            ));
         }
 
         let item_prechecks = emitter.emit_prechecks(&target.endpoint, target_schema_override, item);
         prechecks.extend(item_prechecks);
     }
+
+    // Re-sort across effective phases so Phase 2 DropIndex from ModifyIndex always runs BEFORE
+    // Phase 5 AlterColumn and Phase 7 AddIndex runs AFTER (`E-07`).
+    staged_steps.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.4.cmp(&b.4))
+    });
+    let steps: Vec<MigrationStep> = staged_steps
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (_, _, _, _, _, mut step))| {
+            step.step_index = idx as u32;
+            step
+        })
+        .collect();
 
     unselected_items.sort();
     unresolved_renames.sort();
@@ -607,6 +681,26 @@ pub fn export_migration_bundle(
             total_bytes += bytes;
             written_files.push(output_path.to_string_lossy().into_owned());
         }
+        MigrationBundleMode::PrechecksOnly => {
+            if let Some(parent) = output_path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent).map_err(|err| {
+                    EngineError::new(
+                        ErrorCategory::Internal,
+                        ExecutionPhase::Execute,
+                        KnownEffect::None,
+                        false,
+                        format!("无法创建导出目录 `{}`：{err}", parent.display()),
+                        "请检查目标目录写入权限后重试。",
+                    )
+                })?;
+            }
+            let prechecks_sql = render_prechecks_sql(plan);
+            let bytes = write_file_atomic_0600(output_path, prechecks_sql.as_bytes())?;
+            total_bytes += bytes;
+            written_files.push(output_path.to_string_lossy().into_owned());
+        }
         MigrationBundleMode::DirectoryBundle => {
             fs::create_dir_all(output_path).map_err(|err| {
                 EngineError::new(
@@ -623,10 +717,36 @@ pub fn export_migration_bundle(
                 ("prechecks.sql", render_prechecks_sql(plan)),
                 ("report.md", render_migration_report_markdown(plan)),
             ];
+            // Stage all 3 temp files first (`0600` + `sync_all`) before renaming any target (`E-15`).
+            let mut staged: Vec<(std::path::PathBuf, std::path::PathBuf, u64)> =
+                Vec::with_capacity(files.len());
             for (name, content) in files {
                 let target = output_path.join(name);
-                let bytes = write_file_atomic_0600(&target, content.as_bytes())?;
-                total_bytes += bytes;
+                match stage_temp_file_0600(&target, content.as_bytes()) {
+                    Ok((tmp, bytes)) => staged.push((tmp, target, bytes)),
+                    Err(err) => {
+                        for (old_tmp, _, _) in staged {
+                            let _ = fs::remove_file(old_tmp);
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            for (idx, (tmp, target, bytes)) in staged.iter().enumerate() {
+                if let Err(err) = fs::rename(tmp, target) {
+                    for (rem_tmp, _, _) in &staged[idx..] {
+                        let _ = fs::remove_file(rem_tmp);
+                    }
+                    return Err(EngineError::new(
+                        ErrorCategory::Internal,
+                        ExecutionPhase::Execute,
+                        KnownEffect::None,
+                        false,
+                        format!("原子替换目标文件 `{}` 失败：{err}", target.display()),
+                        "请检查目标文件是否被锁定或只读。",
+                    ));
+                }
+                total_bytes += *bytes;
                 written_files.push(target.to_string_lossy().into_owned());
             }
         }
@@ -641,7 +761,10 @@ pub fn export_migration_bundle(
     })
 }
 
-fn write_file_atomic_0600(target: &Path, content: &[u8]) -> Result<u64, EngineError> {
+fn stage_temp_file_0600(
+    target: &Path,
+    content: &[u8],
+) -> Result<(std::path::PathBuf, u64), EngineError> {
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     let file_name = target
         .file_name()
@@ -675,6 +798,11 @@ fn write_file_atomic_0600(target: &Path, content: &[u8]) -> Result<u64, EngineEr
         ));
     }
 
+    Ok((tmp_path, content.len() as u64))
+}
+
+fn write_file_atomic_0600(target: &Path, content: &[u8]) -> Result<u64, EngineError> {
+    let (tmp_path, len) = stage_temp_file_0600(target, content)?;
     if let Err(err) = fs::rename(&tmp_path, target) {
         let _ = fs::remove_file(&tmp_path);
         return Err(EngineError::new(
@@ -687,7 +815,7 @@ fn write_file_atomic_0600(target: &Path, content: &[u8]) -> Result<u64, EngineEr
         ));
     }
 
-    Ok(content.len() as u64)
+    Ok(len)
 }
 
 fn phase_for_action(action: &SchemaDiffAction) -> MigrationStepPhase {
@@ -879,6 +1007,7 @@ mod tests {
                 summary: item.summary.clone(),
                 requires_non_tx: false,
                 risk_reason_extra: None,
+                phase_override: None,
             }])
         }
         fn emit_prechecks(

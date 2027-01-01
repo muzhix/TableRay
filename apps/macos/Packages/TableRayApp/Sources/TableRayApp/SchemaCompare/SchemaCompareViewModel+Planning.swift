@@ -9,34 +9,60 @@ public extension SchemaCompareViewModel {
                 totalSelected: 0, added: 0, modified: 0, deleted: 0, renamed: 0, unhandledOrUncovered: 0
             )
         }
-        var added = 0
-        var modified = 0
-        var deleted = 0
+        var standardAdded = 0
+        var standardModified = 0
+        var standardDeleted = 0
         for item in diff.allItems where selectedItemIds.contains(item.diffItemId) {
+            if hideMetadataOnly, item.isMetadataOnly { continue }
             switch item.category {
-            case .addition: added += 1
-            case .modification: modified += 1
-            case .deletion: deleted += 1
+            case .addition: standardAdded += 1
+            case .modification: standardModified += 1
+            case .deletion: standardDeleted += 1
             }
         }
+        var splitAdded = 0
+        var splitDeleted = 0
+        var splitUnselected = 0
         var renamed = 0
         var unresolvedRenameCount = 0
         for cand in diff.renameCandidates {
             switch renameDecisions[cand.candidateId] ?? .unresolved {
             case .renameColumn:
-                if selectedItemIds.contains(cand.renameDiffItemId) { renamed += 1 }
+                if selectedItemIds.contains(cand.renameDiffItemId) {
+                    renamed += 1
+                } else {
+                    splitUnselected += 1
+                }
             case .separateDropAndAdd:
-                if selectedItemIds.contains(cand.separateAddDiffItemId) { added += 1 }
-                if selectedItemIds.contains(cand.separateDropDiffItemId) { deleted += 1 }
+                if selectedItemIds.contains(cand.separateAddDiffItemId) {
+                    splitAdded += 1
+                } else {
+                    splitUnselected += 1
+                }
+                if selectedItemIds.contains(cand.separateDropDiffItemId) {
+                    splitDeleted += 1
+                } else {
+                    splitUnselected += 1
+                }
             case .unresolved:
                 unresolvedRenameCount += 1
             }
         }
-        let unselectedStandard = diff.allItems.count - (added + modified + deleted)
-        let unhandled = max(0, unselectedStandard)
-            + unresolvedRenameCount
-            + diff.unsupportedOrUncovered.count
-            + diff.permissionGaps.count
+        let added = standardAdded + splitAdded
+        let modified = standardModified
+        let deleted = standardDeleted + splitDeleted
+        let unhandled: Int = if let plan {
+            plan.unselectedItems.count
+                + plan.unresolvedRenames.count
+                + plan.uncoveredItems.count
+                + plan.permissionGaps.count
+        } else {
+            max(0, diff.allItems.count - (standardAdded + standardModified + standardDeleted))
+                + splitUnselected
+                + unresolvedRenameCount
+                + diff.unsupportedOrUncovered.count
+                + diff.permissionGaps.count
+        }
         return SchemaCompareSelectionStats(
             totalSelected: added + modified + deleted + renamed,
             added: added,
@@ -193,25 +219,13 @@ public extension SchemaCompareViewModel {
     }
 
     func rebuildMigrationPlan() {
-        guard let desiredSnapshot, let targetSnapshot, let diff else {
+        guard let desiredSnapshot, let targetSnapshot, let req = buildMigrationPlanRequest() else {
             plan = nil
             return
         }
-        let decisions = diff.renameCandidates.map { cand in
-            AppRenameDecisionEntry(
-                candidateId: cand.candidateId,
-                decision: renameDecisions[cand.candidateId] ?? .unresolved
-            )
-        }
-        let req = AppMigrationPlanRequest(
-            bindingMode: bindingMode,
-            selectedItemIds: selectedItemIds.sorted(),
-            renameDecisions: decisions,
-            filterMetadataOnly: hideMetadataOnly,
-            pgIndexConcurrently: pgIndexConcurrently
-        )
         do {
-            plan = try engine.prepareMigrationPlan(
+            // Stateless interactive preview prevents SQLite `change_plans` bloat on every checkbox click (`E-08`).
+            plan = try engine.previewMigrationPlan(
                 desiredSnapshotJson: desiredSnapshot.snapshotJson,
                 targetSnapshotJson: targetSnapshot.snapshotJson,
                 request: req
@@ -221,5 +235,36 @@ public extension SchemaCompareViewModel {
             plan = nil
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Freezes & persists an immutable `MigrationPlan` right before export (Protected/ReadOnlyGuard stays memory-only).
+    func freezePlanForExport() throws -> AppMigrationPlan? {
+        guard let desiredSnapshot, let targetSnapshot, let req = buildMigrationPlanRequest() else {
+            return nil
+        }
+        let frozen = try engine.prepareMigrationPlan(
+            desiredSnapshotJson: desiredSnapshot.snapshotJson,
+            targetSnapshotJson: targetSnapshot.snapshotJson,
+            request: req
+        )
+        plan = frozen
+        return frozen
+    }
+
+    private func buildMigrationPlanRequest() -> AppMigrationPlanRequest? {
+        guard let diff else { return nil }
+        let decisions = diff.renameCandidates.map { cand in
+            AppRenameDecisionEntry(
+                candidateId: cand.candidateId,
+                decision: renameDecisions[cand.candidateId] ?? .unresolved
+            )
+        }
+        return AppMigrationPlanRequest(
+            bindingMode: bindingMode,
+            selectedItemIds: selectedItemIds.sorted(),
+            renameDecisions: decisions,
+            filterMetadataOnly: hideMetadataOnly,
+            pgIndexConcurrently: pgIndexConcurrently
+        )
     }
 }

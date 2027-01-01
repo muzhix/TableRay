@@ -115,6 +115,7 @@ public struct AppMigrationStep: Sendable, Equatable, Identifiable {
 public enum AppMigrationBundleMode: String, Sendable, Equatable, CaseIterable {
     case singleSqlFile
     case directoryBundle
+    case prechecksOnly
 }
 
 /// 1.0 PlanOnly migration plan artifact (export-only, never directly executed cross-environment).
@@ -133,22 +134,10 @@ public struct AppMigrationPlan: Sendable, Equatable, Identifiable {
     public let permissionGaps: [AppSchemaPermissionGap]
     public let renderedSql: String
     public let renderedSqlDeterministic: String
+    public let renderedPrechecksSql: String
     public let createdAt: String
     public let persistedToLocalStore: Bool
     public let planJson: String
-
-    /// Convenience read-only precheck SQL document for clipboard copy or precheck-only export.
-    public var renderedPrechecksSql: String {
-        if prechecks.isEmpty {
-            return "-- 当前迁移计划无高风险前置预检查询。\n"
-        }
-        return prechecks.enumerated().map { idx, item in
-            let header = "-- [\(idx + 1)] \(item.title) (\(item.targetTable))\n"
-                + "-- 预期条件: \(item.expectedCondition)\n"
-            let body = item.sql.hasSuffix(";") ? item.sql : "\(item.sql);"
-            return header + body
-        }.joined(separator: "\n\n") + "\n"
-    }
 
     public init(
         planId: String,
@@ -164,6 +153,7 @@ public struct AppMigrationPlan: Sendable, Equatable, Identifiable {
         permissionGaps: [AppSchemaPermissionGap],
         renderedSql: String,
         renderedSqlDeterministic: String,
+        renderedPrechecksSql: String,
         createdAt: String,
         persistedToLocalStore: Bool,
         planJson: String
@@ -181,6 +171,7 @@ public struct AppMigrationPlan: Sendable, Equatable, Identifiable {
         self.permissionGaps = permissionGaps
         self.renderedSql = renderedSql
         self.renderedSqlDeterministic = renderedSqlDeterministic
+        self.renderedPrechecksSql = renderedPrechecksSql
         self.createdAt = createdAt
         self.persistedToLocalStore = persistedToLocalStore
         self.planJson = planJson

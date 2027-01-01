@@ -101,6 +101,6 @@ public struct WelcomeView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: isHoveringSettings)
+        .animation(AppMotion.animation(.easeOut(duration: 0.12)), value: isHoveringSettings)
     }
 }

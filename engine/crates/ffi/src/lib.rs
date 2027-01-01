@@ -1109,20 +1109,82 @@ impl CoreEngineHandle {
         scope: FfiSnapshotScopeKind,
         password_or_token: String,
         ssh_password: Option<String>,
+        allow_local_store: bool,
     ) -> Result<FfiDatabaseSchemaSnapshot, FfiError> {
         let snap = self
             .facade
-            .capture_database_schema_snapshot_for_profile(
+            .capture_database_schema_snapshot_for_profile_with_persistence(
                 &connection_id,
                 &database,
                 schema.as_deref(),
                 scope.into(),
                 EphemeralCredential::new(password_or_token),
                 ssh_password.map(EphemeralCredential::new),
+                allow_local_store,
             )
             .await
             .map_err(FfiError::from)?;
         FfiDatabaseSchemaSnapshot::try_from(snap)
+    }
+
+    pub async fn list_profile_databases(
+        &self,
+        connection_id: String,
+        password_or_token: String,
+        ssh_password: Option<String>,
+    ) -> Result<Vec<FfiDatabaseEntry>, FfiError> {
+        let rows = self
+            .facade
+            .list_profile_databases(
+                &connection_id,
+                EphemeralCredential::new(password_or_token),
+                ssh_password.map(EphemeralCredential::new),
+            )
+            .await
+            .map_err(FfiError::from)?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn list_profile_schemas(
+        &self,
+        connection_id: String,
+        database: String,
+        password_or_token: String,
+        ssh_password: Option<String>,
+    ) -> Result<Vec<FfiSchemaNamespaceEntry>, FfiError> {
+        let rows = self
+            .facade
+            .list_profile_schemas(
+                &connection_id,
+                &database,
+                EphemeralCredential::new(password_or_token),
+                ssh_password.map(EphemeralCredential::new),
+            )
+            .await
+            .map_err(FfiError::from)?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
+    pub async fn list_profile_tables(
+        &self,
+        connection_id: String,
+        database: String,
+        schema: Option<String>,
+        password_or_token: String,
+        ssh_password: Option<String>,
+    ) -> Result<Vec<FfiObjectSummary>, FfiError> {
+        let rows = self
+            .facade
+            .list_profile_tables(
+                &connection_id,
+                &database,
+                schema.as_deref(),
+                EphemeralCredential::new(password_or_token),
+                ssh_password.map(EphemeralCredential::new),
+            )
+            .await
+            .map_err(FfiError::from)?;
+        Ok(rows.into_iter().map(Into::into).collect())
     }
 
     pub fn load_schema_snapshot_from_json(
@@ -1152,6 +1214,21 @@ impl CoreEngineHandle {
             )
             .map_err(FfiError::from)?;
         Ok(diff.into())
+    }
+
+    pub fn preview_migration_plan(
+        &self,
+        desired_snapshot_json: String,
+        target_snapshot_json: String,
+        request: FfiMigrationPlanRequest,
+    ) -> Result<FfiMigrationPlan, FfiError> {
+        let desired = m5_types::parse_snapshot_json(&desired_snapshot_json)?;
+        let target = m5_types::parse_snapshot_json(&target_snapshot_json)?;
+        let plan = self
+            .facade
+            .preview_migration_plan(&desired, &target, &request.into())
+            .map_err(FfiError::from)?;
+        FfiMigrationPlan::try_from(plan)
     }
 
     pub fn prepare_migration_plan(

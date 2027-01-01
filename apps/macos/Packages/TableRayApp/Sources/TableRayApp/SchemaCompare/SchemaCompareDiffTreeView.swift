@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Left pane diff tree (`plan-m5.md §3.5.2`):
 /// 1. Pinned "候选改名（需人工裁决，默认不选）" section;
-/// 2. Table-grouped diff tree with tri-modal symbols, risk badges, and safe parent checkboxes
-///    (Low-risk non-deletions only);
+/// 2. Collapsible table-grouped diff tree with tri-state safe parent checkboxes (Low-risk non-deletions only)
+///    and aligned columns;
 /// 3. Fixed bottom summary cards for uncovered objects and permission gaps.
 public struct SchemaCompareDiffTreeView: View {
     @Bindable public var viewModel: SchemaCompareViewModel
@@ -22,7 +22,7 @@ public struct SchemaCompareDiffTreeView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if let diff = viewModel.diff {
-                        renameSection(candidates: filteredRenames(in: diff))
+                        renameSection(candidates: viewModel.filteredRenameCandidates(in: diff))
                         tableGroupsSection(diff: diff)
                     }
                 }
@@ -48,7 +48,7 @@ public struct SchemaCompareDiffTreeView: View {
                         .foregroundStyle(SemanticTokens.primaryText)
                     Spacer()
                     Text("\(candidates.count)")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
                         .background(SemanticTokens.diffRenameSurface, in: Capsule())
@@ -63,7 +63,7 @@ public struct SchemaCompareDiffTreeView: View {
             .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(SemanticTokens.bannerWarningBorder, lineWidth: 1)
+                    .strokeBorder(SemanticTokens.bannerWarningBorder, lineWidth: 0.75)
             )
         }
     }
@@ -82,6 +82,9 @@ public struct SchemaCompareDiffTreeView: View {
             onSelectItemInCompactMode?()
         } label: {
             HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(SemanticTokens.warningAccent)
+                    .frame(width: 3, height: 26)
                 Text("⇄")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(SemanticTokens.warningAccent)
@@ -91,7 +94,7 @@ public struct SchemaCompareDiffTreeView: View {
                         .foregroundStyle(SemanticTokens.primaryText)
                         .lineLimit(1)
                     Text("兼容分 \(cand.compatibilityScore) · 影响索引 \(cand.affectedIndexNames.count)")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 10.5).monospacedDigit())
                         .foregroundStyle(SemanticTokens.secondaryText)
                 }
                 Spacer()
@@ -102,15 +105,15 @@ public struct SchemaCompareDiffTreeView: View {
                     .padding(.vertical, 2)
                     .background(SemanticTokens.neutralChipSurface, in: Capsule())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
             .background(
-                isActive ? SemanticTokens.selectionTintFill : SemanticTokens.diffRenameSurface,
+                isActive ? SemanticTokens.selectionTintFill : SemanticTokens.diffRenameSurface.opacity(0.65),
                 in: RoundedRectangle(cornerRadius: 6)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
-                    .stroke(isActive ? SemanticTokens.selectionTintBorder : .clear, lineWidth: 1)
+                    .strokeBorder(isActive ? SemanticTokens.selectionTintBorder : .clear, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -121,7 +124,7 @@ public struct SchemaCompareDiffTreeView: View {
 
     @ViewBuilder
     private func tableGroupsSection(diff: AppSchemaDiff) -> some View {
-        let groups = groupedFilteredItems(in: diff)
+        let groups = viewModel.groupedFilteredDiffItems(in: diff)
         if groups.isEmpty, viewModel.filterKind != .rename, viewModel.filterKind != .uncovered {
             VStack(spacing: 6) {
                 Image(systemName: "checkmark.seal")
@@ -162,7 +165,7 @@ public struct SchemaCompareDiffTreeView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(uncoveredColor)
                     Text("未覆盖项 (\(uncoveredCount))")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -181,7 +184,7 @@ public struct SchemaCompareDiffTreeView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(gapColor)
                     Text("权限缺口 (\(gapCount))")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -198,9 +201,9 @@ public struct SchemaCompareDiffTreeView: View {
     }
 }
 
-private extension SchemaCompareDiffTreeView {
-    func filteredRenames(in diff: AppSchemaDiff) -> [AppRenameCandidate] {
-        let query = viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+public extension SchemaCompareViewModel {
+    func filteredRenameCandidates(in diff: AppSchemaDiff) -> [AppRenameCandidate] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return diff.renameCandidates }
         return diff.renameCandidates.filter { cand in
             cand.tableKey.lowercased().contains(query)
@@ -209,9 +212,9 @@ private extension SchemaCompareDiffTreeView {
         }
     }
 
-    func itemMatchesFilter(_ item: AppSchemaDiffItem, query: String) -> Bool {
-        if viewModel.hideMetadataOnly && item.isMetadataOnly { return false }
-        let categoryAllowed: Bool = switch viewModel.filterKind {
+    func itemMatchesActiveFilter(_ item: AppSchemaDiffItem, query: String) -> Bool {
+        if hideMetadataOnly && item.isMetadataOnly { return false }
+        let categoryAllowed: Bool = switch filterKind {
         case .all: true
         case .addition: item.category == .addition
         case .modification: item.category == .modification
@@ -225,17 +228,30 @@ private extension SchemaCompareDiffTreeView {
             || item.summary.lowercased().contains(query)
     }
 
-    func groupedFilteredItems(in diff: AppSchemaDiff) -> [(tableKey: String, items: [AppSchemaDiffItem])] {
-        let query = viewModel.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    func groupedFilteredDiffItems(in diff: AppSchemaDiff) -> [(tableKey: String, items: [AppSchemaDiffItem])] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var grouped: [String: [AppSchemaDiffItem]] = [:]
         var order: [String] = []
-        for item in diff.allItems where itemMatchesFilter(item, query: query) {
+        for item in diff.allItems where itemMatchesActiveFilter(item, query: query) {
             if grouped[item.tableKey] == nil {
                 order.append(item.tableKey)
             }
             grouped[item.tableKey, default: []].append(item)
         }
         return order.map { key in (tableKey: key, items: grouped[key] ?? []) }
+    }
+
+    /// Flat ordered selection sequence for keyboard `↑`/`↓` navigation across visible diff rows.
+    func visibleKeyboardSelectionOrder() -> [SchemaCompareSelection] {
+        guard let diff else { return [] }
+        var result: [SchemaCompareSelection] = []
+        if filterKind == .all || filterKind == .rename {
+            result.append(contentsOf: filteredRenameCandidates(in: diff).map { .renameCandidate($0.candidateId) })
+        }
+        for group in groupedFilteredDiffItems(in: diff) {
+            result.append(contentsOf: group.items.map { .diffItem($0.diffItemId) })
+        }
+        return result
     }
 }
 
@@ -245,59 +261,92 @@ private struct SchemaCompareTableGroupCard: View {
     @Bindable var viewModel: SchemaCompareViewModel
     let onSelectItemInCompactMode: (() -> Void)?
 
+    @State private var isExpanded = true
+
     var body: some View {
         let lowRiskEligible = items.filter { $0.riskLevel == .low && $0.category != .deletion }
-        let allLowSelected = !lowRiskEligible.isEmpty
-            && lowRiskEligible.allSatisfy { viewModel.selectedItemIds.contains($0.diffItemId) }
+        let selectedLowCount = lowRiskEligible.count { viewModel.selectedItemIds.contains($0.diffItemId) }
+        let checkboxSymbol = if lowRiskEligible.isEmpty {
+            "square"
+        } else if selectedLowCount == lowRiskEligible.count {
+            "checkmark.square.fill"
+        } else if selectedLowCount > 0 {
+            "minus.square.fill"
+        } else {
+            "square"
+        }
 
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                if !lowRiskEligible.isEmpty {
-                    Button {
-                        viewModel.toggleTableLowRiskItems(tableKey: tableKey)
-                    } label: {
-                        Image(systemName: allLowSelected ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 13))
-                            .foregroundStyle(
-                                allLowSelected ? SemanticTokens.interactiveAccent : SemanticTokens.secondaryText
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("仅切换此表低风险非删除项（绝不自动勾选删除或改名项）")
-                    .accessibilityLabel("切换表 \(tableKey) 的低风险新增项")
+                Button {
+                    isExpanded.toggle()
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(SemanticTokens.secondaryText)
+                        .frame(width: 14, height: 14)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "收起表 \(tableKey)" : "展开表 \(tableKey)")
+
+                Button {
+                    viewModel.toggleTableLowRiskItems(tableKey: tableKey)
+                } label: {
+                    Image(systemName: checkboxSymbol)
+                        .font(.system(size: 13))
+                        .foregroundStyle(
+                            lowRiskEligible.isEmpty
+                                ? SemanticTokens.tertiaryText.opacity(0.45)
+                                :
+                                (selectedLowCount > 0 ? SemanticTokens.interactiveAccent : SemanticTokens
+                                    .secondaryText)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(lowRiskEligible.isEmpty)
+                .help(
+                    lowRiskEligible.isEmpty
+                        ? "此表仅包含删除或中高风险差异，请逐项人工审查勾选"
+                        : "仅切换此表低风险非删除项（绝不自动勾选删除或改名项）"
+                )
+                .accessibilityLabel("切换表 \(tableKey) 的低风险新增项")
+
                 Image(systemName: "tablecells")
                     .font(.system(size: 11))
                     .foregroundStyle(SemanticTokens.secondaryText)
                 Text(tableKey)
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(SemanticTokens.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer()
                 Text("\(items.count) 项")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(SemanticTokens.secondaryText)
             }
             .padding(.horizontal, 6)
-            .padding(.top, 4)
+            .padding(.vertical, 3)
 
-            ForEach(items) { item in
-                SchemaCompareDiffItemRow(
-                    item: item,
-                    isSelected: viewModel.selectedItemIds.contains(item.diffItemId),
-                    isActive: viewModel.activeSelection == .diffItem(item.diffItemId),
-                    onToggleCheck: { viewModel.toggleDiffItemSelection(item.diffItemId) },
-                    onFocus: {
-                        viewModel.activeSelection = .diffItem(item.diffItemId)
-                        onSelectItemInCompactMode?()
-                    }
-                )
+            if isExpanded {
+                ForEach(items) { item in
+                    SchemaCompareDiffItemRow(
+                        item: item,
+                        isSelected: viewModel.selectedItemIds.contains(item.diffItemId),
+                        isActive: viewModel.activeSelection == .diffItem(item.diffItemId),
+                        onToggleCheck: { viewModel.toggleDiffItemSelection(item.diffItemId) },
+                        onFocus: {
+                            viewModel.activeSelection = .diffItem(item.diffItemId)
+                            onSelectItemInCompactMode?()
+                        }
+                    )
+                }
             }
         }
         .padding(6)
         .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(SemanticTokens.borderSubtle, lineWidth: 1)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
         )
     }
 }

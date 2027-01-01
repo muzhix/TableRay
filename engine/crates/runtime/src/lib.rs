@@ -1343,9 +1343,201 @@ impl CoreEngineFacade {
         // Enforce ADR-0012 non-persistence boundary: NEVER persist Protected / ReadOnlyGuard snapshots.
         if allow_local_store && profile.safety_profile == SafetyProfile::Standard {
             self.store.save_database_schema_snapshot(&snapshot)?;
+            let _ = self.store.prune_m5_compare_records(64, 64);
         }
 
         Ok(snapshot)
+    }
+
+    /// Captures a database schema snapshot with explicit local-store persistence control
+    /// (allows callers comparing `Standard <-> Protected` to disable persistence on BOTH sides).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn capture_database_schema_snapshot_for_profile_with_persistence(
+        &self,
+        connection_id: &str,
+        database: &str,
+        schema: Option<&str>,
+        scope: SnapshotScopeKind,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
+        allow_local_store: bool,
+    ) -> Result<DatabaseSchemaSnapshot, EngineError> {
+        let profile = self.store.get_profile(connection_id)?.ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("未找到连接配置 `{connection_id}`。"),
+                "请先在连接中心保存连接配置后重试。",
+            )
+        })?;
+        self.capture_database_schema_snapshot_direct(
+            &profile,
+            database,
+            schema,
+            scope,
+            credential,
+            ssh_credential,
+            allow_local_store && profile.safety_profile == SafetyProfile::Standard,
+        )
+        .await
+    }
+
+    /// Lightweight one-shot metadata discovery: lists databases for a saved `ConnectionProfile`
+    /// using a short-lived `Metadata` session and immediately zeroizes credentials.
+    pub async fn list_profile_databases(
+        &self,
+        connection_id: &str,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
+    ) -> Result<Vec<DatabaseEntry>, EngineError> {
+        let profile = self.load_profile_for_discovery(connection_id)?;
+        let driver = self.resolve_driver(profile.dialect)?;
+        let req = connect_request_from_profile_with_ssh(
+            &profile,
+            credential,
+            ssh_credential,
+            profile.default_database.clone(),
+            None,
+            SessionPurpose::Metadata,
+        );
+        let mut session = driver.connect(req, SessionGeneration(1)).await?;
+        let res = session.list_databases().await;
+        let _ = session.close().await;
+        res
+    }
+
+    /// Lightweight one-shot metadata discovery: lists schemas for a saved `ConnectionProfile` & database.
+    pub async fn list_profile_schemas(
+        &self,
+        connection_id: &str,
+        database: &str,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
+    ) -> Result<Vec<SchemaNamespaceEntry>, EngineError> {
+        let profile = self.load_profile_for_discovery(connection_id)?;
+        let driver = self.resolve_driver(profile.dialect)?;
+        let req = connect_request_from_profile_with_ssh(
+            &profile,
+            credential,
+            ssh_credential,
+            Some(database.to_owned()),
+            None,
+            SessionPurpose::Metadata,
+        );
+        let mut session = driver.connect(req, SessionGeneration(1)).await?;
+        let res = session.list_schemas(database).await;
+        let _ = session.close().await;
+        res
+    }
+
+    /// Lightweight one-shot metadata discovery: lists base tables for a saved `ConnectionProfile`,
+    /// database, and optional schema (for PG when `schema == None`, aggregates all accessible user schemas).
+    pub async fn list_profile_tables(
+        &self,
+        connection_id: &str,
+        database: &str,
+        schema: Option<&str>,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
+    ) -> Result<Vec<ObjectSummary>, EngineError> {
+        let profile = self.load_profile_for_discovery(connection_id)?;
+        let driver = self.resolve_driver(profile.dialect)?;
+        let req = connect_request_from_profile_with_ssh(
+            &profile,
+            credential,
+            ssh_credential,
+            Some(database.to_owned()),
+            schema.map(ToOwned::to_owned),
+            SessionPurpose::Metadata,
+        );
+        let mut session = driver.connect(req, SessionGeneration(1)).await?;
+        let res = if profile.dialect == Dialect::Postgres17 && schema.is_none() {
+            let schemas = session.list_schemas(database).await;
+            match schemas {
+                Err(err) => Err(err),
+                Ok(entries) => {
+                    let mut all_tables = Vec::new();
+                    for entry in entries.into_iter().filter(|s| !s.is_system) {
+                        match session
+                            .list_objects(
+                                &profile.connection_id,
+                                profile.config_revision,
+                                database,
+                                Some(&entry.name),
+                            )
+                            .await
+                        {
+                            Ok(objs) => all_tables.extend(objs.into_iter().filter(|o| {
+                                o.identity.object_type == tableray_domain::ObjectType::Table
+                            })),
+                            Err(err) if err.category == ErrorCategory::Permission => {}
+                            Err(err) => {
+                                let _ = session.close().await;
+                                return Err(err);
+                            }
+                        }
+                    }
+                    all_tables.sort_by(|a, b| {
+                        a.identity
+                            .schema
+                            .cmp(&b.identity.schema)
+                            .then_with(|| a.identity.object_name.cmp(&b.identity.object_name))
+                    });
+                    Ok(all_tables)
+                }
+            }
+        } else {
+            session
+                .list_objects(
+                    &profile.connection_id,
+                    profile.config_revision,
+                    database,
+                    schema,
+                )
+                .await
+                .map(|objs| {
+                    objs.into_iter()
+                        .filter(|o| o.identity.object_type == tableray_domain::ObjectType::Table)
+                        .collect()
+                })
+        };
+        let _ = session.close().await;
+        res
+    }
+
+    fn load_profile_for_discovery(
+        &self,
+        connection_id: &str,
+    ) -> Result<ConnectionProfile, EngineError> {
+        self.store.get_profile(connection_id)?.ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("未找到连接配置 `{connection_id}`。"),
+                "请先在连接中心保存连接配置后重试。",
+            )
+        })
+    }
+
+    fn resolve_driver(&self, dialect: Dialect) -> Result<Arc<dyn DatabaseDriver>, EngineError> {
+        self.sessions
+            .drivers_map()
+            .get(&dialect)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Internal,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!("未注册方言 {:?} 的数据库驱动适配器。", dialect),
+                    "请检查核心引擎驱动初始化配置。",
+                )
+            })
     }
 
     /// Pure deterministic schema diff across two same-dialect same-major.minor snapshots.
@@ -1374,6 +1566,17 @@ impl CoreEngineFacade {
         schema::compare::diff_snapshots(desired, target, normalizer.as_ref(), options)
     }
 
+    /// Stateless interactive preview of a `MigrationPlan` (verifies `config_revision` in `OnlineProfiles`
+    /// mode, NEVER writes to SQLite so checkbox toggling doesn't bloat `change_plans`, `E-08`).
+    pub fn preview_migration_plan(
+        &self,
+        desired: &DatabaseSchemaSnapshot,
+        target: &DatabaseSchemaSnapshot,
+        request: &MigrationPlanRequest,
+    ) -> Result<MigrationPlan, EngineError> {
+        self.build_migration_plan_internal(desired, target, request, false)
+    }
+
     /// Compiles an immutable `PlanOnly` `MigrationPlan` with 9-phase dependency ordering,
     /// read-only prechecks, and deterministic SQL (`plan-m5.md §3.4`, `ADR-0012`).
     pub fn prepare_migration_plan(
@@ -1381,6 +1584,16 @@ impl CoreEngineFacade {
         desired: &DatabaseSchemaSnapshot,
         target: &DatabaseSchemaSnapshot,
         request: &MigrationPlanRequest,
+    ) -> Result<MigrationPlan, EngineError> {
+        self.build_migration_plan_internal(desired, target, request, true)
+    }
+
+    fn build_migration_plan_internal(
+        &self,
+        desired: &DatabaseSchemaSnapshot,
+        target: &DatabaseSchemaSnapshot,
+        request: &MigrationPlanRequest,
+        allow_persist: bool,
     ) -> Result<MigrationPlan, EngineError> {
         // OnlineProfiles mode enforces real-time config_revision verification for both endpoints.
         if request.binding_mode == PlanBindingMode::OnlineProfiles {
@@ -1432,22 +1645,36 @@ impl CoreEngineFacade {
         // Enforce ADR-0012: persist ONLY in OnlineProfiles mode when BOTH endpoints are Standard.
         let forbid_persist =
             compare_endpoints_forbid_local_persistence(&desired.display, &target.display);
-        if request.binding_mode == PlanBindingMode::OnlineProfiles && !forbid_persist {
-            self.store.save_migration_plan(&plan)?;
+        if allow_persist
+            && request.binding_mode == PlanBindingMode::OnlineProfiles
+            && !forbid_persist
+        {
             plan.persisted_to_local_store = true;
+            self.store.save_migration_plan(&plan)?;
+            let _ = self.store.prune_m5_compare_records(64, 64);
         }
 
         Ok(plan)
     }
 
-    /// Atomically exports a `MigrationPlan` (single `.sql` file or directory bundle).
+    /// Atomically exports a `MigrationPlan` (single `.sql` file, prechecks-only `.sql`, or directory bundle).
     pub fn export_migration_bundle(
         &self,
         plan: &MigrationPlan,
         output_path: &Path,
         mode: MigrationBundleMode,
     ) -> Result<MigrationBundleReceipt, EngineError> {
+        if plan.binding_mode == PlanBindingMode::OnlineProfiles {
+            self.verify_compare_endpoint_revision(&plan.desired_endpoint, "期望结构（源端）")?;
+            self.verify_compare_endpoint_revision(&plan.target_endpoint, "准备修改（目标端）")?;
+        }
         schema::migration::export_migration_bundle(plan, output_path, mode)
+    }
+
+    /// Renders standalone executable read-only `prechecks.sql` (single source of truth).
+    #[must_use]
+    pub fn render_prechecks_sql(plan: &MigrationPlan) -> String {
+        schema::migration::render_prechecks_sql(plan)
     }
 
     /// Loads a persisted `MigrationPlan` by `plan_id` (if stored in local SQLite).

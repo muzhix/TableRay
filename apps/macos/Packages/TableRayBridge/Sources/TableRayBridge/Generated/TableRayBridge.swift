@@ -580,7 +580,7 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func cancelTask(taskId: String)  -> Bool
     
-    func captureDatabaseSchemaSnapshot(connectionId: String, database: String, schema: String?, scope: FfiSnapshotScopeKind, passwordOrToken: String, sshPassword: String?) async throws  -> FfiDatabaseSchemaSnapshot
+    func captureDatabaseSchemaSnapshot(connectionId: String, database: String, schema: String?, scope: FfiSnapshotScopeKind, passwordOrToken: String, sshPassword: String?, allowLocalStore: Bool) async throws  -> FfiDatabaseSchemaSnapshot
     
     func captureTableSchema(sessionId: UInt64, target: FfiObjectIdentity) async throws  -> FfiTableSchemaSnapshot
     
@@ -637,6 +637,12 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func listOpenVerifications() throws  -> [FfiVerificationItem]
     
+    func listProfileDatabases(connectionId: String, passwordOrToken: String, sshPassword: String?) async throws  -> [FfiDatabaseEntry]
+    
+    func listProfileSchemas(connectionId: String, database: String, passwordOrToken: String, sshPassword: String?) async throws  -> [FfiSchemaNamespaceEntry]
+    
+    func listProfileTables(connectionId: String, database: String, schema: String?, passwordOrToken: String, sshPassword: String?) async throws  -> [FfiObjectSummary]
+    
     func listProfiles() throws  -> [FfiConnectionProfile]
     
     func listQueryHistory(connectionId: String?, limit: UInt32) throws  -> [FfiQueryHistoryEntry]
@@ -681,6 +687,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     func previewCsvImport(sessionId: UInt64, spec: FfiImportSpec) async throws  -> FfiImportPrecheckReport
     
     func previewExportSample(format: FfiExportFormat)  -> FfiExportPreviewSample
+    
+    func previewMigrationPlan(desiredSnapshotJson: String, targetSnapshotJson: String, request: FfiMigrationPlanRequest) throws  -> FfiMigrationPlan
     
     func previewRowChanges(sessionId: UInt64, submission: FfiEditDraftSubmission) async throws  -> FfiRowChangePlan
     
@@ -874,13 +882,13 @@ open func cancelTask(taskId: String) -> Bool {
 })
 }
     
-open func captureDatabaseSchemaSnapshot(connectionId: String, database: String, schema: String?, scope: FfiSnapshotScopeKind, passwordOrToken: String, sshPassword: String?)async throws  -> FfiDatabaseSchemaSnapshot {
+open func captureDatabaseSchemaSnapshot(connectionId: String, database: String, schema: String?, scope: FfiSnapshotScopeKind, passwordOrToken: String, sshPassword: String?, allowLocalStore: Bool)async throws  -> FfiDatabaseSchemaSnapshot {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_tableray_ffi_fn_method_coreenginehandle_capture_database_schema_snapshot(
                     self.uniffiClonePointer(),
-                    FfiConverterString.lower(connectionId),FfiConverterString.lower(database),FfiConverterOptionString.lower(schema),FfiConverterTypeFfiSnapshotScopeKind.lower(scope),FfiConverterString.lower(passwordOrToken),FfiConverterOptionString.lower(sshPassword)
+                    FfiConverterString.lower(connectionId),FfiConverterString.lower(database),FfiConverterOptionString.lower(schema),FfiConverterTypeFfiSnapshotScopeKind.lower(scope),FfiConverterString.lower(passwordOrToken),FfiConverterOptionString.lower(sshPassword),FfiConverterBool.lower(allowLocalStore)
                 )
             },
             pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
@@ -1202,6 +1210,57 @@ open func listOpenVerifications()throws  -> [FfiVerificationItem] {
 })
 }
     
+open func listProfileDatabases(connectionId: String, passwordOrToken: String, sshPassword: String?)async throws  -> [FfiDatabaseEntry] {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_list_profile_databases(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(connectionId),FfiConverterString.lower(passwordOrToken),FfiConverterOptionString.lower(sshPassword)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeFfiDatabaseEntry.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
+open func listProfileSchemas(connectionId: String, database: String, passwordOrToken: String, sshPassword: String?)async throws  -> [FfiSchemaNamespaceEntry] {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_list_profile_schemas(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(connectionId),FfiConverterString.lower(database),FfiConverterString.lower(passwordOrToken),FfiConverterOptionString.lower(sshPassword)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeFfiSchemaNamespaceEntry.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
+open func listProfileTables(connectionId: String, database: String, schema: String?, passwordOrToken: String, sshPassword: String?)async throws  -> [FfiObjectSummary] {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_list_profile_tables(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(connectionId),FfiConverterString.lower(database),FfiConverterOptionString.lower(schema),FfiConverterString.lower(passwordOrToken),FfiConverterOptionString.lower(sshPassword)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeFfiObjectSummary.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
 open func listProfiles()throws  -> [FfiConnectionProfile] {
     return try  FfiConverterSequenceTypeFfiConnectionProfile.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_tableray_ffi_fn_method_coreenginehandle_list_profiles(self.uniffiClonePointer(),$0
@@ -1419,6 +1478,16 @@ open func previewExportSample(format: FfiExportFormat) -> FfiExportPreviewSample
     return try!  FfiConverterTypeFfiExportPreviewSample.lift(try! rustCall() {
     uniffi_tableray_ffi_fn_method_coreenginehandle_preview_export_sample(self.uniffiClonePointer(),
         FfiConverterTypeFfiExportFormat.lower(format),$0
+    )
+})
+}
+    
+open func previewMigrationPlan(desiredSnapshotJson: String, targetSnapshotJson: String, request: FfiMigrationPlanRequest)throws  -> FfiMigrationPlan {
+    return try  FfiConverterTypeFfiMigrationPlan.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_preview_migration_plan(self.uniffiClonePointer(),
+        FfiConverterString.lower(desiredSnapshotJson),
+        FfiConverterString.lower(targetSnapshotJson),
+        FfiConverterTypeFfiMigrationPlanRequest.lower(request),$0
     )
 })
 }
@@ -6040,6 +6109,7 @@ public struct FfiMigrationPlan {
     public let permissionGaps: [FfiSchemaPermissionGap]
     public let renderedSql: String
     public let renderedSqlDeterministic: String
+    public let renderedPrechecksSql: String
     public let createdAt: String
     public let persistedToLocalStore: Bool
     /**
@@ -6049,7 +6119,7 @@ public struct FfiMigrationPlan {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(planId: String, allowedAction: String, dialect: FfiDialect, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, steps: [FfiMigrationStep], prechecks: [FfiPrecheckItem], unselectedItems: [String], unresolvedRenames: [String], uncoveredItems: [FfiUncoveredDiffEntry], permissionGaps: [FfiSchemaPermissionGap], renderedSql: String, renderedSqlDeterministic: String, createdAt: String, persistedToLocalStore: Bool, 
+    public init(planId: String, allowedAction: String, dialect: FfiDialect, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, steps: [FfiMigrationStep], prechecks: [FfiPrecheckItem], unselectedItems: [String], unresolvedRenames: [String], uncoveredItems: [FfiUncoveredDiffEntry], permissionGaps: [FfiSchemaPermissionGap], renderedSql: String, renderedSqlDeterministic: String, renderedPrechecksSql: String, createdAt: String, persistedToLocalStore: Bool, 
         /**
          * Lossless JSON passed into `export_migration_bundle` (supports memory-only Protected/ReadOnlyGuard plans).
          */planJson: String) {
@@ -6066,6 +6136,7 @@ public struct FfiMigrationPlan {
         self.permissionGaps = permissionGaps
         self.renderedSql = renderedSql
         self.renderedSqlDeterministic = renderedSqlDeterministic
+        self.renderedPrechecksSql = renderedPrechecksSql
         self.createdAt = createdAt
         self.persistedToLocalStore = persistedToLocalStore
         self.planJson = planJson
@@ -6115,6 +6186,9 @@ extension FfiMigrationPlan: Equatable, Hashable {
         if lhs.renderedSqlDeterministic != rhs.renderedSqlDeterministic {
             return false
         }
+        if lhs.renderedPrechecksSql != rhs.renderedPrechecksSql {
+            return false
+        }
         if lhs.createdAt != rhs.createdAt {
             return false
         }
@@ -6141,6 +6215,7 @@ extension FfiMigrationPlan: Equatable, Hashable {
         hasher.combine(permissionGaps)
         hasher.combine(renderedSql)
         hasher.combine(renderedSqlDeterministic)
+        hasher.combine(renderedPrechecksSql)
         hasher.combine(createdAt)
         hasher.combine(persistedToLocalStore)
         hasher.combine(planJson)
@@ -6168,6 +6243,7 @@ public struct FfiConverterTypeFfiMigrationPlan: FfiConverterRustBuffer {
                 permissionGaps: FfiConverterSequenceTypeFfiSchemaPermissionGap.read(from: &buf), 
                 renderedSql: FfiConverterString.read(from: &buf), 
                 renderedSqlDeterministic: FfiConverterString.read(from: &buf), 
+                renderedPrechecksSql: FfiConverterString.read(from: &buf), 
                 createdAt: FfiConverterString.read(from: &buf), 
                 persistedToLocalStore: FfiConverterBool.read(from: &buf), 
                 planJson: FfiConverterString.read(from: &buf)
@@ -6188,6 +6264,7 @@ public struct FfiConverterTypeFfiMigrationPlan: FfiConverterRustBuffer {
         FfiConverterSequenceTypeFfiSchemaPermissionGap.write(value.permissionGaps, into: &buf)
         FfiConverterString.write(value.renderedSql, into: &buf)
         FfiConverterString.write(value.renderedSqlDeterministic, into: &buf)
+        FfiConverterString.write(value.renderedPrechecksSql, into: &buf)
         FfiConverterString.write(value.createdAt, into: &buf)
         FfiConverterBool.write(value.persistedToLocalStore, into: &buf)
         FfiConverterString.write(value.planJson, into: &buf)
@@ -14748,6 +14825,7 @@ public enum FfiMigrationBundleMode {
     
     case singleSqlFile
     case directoryBundle
+    case prechecksOnly
 }
 
 
@@ -14765,6 +14843,8 @@ public struct FfiConverterTypeFfiMigrationBundleMode: FfiConverterRustBuffer {
         
         case 2: return .directoryBundle
         
+        case 3: return .prechecksOnly
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -14779,6 +14859,10 @@ public struct FfiConverterTypeFfiMigrationBundleMode: FfiConverterRustBuffer {
         
         case .directoryBundle:
             writeInt(&buf, Int32(2))
+        
+        
+        case .prechecksOnly:
+            writeInt(&buf, Int32(3))
         
         }
     }
@@ -18611,7 +18695,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_cancel_task() != 62009) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_capture_database_schema_snapshot() != 41984) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_capture_database_schema_snapshot() != 31148) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_capture_table_schema() != 65357) {
@@ -18692,6 +18776,15 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_open_verifications() != 31284) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_profile_databases() != 20465) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_profile_schemas() != 51590) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_profile_tables() != 63637) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_profiles() != 36399) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -18753,6 +18846,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_preview_export_sample() != 54897) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_preview_migration_plan() != 41401) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_preview_row_changes() != 8970) {

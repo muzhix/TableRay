@@ -2,11 +2,12 @@ use tableray_domain::{
     ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointIdentity, Dialect, DialectColumnMeta,
     DialectIndexMeta, DialectNormalizer, DialectSqlEmitter, DialectTableMeta, EmittedMigrationSql,
     EngineError, ErrorCategory, ExecutionPhase, IndexKind, IndexSchemaSpec, IndexSortDirection,
-    KnownEffect, NormalizedColumnMeta, NormalizedColumnSpec, NormalizedDefaultKind,
-    NormalizedIndexKeyPart, NormalizedIndexMeta, NormalizedIndexSpec, NormalizedTableMeta,
-    NormalizedTableSpec, NormalizedTypeFamily, PrecheckItem, PrecheckSeverity, SchemaDiffAction,
-    SchemaDiffItem, TableSchemaSnapshot, UncoveredSchemaItem, format_column_default_clause,
-    quote_mysql_ident, quote_sql_string, validate_dialect_token, validate_sql_identifier,
+    KnownEffect, MigrationStepPhase, NormalizedColumnMeta, NormalizedColumnSpec,
+    NormalizedDefaultKind, NormalizedIndexKeyPart, NormalizedIndexMeta, NormalizedIndexSpec,
+    NormalizedTableMeta, NormalizedTableSpec, NormalizedTypeFamily, PrecheckItem, PrecheckSeverity,
+    SchemaDiffAction, SchemaDiffItem, TableSchemaSnapshot, UncoveredSchemaItem,
+    format_column_default_clause, quote_mysql_ident, quote_sql_string, validate_dialect_token,
+    validate_sql_identifier,
 };
 
 /// MySQL 8.4 strongly-typed dialect normalizer (`plan-m5.md §3.2.1`).
@@ -314,6 +315,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::DropTable { .. } => Ok(vec![EmittedMigrationSql {
@@ -321,6 +323,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                 summary: item.summary.clone(),
                 requires_non_tx: false,
                 risk_reason_extra: None,
+                phase_override: None,
             }]),
             SchemaDiffAction::AlterTableMeta {
                 desired_comment,
@@ -366,6 +369,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::AddColumn { desired_column, .. } => {
@@ -376,6 +380,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::DropColumn { target_column, .. } => {
@@ -388,6 +393,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::AlterColumn { desired_column, .. } => {
@@ -398,6 +404,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::RenameColumn {
@@ -418,6 +425,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     summary: format!("重命名列 `{old_name}` → `{new_name}`"),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }];
                 if *also_alters_definition {
                     let col_def = format_mysql_column_def(desired_column)?;
@@ -426,6 +434,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                         summary: format!("同步更新改名后列 `{new_name}` 的类型/约束定义"),
                         requires_non_tx: false,
                         risk_reason_extra: None,
+                        phase_override: None,
                     });
                 }
                 Ok(out)
@@ -437,6 +446,7 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::DropIndex { target_index, .. } => {
@@ -449,14 +459,38 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     summary: item.summary.clone(),
                     requires_non_tx: false,
                     risk_reason_extra: None,
+                    phase_override: None,
                 }])
             }
             SchemaDiffAction::ModifyIndex {
                 desired_index,
                 target_index,
-                ..
+                desired_normalized,
+                target_normalized,
             } => {
                 validate_sql_identifier(&target_index.name, "index")?;
+                let only_visibility = desired_normalized.kind == target_normalized.kind
+                    && desired_normalized.method == target_normalized.method
+                    && desired_normalized.key_parts == target_normalized.key_parts
+                    && desired_normalized.include_columns == target_normalized.include_columns
+                    && desired_normalized.comment == target_normalized.comment
+                    && desired_normalized.dialect_meta != target_normalized.dialect_meta;
+                if only_visibility
+                    && let DialectIndexMeta::MySql { is_visible } = desired_index.dialect_meta
+                {
+                    let vis_kw = if is_visible { "VISIBLE" } else { "INVISIBLE" };
+                    return Ok(vec![EmittedMigrationSql {
+                        sql: format!(
+                            "ALTER TABLE {tbl} ALTER INDEX {} {vis_kw}",
+                            quote_mysql_ident(&desired_index.name)
+                        ),
+                        summary: format!("调整索引 `{}` 可见性为 {vis_kw}", desired_index.name),
+                        requires_non_tx: false,
+                        risk_reason_extra: None,
+                        phase_override: Some(MigrationStepPhase::AlterTableMeta),
+                    }]);
+                }
+
                 let drop_sql = format!(
                     "ALTER TABLE {tbl} DROP INDEX {}",
                     quote_mysql_ident(&target_index.name)
@@ -468,12 +502,14 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                         summary: format!("移除旧索引 `{}` 以便重建", target_index.name),
                         requires_non_tx: false,
                         risk_reason_extra: None,
+                        phase_override: Some(MigrationStepPhase::DropIndex),
                     },
                     EmittedMigrationSql {
                         sql: add_sql,
                         summary: format!("按期望定义重建索引 `{}`", desired_index.name),
                         requires_non_tx: false,
                         risk_reason_extra: None,
+                        phase_override: Some(MigrationStepPhase::AddIndex),
                     },
                 ])
             }
@@ -590,7 +626,15 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                 }
             }
             SchemaDiffAction::RenameColumn {
-                old_name, new_name, ..
+                old_name,
+                new_name,
+                desired_column,
+                target_column,
+                desired_normalized,
+                target_normalized,
+                also_alters_definition,
+                nullable_changed,
+                ..
             } => {
                 let old_lit = quote_sql_string(old_name);
                 let new_lit = quote_sql_string(new_name);
@@ -607,6 +651,48 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     ),
                     expected_condition: format!("仅返回 1 行 `{old_name}`（不含 `{new_name}`）"),
                 });
+                if *also_alters_definition {
+                    let old_q = quote_mysql_ident(old_name);
+                    if *nullable_changed && target_column.nullable && !desired_column.nullable {
+                        out.push(PrecheckItem {
+                            id: format!("precheck::{}::null_rows", item.diff_item_id),
+                            title: format!(
+                                "校验 `{}`.`{old_name}` 是否存在 NULL 行（改名并改为 NOT NULL 前必检）",
+                                item.table_name
+                            ),
+                            target_table: item.table_name.clone(),
+                            severity: PrecheckSeverity::Critical,
+                            sql: format!(
+                                "SELECT COUNT(*) AS null_rows FROM {tbl} WHERE {old_q} IS NULL;"
+                            ),
+                            expected_condition: "null_rows = 0".to_owned(),
+                        });
+                    }
+                    if let Some(new_len) = desired_normalized.char_max_length {
+                        let narrowed = target_normalized.char_max_length.map_or(
+                            matches!(
+                                target_normalized.canonical_type.as_str(),
+                                "text" | "mediumtext" | "longtext" | "tinytext"
+                            ),
+                            |old_len| new_len < old_len,
+                        );
+                        if narrowed {
+                            out.push(PrecheckItem {
+                                id: format!("precheck::{}::char_overflow", item.diff_item_id),
+                                title: format!(
+                                    "校验 `{}`.`{old_name}` 是否存在超长数据（改名后长度限制 {new_len}）",
+                                    item.table_name
+                                ),
+                                target_table: item.table_name.clone(),
+                                severity: PrecheckSeverity::Critical,
+                                sql: format!(
+                                    "SELECT COUNT(*) AS overflow_rows FROM {tbl} WHERE CHAR_LENGTH({old_q}) > {new_len};"
+                                ),
+                                expected_condition: "overflow_rows = 0".to_owned(),
+                            });
+                        }
+                    }
+                }
             }
             SchemaDiffAction::DropColumn { target_column, .. } => {
                 let col_lit = quote_sql_string(&target_column.name);
@@ -695,6 +781,9 @@ fn emit_mysql_create_table_sql(table: &TableSchemaSnapshot) -> Result<String, En
         if let Some(comment) = idx.comment.as_deref().filter(|c| !c.is_empty()) {
             clause.push_str(&format!(" COMMENT {}", quote_sql_string(comment)));
         }
+        if let DialectIndexMeta::MySql { is_visible: false } = idx.dialect_meta {
+            clause.push_str(" INVISIBLE");
+        }
         defs.push(clause);
     }
 
@@ -750,12 +839,16 @@ fn format_mysql_column_def(col: &ColumnSchemaSpec) -> Result<String, EngineError
     let mut sql = format!("{} {data_type}", quote_mysql_ident(&col.name));
     let mut is_auto_inc = false;
     let mut on_update: Option<&str> = None;
+    let mut gen_expr: Option<&str> = None;
+    let mut gen_kind: Option<&str> = None;
 
     if let DialectColumnMeta::MySql {
         charset,
         collation,
         auto_increment,
         on_update_expression,
+        generation_expression,
+        generation_kind,
         ..
     } = &col.dialect_meta
     {
@@ -771,6 +864,24 @@ fn format_mysql_column_def(col: &ColumnSchemaSpec) -> Result<String, EngineError
         on_update = on_update_expression
             .as_deref()
             .filter(|s| !s.trim().is_empty());
+        gen_expr = generation_expression
+            .as_deref()
+            .filter(|s| !s.trim().is_empty());
+        gen_kind = generation_kind.as_deref().filter(|s| !s.trim().is_empty());
+    }
+
+    if let Some(expr) = gen_expr {
+        let kind_kw = if gen_kind.is_some_and(|k| k.eq_ignore_ascii_case("STORED")) {
+            "STORED"
+        } else {
+            "VIRTUAL"
+        };
+        sql.push_str(&format!(" GENERATED ALWAYS AS ({}) {kind_kw}", expr.trim()));
+        sql.push_str(if col.nullable { " NULL" } else { " NOT NULL" });
+        if let Some(comment) = col.comment.as_deref().filter(|s| !s.is_empty()) {
+            sql.push_str(&format!(" COMMENT {}", quote_sql_string(comment)));
+        }
+        return Ok(sql);
     }
 
     sql.push_str(if col.nullable { " NULL" } else { " NOT NULL" });
@@ -1012,6 +1123,22 @@ pub(crate) fn normalize_mysql_type(raw: &str) -> (String, NormalizedTypeFamily, 
         .join(" ")
         .to_ascii_lowercase();
 
+    let trimmed_raw = raw.trim();
+    // Preserve literal case inside ENUM(...) / SET(...) value lists while lowercasing type name & modifiers.
+    if let Some(open) = trimmed_raw.find('(') {
+        let base_lower = trimmed_raw[..open].trim().to_ascii_lowercase();
+        if matches!(base_lower.as_str(), "enum" | "set")
+            && let Some(close) = find_matching_paren_quote_aware(trimmed_raw, open)
+        {
+            let inner = &trimmed_raw[open + 1..close];
+            return (
+                format!("{base_lower}({inner})"),
+                NormalizedTypeFamily::EnumOrSet,
+                None,
+            );
+        }
+    }
+
     if collapsed == "bool" || collapsed == "boolean" {
         return ("tinyint(1)".to_owned(), NormalizedTypeFamily::Boolean, None);
     }
@@ -1075,7 +1202,11 @@ pub(crate) fn normalize_mysql_type(raw: &str) -> (String, NormalizedTypeFamily, 
                 None
             }
         }
-        "decimal" => params.or_else(|| Some("10,0".to_owned())),
+        "decimal" => match params {
+            Some(p) if !p.contains(',') => Some(format!("{p},0")),
+            Some(p) => Some(p),
+            None => Some("10,0".to_owned()),
+        },
         _ => params,
     };
 
@@ -1118,6 +1249,33 @@ pub(crate) fn normalize_mysql_type(raw: &str) -> (String, NormalizedTypeFamily, 
     };
 
     (out, family, char_max_length)
+}
+
+fn find_matching_paren_quote_aware(s: &str, open_idx: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut in_quote = false;
+    let mut i = open_idx + 1;
+    while i < bytes.len() {
+        if in_quote {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == b'\'' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                    i += 2;
+                    continue;
+                }
+                in_quote = false;
+            }
+        } else if bytes[i] == b'\'' {
+            in_quote = true;
+        } else if bytes[i] == b')' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1353,5 +1511,37 @@ mod tests {
         let norm = normalizer.normalize_table(&snap);
         assert!(normalizer.are_columns_rename_compatible(&norm.columns[0], &norm.columns[1]));
         assert!(!normalizer.are_columns_rename_compatible(&norm.columns[0], &norm.columns[2]));
+    }
+
+    #[test]
+    fn mysql_remediation_preserves_enum_case_generated_cols_and_invisible_indexes() {
+        // E-13: ENUM literal case must be preserved while base type is lowercased.
+        let (norm_enum, family, _) = normalize_mysql_type("ENUM('Active','Inactive')");
+        assert_eq!(norm_enum, "enum('Active','Inactive')");
+        assert_eq!(family, NormalizedTypeFamily::EnumOrSet);
+        let (norm_dec, _, _) = normalize_mysql_type("DECIMAL(10)");
+        assert_eq!(norm_dec, "decimal(10,0)");
+
+        // E-06: Generated column definition preserved in CreateTable / column formatter.
+        let gen_col = ColumnSchemaSpec {
+            ordinal: 0,
+            name: "total_cents".to_owned(),
+            data_type: "bigint".to_owned(),
+            nullable: false,
+            default_value: ColumnDefaultKind::None,
+            is_primary_key: false,
+            comment: None,
+            dialect_meta: DialectColumnMeta::MySql {
+                charset: None,
+                collation: None,
+                auto_increment: false,
+                on_update_expression: None,
+                generation_expression: Some("price * qty".to_owned()),
+                generation_kind: Some("STORED".to_owned()),
+                extra_raw: "STORED GENERATED".to_owned(),
+            },
+        };
+        let col_sql = format_mysql_column_def(&gen_col).unwrap();
+        assert!(col_sql.contains("GENERATED ALWAYS AS (price * qty) STORED"));
     }
 }

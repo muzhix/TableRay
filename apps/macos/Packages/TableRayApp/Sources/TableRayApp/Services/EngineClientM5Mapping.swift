@@ -100,6 +100,7 @@ enum EngineM5BridgeMapper {
             permissionGaps: plan.permissionGaps.map(fromFfiPermissionGap),
             renderedSql: plan.renderedSql,
             renderedSqlDeterministic: plan.renderedSqlDeterministic,
+            renderedPrechecksSql: plan.renderedPrechecksSql,
             createdAt: plan.createdAt,
             persistedToLocalStore: plan.persistedToLocalStore,
             planJson: plan.planJson
@@ -110,6 +111,7 @@ enum EngineM5BridgeMapper {
         switch mode {
         case .singleSqlFile: .singleSqlFile
         case .directoryBundle: .directoryBundle
+        case .prechecksOnly: .prechecksOnly
         }
     }
 
@@ -117,6 +119,7 @@ enum EngineM5BridgeMapper {
         switch mode {
         case .singleSqlFile: .singleSqlFile
         case .directoryBundle: .directoryBundle
+        case .prechecksOnly: .prechecksOnly
         }
     }
 

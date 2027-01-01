@@ -1124,6 +1124,19 @@ fn diff_table_indexes(
                     && d_idx.include_columns == t_idx.include_columns
                     && d_idx.dialect_meta == t_idx.dialect_meta
                     && d_idx.comment != t_idx.comment;
+                let only_visibility = d_idx.kind == t_idx.kind
+                    && d_idx.method == t_idx.method
+                    && d_idx.key_parts == t_idx.key_parts
+                    && d_idx.include_columns == t_idx.include_columns
+                    && d_idx.comment == t_idx.comment
+                    && matches!(
+                        (&d_idx.dialect_meta, &t_idx.dialect_meta),
+                        (
+                            NormalizedIndexMeta::MySql { .. },
+                            NormalizedIndexMeta::MySql { .. }
+                        )
+                    )
+                    && d_idx.dialect_meta != t_idx.dialect_meta;
 
                 let affected_rc = find_related_rename_candidate(d_idx, col_to_candidate_id)
                     .or_else(|| find_related_rename_candidate(t_idx, col_to_candidate_id));
@@ -1136,7 +1149,7 @@ fn diff_table_indexes(
                             "目标端同名索引当前处于 INVALID 损坏状态，需先删除后重建。".to_owned(),
                         ),
                     )
-                } else if only_comment {
+                } else if only_comment || only_visibility {
                     (DiffSignificance::MetadataOnly, SchemaRiskLevel::Low, None)
                 } else {
                     (
@@ -1161,6 +1174,8 @@ fn diff_table_indexes(
                         format!("修复目标端 INVALID 索引 {idx_name}")
                     } else if only_comment {
                         format!("更新索引 {idx_name} 注释")
+                    } else if only_visibility {
+                        format!("调整索引 {idx_name} 可见性")
                     } else {
                         format!("重建索引 {idx_name}（定义发生变化）")
                     },
@@ -1315,13 +1330,71 @@ fn is_high_risk_column_change(
     if desired.type_family != target.type_family {
         return true;
     }
-    // Character length narrowing (e.g. varchar(255) -> varchar(64))
-    if let (Some(old_len), Some(new_len)) = (target.char_max_length, desired.char_max_length)
-        && new_len < old_len
+    // Character length narrowing (e.g. varchar(255) -> varchar(64), text -> varchar(64))
+    if let Some(new_len) = desired.char_max_length {
+        if let Some(old_len) = target.char_max_length
+            && new_len < old_len
+        {
+            return true;
+        }
+        if matches!(
+            target.canonical_type.as_str(),
+            "text" | "mediumtext" | "longtext" | "tinytext"
+        ) {
+            return true;
+        }
+    }
+    // Integer width or unsigned -> signed narrowing
+    if desired.type_family == tableray_domain::NormalizedTypeFamily::Integer {
+        let old_rank = integer_width_rank(&target.canonical_type);
+        let new_rank = integer_width_rank(&desired.canonical_type);
+        if let (Some(o), Some(n)) = (old_rank, new_rank)
+            && n < o
+        {
+            return true;
+        }
+        if target.canonical_type.contains("unsigned")
+            && !desired.canonical_type.contains("unsigned")
+        {
+            return true;
+        }
+    }
+    // Decimal/numeric precision or scale narrowing
+    if desired.type_family == tableray_domain::NormalizedTypeFamily::Decimal
+        && let (Some((op, os)), Some((np, ns))) = (
+            parse_decimal_precision_scale(&target.canonical_type),
+            parse_decimal_precision_scale(&desired.canonical_type),
+        )
+        && (np < op || ns < os)
     {
         return true;
     }
     false
+}
+
+fn integer_width_rank(canonical: &str) -> Option<u8> {
+    let base = canonical.split_whitespace().next().unwrap_or("");
+    match base {
+        "tinyint" => Some(1),
+        "smallint" => Some(2),
+        "mediumint" => Some(3),
+        "int" | "integer" => Some(4),
+        "bigint" => Some(5),
+        _ => None,
+    }
+}
+
+fn parse_decimal_precision_scale(canonical: &str) -> Option<(u32, u32)> {
+    let open = canonical.find('(')?;
+    let close = canonical[open..].find(')')?;
+    let inner = &canonical[open + 1..open + close];
+    let mut parts = inner.split(',');
+    let p = parts.next()?.trim().parse::<u32>().ok()?;
+    let s = parts
+        .next()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    Some((p, s))
 }
 
 fn summarize_column(col: &NormalizedColumnSpec) -> String {

@@ -157,7 +157,7 @@ struct ConnectionCenterSidebarView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: hoveredToolHelp)
+        .animation(AppMotion.animation(.easeOut(duration: 0.12)), value: hoveredToolHelp)
     }
 
     private func iconOnlyToolButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {

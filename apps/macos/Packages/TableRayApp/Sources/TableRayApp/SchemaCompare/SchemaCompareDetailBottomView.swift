@@ -1,10 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Right-bottom inspection pane: Migration SQL preview (reusing `ReadOnlySqlCodeView`),
-/// Read-only Precheck queries, and Unhandled / Uncovered inventory (`plan-m5.md §3.5.2`).
+/// Right-bottom inspection pane: Migration SQL preview (reusing `ReadOnlySqlCodeView` with user font size & wrap
+/// toggle),
+/// Read-only Precheck queries (using single-source SQL syntax highlighting & localized severity badges),
+/// and Unhandled / Uncovered inventory (`plan-m5.md §3.5.2`).
 public struct SchemaCompareDetailBottomView: View {
     @Bindable public var viewModel: SchemaCompareViewModel
+    @State private var wordWrap = false
+    @State private var preferences = AppRuntime.shared.preferences
+
+    private static let sqlTokenizer = DualDialectSqlTokenizer()
 
     public init(viewModel: SchemaCompareViewModel) {
         self.viewModel = viewModel
@@ -25,8 +31,10 @@ public struct SchemaCompareDetailBottomView: View {
         }
         .background(SemanticTokens.canvasSurface)
     }
+}
 
-    private var tabHeaderBar: some View {
+private extension SchemaCompareDetailBottomView {
+    var tabHeaderBar: some View {
         HStack(spacing: SemanticTokens.spacingSM) {
             ForEach(SchemaCompareBottomTab.allCases) { tab in
                 let isSelected = viewModel.bottomTab == tab
@@ -34,7 +42,7 @@ public struct SchemaCompareDetailBottomView: View {
                     viewModel.bottomTab = tab
                 } label: {
                     Text(tabTitleWithCount(tab))
-                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular).monospacedDigit())
                         .foregroundStyle(isSelected ? SemanticTokens.onAccentForeground : SemanticTokens.primaryText)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -46,19 +54,37 @@ public struct SchemaCompareDetailBottomView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
-            if viewModel.bottomTab == .migrationSql, viewModel.diff?.desiredEndpoint.dialect == .postgres17 {
-                Toggle(
-                    isOn: Binding(
-                        get: { viewModel.pgIndexConcurrently },
-                        set: { viewModel.setPgIndexConcurrently($0) }
-                    )
-                ) {
-                    Text("CONCURRENTLY 建索引")
-                        .font(.system(size: 11.5))
+            if viewModel.bottomTab == .migrationSql {
+                if viewModel.diff?.desiredEndpoint.dialect == .postgres17 {
+                    Toggle(
+                        isOn: Binding(
+                            get: { viewModel.pgIndexConcurrently },
+                            set: { viewModel.setPgIndexConcurrently($0) }
+                        )
+                    ) {
+                        Text("CONCURRENTLY 建索引")
+                            .font(.system(size: 11.5))
+                    }
+                    .toggleStyle(.checkbox)
+                    .help("开启后生成 CREATE INDEX CONCURRENTLY（不可在事务块内执行，失败可能遗留 INVALID 索引）")
+                    .accessibilityIdentifier("schemaCompare.pgConcurrentlyToggle")
                 }
-                .toggleStyle(.checkbox)
-                .help("开启后生成 CREATE INDEX CONCURRENTLY（不可在事务块内执行，失败可能遗留 INVALID 索引）")
-                .accessibilityIdentifier("schemaCompare.pgConcurrentlyToggle")
+
+                Button {
+                    wordWrap.toggle()
+                } label: {
+                    Label(wordWrap ? "已换行" : "自动换行", systemImage: "text.word.spacing")
+                        .font(.system(size: 11))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(wordWrap ? SemanticTokens.interactiveAccent : SemanticTokens.secondaryText)
+                        .background(
+                            wordWrap ? SemanticTokens.footerActionTintFill(.controlAccentColor) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 5)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(wordWrap ? "关闭自动换行" : "开启自动换行")
             }
         }
         .padding(.horizontal, SemanticTokens.spacingMD)
@@ -98,8 +124,8 @@ public struct SchemaCompareDetailBottomView: View {
                 ReadOnlySqlCodeView(
                     text: plan.renderedSql,
                     dialect: plan.dialect,
-                    fontSize: 12.5,
-                    wordWrap: false
+                    fontSize: preferences.sqlDefaultFontSize,
+                    wordWrap: wordWrap
                 )
                 .accessibilityIdentifier("schemaCompare.migrationSqlPreview")
             }
@@ -110,6 +136,7 @@ public struct SchemaCompareDetailBottomView: View {
 
     private var prechecksTab: some View {
         let items = viewModel.plan?.prechecks ?? []
+        let dialect = viewModel.plan?.dialect ?? viewModel.desiredProfile?.dialect ?? .mysql84
         return Group {
             if items.isEmpty {
                 emptyTabHint("当前已勾选的迁移步骤无额外高风险前置预检查询。")
@@ -117,7 +144,7 @@ public struct SchemaCompareDetailBottomView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(items) { item in
-                            precheckCard(item)
+                            precheckCard(item, dialect: dialect)
                         }
                     }
                     .padding(SemanticTokens.spacingMD)
@@ -126,17 +153,17 @@ public struct SchemaCompareDetailBottomView: View {
         }
     }
 
-    private func precheckCard(_ item: AppPrecheckItem) -> some View {
-        let sevColor: Color = switch item.severity {
-        case .info: SemanticTokens.interactiveAccent
-        case .warning: SemanticTokens.warningAccent
-        case .critical: SemanticTokens.dangerAccent
+    private func precheckCard(_ item: AppPrecheckItem, dialect: AppDialect) -> some View {
+        let sevMeta: (label: String, color: Color) = switch item.severity {
+        case .info: ("常规核验", SemanticTokens.interactiveAccent)
+        case .warning: ("注意核验", SemanticTokens.warningAccent)
+        case .critical: ("高危必检", SemanticTokens.dangerAccent)
         }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(item.severity.rawValue.uppercased())
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(sevColor)
+                Text(sevMeta.label)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(sevMeta.color)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(SemanticTokens.neutralChipSurface, in: Capsule())
@@ -156,19 +183,49 @@ public struct SchemaCompareDetailBottomView: View {
             Text("预期通过条件：\(item.expectedCondition)")
                 .font(.system(size: 11))
                 .foregroundStyle(SemanticTokens.secondaryText)
-            Text(item.sql)
+            Text(highlightedPrecheckSql(item.sql, dialect: dialect))
                 .font(.system(size: 11.5, design: .monospaced))
                 .textSelection(.enabled)
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SemanticTokens.subtleSurface, in: RoundedRectangle(cornerRadius: 6))
+                .background(SemanticTokens.textBackground, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.5)
+                )
         }
         .padding(10)
         .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(SemanticTokens.borderSubtle, lineWidth: 1)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
         )
+    }
+
+    private func highlightedPrecheckSql(_ sql: String, dialect: AppDialect) -> AttributedString {
+        let nsAttr = NSMutableAttributedString(
+            string: sql,
+            attributes: [.foregroundColor: SemanticTokens.sqlPlainNSColor]
+        )
+        let output = Self.sqlTokenizer.tokenize(text: sql, dialect: dialect, viewportUTF16Range: nil)
+        let totalLen = (sql as NSString).length
+        for span in output.spans {
+            let range = span.nsRange
+            guard range.location >= 0, range.location + range.length <= totalLen else { continue }
+            nsAttr.addAttribute(
+                .foregroundColor,
+                value: SemanticTokens.sqlSyntaxNSColor(for: span.kind),
+                range: range
+            )
+            if span.kind == .unterminated {
+                nsAttr.addAttribute(
+                    .backgroundColor,
+                    value: SemanticTokens.sqlErrorBackgroundNSColor,
+                    range: range
+                )
+            }
+        }
+        return AttributedString(nsAttr)
     }
 
     private var unhandledInventoryTab: some View {
@@ -181,24 +238,20 @@ public struct SchemaCompareDetailBottomView: View {
 
         return ScrollView {
             VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(SemanticTokens.warningAccent)
-                    Text("以下对象或差异未包含在本迁移脚本中，执行后两端结构不保证完全一致。")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(SemanticTokens.bannerWarningSurface, in: RoundedRectangle(cornerRadius: 6))
+                AppInlineCallout(
+                    "以下对象或差异未包含在本迁移脚本中，执行后两端结构不保证完全一致。",
+                    systemImage: "exclamationmark.triangle.fill",
+                    color: SemanticTokens.warningAccent
+                )
 
-                inventorySection(title: "1. 用户未勾选差异项 (\(unselected.count))", rows: unselected)
-                inventorySection(title: "2. 未裁决候选改名 (\(unresolved.count))", rows: unresolved)
+                inventorySection(title: "1. 用户未勾选差异项", rows: unselected)
+                inventorySection(title: "2. 未裁决候选改名", rows: unresolved)
                 inventorySection(
-                    title: "3. 1.0 未自动覆盖对象 (\(uncovered.count))",
+                    title: "3. 1.0 未自动覆盖对象",
                     rows: uncovered.map { "[\($0.category)] \($0.name) — \($0.reason)" }
                 )
                 inventorySection(
-                    title: "4. 权限缺口 (\(gaps.count))",
+                    title: "4. 权限缺口",
                     rows: gaps.map { "[\($0.scopeLabel)] \($0.objectName ?? "*") — \($0.reason)" }
                 )
             }
@@ -208,14 +261,18 @@ public struct SchemaCompareDetailBottomView: View {
 
     private func inventorySection(title: String, rows: [String]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(SemanticTokens.primaryText)
-            if rows.isEmpty {
-                Text("无")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(SemanticTokens.tertiaryText)
-            } else {
+            HStack {
+                Text("\(title) (\(rows.count))")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(rows.isEmpty ? SemanticTokens.secondaryText : SemanticTokens.primaryText)
+                Spacer()
+                if rows.isEmpty {
+                    Text("无")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SemanticTokens.tertiaryText)
+                }
+            }
+            if !rows.isEmpty {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     Text("• \(row)")
                         .font(.system(size: 11.5, design: .monospaced))
@@ -224,12 +281,13 @@ public struct SchemaCompareDetailBottomView: View {
                 }
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, rows.isEmpty ? 7 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(SemanticTokens.borderSubtle, lineWidth: 1)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
         )
     }
 
