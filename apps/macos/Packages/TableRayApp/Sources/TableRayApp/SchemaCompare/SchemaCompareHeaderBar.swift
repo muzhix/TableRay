@@ -216,7 +216,7 @@ public struct SchemaCompareHeaderBar: View {
     private var directionAccessibilitySummary: String {
         let src = viewModel.desiredSnapshot?.display.connectionName ?? viewModel.desiredProfile?.name ?? "未选源端"
         let dst = viewModel.targetSnapshot?.display.connectionName ?? viewModel.targetProfile?.name ?? "未选目标端"
-        return "期望结构 \(src) 到 准备修改 \(dst)"
+        return AccessibilityHelpers.schemaCompareDirectionDescription(desiredName: src, targetName: dst)
     }
 }
 

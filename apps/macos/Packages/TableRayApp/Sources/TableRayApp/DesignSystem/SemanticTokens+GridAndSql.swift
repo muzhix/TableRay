@@ -210,6 +210,14 @@ public extension SemanticTokens {
         )
     }
 
+    /// Four-tier value matrix for dynamic Light / Dark / High-Contrast resolution.
+    internal struct AppearanceTierValues<Value: Sendable>: Sendable {
+        let light: Value
+        let dark: Value
+        let highContrastLight: Value
+        let highContrastDark: Value
+    }
+
     internal static func dynamicTintNSColor(
         _ base: NSColor,
         light: CGFloat,
@@ -217,19 +225,14 @@ public extension SemanticTokens {
         highContrastLight: CGFloat,
         highContrastDark: CGFloat
     ) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let match = appearance.bestMatch(from: [
-                .accessibilityHighContrastDarkAqua,
-                .accessibilityHighContrastAqua,
-                .darkAqua,
-                .aqua,
-            ])
-            let alpha: CGFloat = switch match {
-            case .accessibilityHighContrastDarkAqua: highContrastDark
-            case .accessibilityHighContrastAqua: highContrastLight
-            case .darkAqua: dark
-            default: light
-            }
+        let values = AppearanceTierValues(
+            light: light,
+            dark: dark,
+            highContrastLight: highContrastLight,
+            highContrastDark: highContrastDark
+        )
+        return NSColor(name: nil) { appearance in
+            let alpha = resolvedAppearanceValue(for: appearance, values: values)
             return base.withAlphaComponent(alpha)
         }
     }
@@ -241,18 +244,41 @@ public extension SemanticTokens {
         highContrastDark: NSColor
     ) -> NSColor {
         NSColor(name: nil) { appearance in
-            let match = appearance.bestMatch(from: [
-                .accessibilityHighContrastDarkAqua,
-                .accessibilityHighContrastAqua,
-                .darkAqua,
-                .aqua,
-            ])
-            switch match {
-            case .accessibilityHighContrastDarkAqua: return highContrastDark
-            case .accessibilityHighContrastAqua: return highContrastLight
-            case .darkAqua: return dark
-            default: return light
-            }
+            resolvedAppearanceValue(
+                for: appearance,
+                values: AppearanceTierValues(
+                    light: light,
+                    dark: dark,
+                    highContrastLight: highContrastLight,
+                    highContrastDark: highContrastDark
+                )
+            )
+        }
+    }
+
+    /// Resolves a four-tier appearance value (Light / Dark / High-Contrast Light / High-Contrast Dark),
+    /// honoring both `NSAppearance.bestMatch` and `NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast`.
+    internal static func resolvedAppearanceValue<Value>(
+        for appearance: NSAppearance,
+        values: AppearanceTierValues<Value>,
+        increaseContrastOverride: Bool? = nil
+    ) -> Value {
+        let match = appearance.bestMatch(from: [
+            .accessibilityHighContrastDarkAqua,
+            .accessibilityHighContrastAqua,
+            .darkAqua,
+            .aqua,
+        ])
+        let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+        let isHighContrast = increaseContrastOverride
+            ?? (match == .accessibilityHighContrastDarkAqua
+                || match == .accessibilityHighContrastAqua
+                || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
+        switch (isDark, isHighContrast) {
+        case (true, true): return values.highContrastDark
+        case (false, true): return values.highContrastLight
+        case (true, false): return values.dark
+        case (false, false): return values.light
         }
     }
 }

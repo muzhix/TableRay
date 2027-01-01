@@ -168,8 +168,10 @@ public final class StatusBarController: NSObject {
             statusItem = item
             if let button = item.button {
                 let image = AppAssets.menuBarTemplateImage(for: model.effectiveStatusState)
+                let label = AccessibilityHelpers.menuBarStatusDescription(for: model.effectiveStatusState)
                 button.image = image
-                button.toolTip = image.accessibilityDescription
+                button.toolTip = label
+                button.setAccessibilityLabel(label)
             }
             item.menu = buildSanitizedMenu()
         } else if let existing = statusItem {

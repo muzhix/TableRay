@@ -297,7 +297,7 @@ public enum SemanticTokens {
 public extension SemanticTokens {
     // MARK: - M5 Schema Compare Diff Row Tints (DESIGN.md §3.1)
 
-    static let diffAddedSurface = semanticTintColor(
+    static let diffAddedNSColor = dynamicTintNSColor(
         .systemGreen,
         light: 0.10,
         dark: 0.16,
@@ -305,7 +305,7 @@ public extension SemanticTokens {
         highContrastDark: 0.26
     )
 
-    static let diffModifiedSurface = semanticTintColor(
+    static let diffModifiedNSColor = dynamicTintNSColor(
         .systemBlue,
         light: 0.09,
         dark: 0.16,
@@ -313,7 +313,7 @@ public extension SemanticTokens {
         highContrastDark: 0.26
     )
 
-    static let diffRemovedSurface = semanticTintColor(
+    static let diffRemovedNSColor = dynamicTintNSColor(
         .systemRed,
         light: 0.10,
         dark: 0.18,
@@ -321,7 +321,7 @@ public extension SemanticTokens {
         highContrastDark: 0.28
     )
 
-    static let diffRenameSurface = semanticTintColor(
+    static let diffRenameNSColor = dynamicTintNSColor(
         .systemOrange,
         light: 0.12,
         dark: 0.19,
@@ -329,11 +329,17 @@ public extension SemanticTokens {
         highContrastDark: 0.30
     )
 
-    static let diffUncoveredSurface = semanticTintColor(
+    static let diffUncoveredNSColor = dynamicTintNSColor(
         .systemGray,
         light: 0.10,
         dark: 0.16,
         highContrastLight: 0.22,
         highContrastDark: 0.26
     )
+
+    static let diffAddedSurface = Color(nsColor: diffAddedNSColor)
+    static let diffModifiedSurface = Color(nsColor: diffModifiedNSColor)
+    static let diffRemovedSurface = Color(nsColor: diffRemovedNSColor)
+    static let diffRenameSurface = Color(nsColor: diffRenameNSColor)
+    static let diffUncoveredSurface = Color(nsColor: diffUncoveredNSColor)
 }

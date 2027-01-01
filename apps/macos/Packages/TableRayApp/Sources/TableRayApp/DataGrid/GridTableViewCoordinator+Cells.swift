@@ -127,6 +127,10 @@ extension GridTableViewRepresentable.Coordinator {
             isEmphasized: isEmphasized
         )
         cell.applyDraftBadge(badge, showLeftAccent: true)
+        let colName = parent.columns.first(where: { Int($0.ordinal) == ordinalIdx })?.name ?? "列\(ordinalIdx + 1)"
+        cell.setAccessibilityLabel(
+            AccessibilityHelpers.gridCellDescription(columnName: colName, value: value, draftBadge: badge)
+        )
     }
 
     private func configureInsertedDataCell(

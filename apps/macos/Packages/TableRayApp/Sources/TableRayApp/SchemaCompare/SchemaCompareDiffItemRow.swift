@@ -54,7 +54,13 @@ struct SchemaCompareDiffItemRow: View {
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            "\(item.tableName) \(categoryTitle) \(item.summary)，风险 \(riskTitle)，\(isSelected ? "已勾选" : "未勾选")"
+            AccessibilityHelpers.schemaCompareDiffRowDescription(
+                tableName: item.tableName,
+                category: item.category,
+                summary: item.summary,
+                riskLevel: item.riskLevel,
+                isSelected: isSelected
+            )
         )
     }
 
@@ -63,14 +69,6 @@ struct SchemaCompareDiffItemRow: View {
         case .addition: "+"
         case .modification: "•"
         case .deletion: "−"
-        }
-    }
-
-    private var categoryTitle: String {
-        switch item.category {
-        case .addition: "新增"
-        case .modification: "修改"
-        case .deletion: "删除"
         }
     }
 

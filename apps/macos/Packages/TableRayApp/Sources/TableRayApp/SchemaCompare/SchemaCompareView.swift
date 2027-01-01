@@ -34,6 +34,7 @@ public struct SchemaCompareWindowContainer: View {
 /// Supports wide side-by-side split (`>= 1120 pt`) and narrow segmented dual-pane (`< 1120 pt`, covering `1024x700`).
 public struct SchemaCompareView: View {
     @Bindable public var viewModel: SchemaCompareViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(viewModel: SchemaCompareViewModel) {
         self.viewModel = viewModel
@@ -97,7 +98,11 @@ public struct SchemaCompareView: View {
                 if viewModel.compactPane == .diffTree {
                     SchemaCompareDiffTreeView(
                         viewModel: viewModel,
-                        onSelectItemInCompactMode: { viewModel.compactPane = .detailAndScript }
+                        onSelectItemInCompactMode: {
+                            AppMotion.perform(reduceMotionOverride: reduceMotion) {
+                                viewModel.compactPane = .detailAndScript
+                            }
+                        }
                     )
                 } else {
                     detailVerticalSplit
