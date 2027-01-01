@@ -1457,10 +1457,7 @@ impl CoreEngineFacade {
 
     /// Renders deterministic or timestamped SQL for a `MigrationPlan`.
     #[must_use]
-    pub fn render_migration_sql(
-        plan: &MigrationPlan,
-        options: MigrationRenderOptions,
-    ) -> String {
+    pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOptions) -> String {
         schema::migration::render_migration_sql(plan, options)
     }
 

@@ -246,8 +246,7 @@ pub fn prepare_migration_plan(
             step_index += 1;
         }
 
-        let item_prechecks =
-            emitter.emit_prechecks(&target.endpoint, target_schema_override, item);
+        let item_prechecks = emitter.emit_prechecks(&target.endpoint, target_schema_override, item);
         prechecks.extend(item_prechecks);
     }
 
@@ -312,9 +311,13 @@ pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOption
     };
 
     // Block 1: Header metadata
-    out.push_str("-- ============================================================================\n");
+    out.push_str(
+        "-- ============================================================================\n",
+    );
     out.push_str("-- TableRay 跨环境结构迁移计划（PlanOnly · 仅导出审阅，未自动执行）\n");
-    out.push_str("-- ============================================================================\n");
+    out.push_str(
+        "-- ============================================================================\n",
+    );
     out.push_str(&format!("-- 方言引擎: {dialect_name}\n"));
     out.push_str(&format!(
         "-- 期望结构（源端）: {} [{}] | db={} | schema={} | version={} | config_rev={} | snap_rev={}\n",
@@ -356,12 +359,18 @@ pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOption
             quote_mysql_ident(&plan.target_endpoint.database)
         ));
     }
-    out.push_str("-- ============================================================================\n\n");
+    out.push_str(
+        "-- ============================================================================\n\n",
+    );
 
     // Block 2: Precheck queries (commented out so the script can be reviewed or run cleanly)
-    out.push_str("-- ----------------------------------------------------------------------------\n");
+    out.push_str(
+        "-- ----------------------------------------------------------------------------\n",
+    );
     out.push_str("-- [区块 2] 前置预检查询清单（建议在维护窗口先以只读方式逐条运行确认）\n");
-    out.push_str("-- ----------------------------------------------------------------------------\n");
+    out.push_str(
+        "-- ----------------------------------------------------------------------------\n",
+    );
     if plan.prechecks.is_empty() {
         out.push_str("-- (无附加预检查询)\n\n");
     } else {
@@ -379,9 +388,13 @@ pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOption
     }
 
     // Block 3: Ordered DDL statements
-    out.push_str("-- ----------------------------------------------------------------------------\n");
+    out.push_str(
+        "-- ----------------------------------------------------------------------------\n",
+    );
     out.push_str("-- [区块 3] 迁移 DDL 语句（按依赖安全拓扑排列，单差异单语句，未自动包裹事务）\n");
-    out.push_str("-- ----------------------------------------------------------------------------\n");
+    out.push_str(
+        "-- ----------------------------------------------------------------------------\n",
+    );
     if plan.steps.is_empty() {
         out.push_str("-- (当前未勾选任何可执行的迁移步骤)\n\n");
     } else {
@@ -406,9 +419,13 @@ pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOption
     }
 
     // Block 4: Unhandled & Uncovered inventory
-    out.push_str("-- ----------------------------------------------------------------------------\n");
+    out.push_str(
+        "-- ----------------------------------------------------------------------------\n",
+    );
     out.push_str("-- [区块 4] 未处理项与未覆盖清单\n");
-    out.push_str("-- ----------------------------------------------------------------------------\n");
+    out.push_str(
+        "-- ----------------------------------------------------------------------------\n",
+    );
     out.push_str(&format!(
         "-- 4.1 用户未勾选的差异项 ({}):\n",
         plan.unselected_items.len()
@@ -1035,8 +1052,15 @@ mod tests {
         assert_eq!(plan.steps.len(), 2);
         assert_eq!(plan.steps[0].phase, MigrationStepPhase::RenameColumn);
         assert_eq!(plan.steps[1].phase, MigrationStepPhase::AddColumn);
-        assert!(plan.unselected_items.iter().any(|u| u.contains("legacy_code")));
-        assert!(plan.rendered_sql_deterministic.contains("RENAME COLUMN `note` TO `order_note`"));
+        assert!(
+            plan.unselected_items
+                .iter()
+                .any(|u| u.contains("legacy_code"))
+        );
+        assert!(
+            plan.rendered_sql_deterministic
+                .contains("RENAME COLUMN `note` TO `order_note`")
+        );
         assert!(plan.rendered_sql_deterministic.contains("legacy_code"));
         assert!(
             plan.rendered_sql_deterministic
@@ -1115,7 +1139,10 @@ mod tests {
             &dev_prof.connection_id.0,
             dev_prof.config_revision,
             SafetyProfile::Standard,
-            vec![mk_col(0, "id", "bigint"), mk_col(1, "remark", "varchar(64)")],
+            vec![
+                mk_col(0, "id", "bigint"),
+                mk_col(1, "remark", "varchar(64)"),
+            ],
             "id",
         );
         let target_prod = mk_snap(
@@ -1162,6 +1189,11 @@ mod tests {
             .unwrap();
         assert!(plan_std.persisted_to_local_store);
         assert_eq!(engine.store().count_m5_compare_records().unwrap(), (0, 1));
-        assert!(engine.load_migration_plan(&plan_std.plan_id).unwrap().is_some());
+        assert!(
+            engine
+                .load_migration_plan(&plan_std.plan_id)
+                .unwrap()
+                .is_some()
+        );
     }
 }

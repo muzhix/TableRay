@@ -862,7 +862,10 @@ pub(crate) async fn capture_database_schema_snapshot(
          ORDER BY k.TABLE_NAME ASC, k.CONSTRAINT_NAME ASC, k.ORDINAL_POSITION ASC"
     };
     let mut fks_by_table: BTreeMap<String, BTreeMap<String, ForeignKeySpec>> = BTreeMap::new();
-    match conn.exec::<Row, _, _>(fk_sql, Params::Positional(filter_params())).await {
+    match conn
+        .exec::<Row, _, _>(fk_sql, Params::Positional(filter_params()))
+        .await
+    {
         Ok(rows) => {
             for row in rows {
                 let tbl_name: String = row.get(0).unwrap_or_default();
@@ -962,7 +965,10 @@ pub(crate) async fn capture_database_schema_snapshot(
     };
     let mut trigs_by_table: BTreeMap<String, Vec<TriggerSummary>> = BTreeMap::new();
     match conn
-        .exec::<(String, String, String, String), _, _>(trig_sql, Params::Positional(filter_params()))
+        .exec::<(String, String, String, String), _, _>(
+            trig_sql,
+            Params::Positional(filter_params()),
+        )
         .await
     {
         Ok(rows) => {

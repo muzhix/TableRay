@@ -90,30 +90,31 @@ impl DialectNormalizer for MySqlNormalizer {
                     let norm_cs = charset.as_deref().map(normalize_mysql_charset);
                     let norm_co = collation.as_deref().map(normalize_mysql_collation);
                     // Collapse inherited charset/collation matching table default.
-                    let (eff_cs, eff_co) =
-                        if norm_cs == table_charset && norm_co == table_collation {
-                            (None, None)
-                        } else {
-                            (
-                                if norm_cs == table_charset {
-                                    None
-                                } else {
-                                    norm_cs
-                                },
-                                if norm_co == table_collation {
-                                    None
-                                } else {
-                                    norm_co
-                                },
-                            )
-                        };
+                    let (eff_cs, eff_co) = if norm_cs == table_charset && norm_co == table_collation
+                    {
+                        (None, None)
+                    } else {
+                        (
+                            if norm_cs == table_charset {
+                                None
+                            } else {
+                                norm_cs
+                            },
+                            if norm_co == table_collation {
+                                None
+                            } else {
+                                norm_co
+                            },
+                        )
+                    };
                     let is_gen = generation_expression.is_some() || generation_kind.is_some();
                     if is_gen {
                         uncovered.push(UncoveredSchemaItem {
                             category: "generated_column".to_owned(),
                             name: format!("{}.{}", snapshot.identity.object_name, col.name),
-                            reason: "生成列（GENERATED ALWAYS AS）在 1.0 不自动生成跨环境变更 DDL。"
-                                .to_owned(),
+                            reason:
+                                "生成列（GENERATED ALWAYS AS）在 1.0 不自动生成跨环境变更 DDL。"
+                                    .to_owned(),
                         });
                     }
                     (
@@ -167,7 +168,11 @@ impl DialectNormalizer for MySqlNormalizer {
         }
 
         // Extract exact primary key ordering from PRIMARY index when present.
-        if let Some(pk_idx) = snapshot.indexes.iter().find(|i| i.kind == IndexKind::Primary) {
+        if let Some(pk_idx) = snapshot
+            .indexes
+            .iter()
+            .find(|i| i.kind == IndexKind::Primary)
+        {
             let ordered: Vec<String> = pk_idx
                 .key_parts
                 .iter()
@@ -342,7 +347,9 @@ impl DialectSqlEmitter for MySqlMigrationEmitter {
                     clauses.push(format!("DEFAULT CHARACTER SET = {clean}"));
                 }
                 if *collation_changed
-                    && let Some(co) = desired_collation.as_deref().filter(|s| !s.trim().is_empty())
+                    && let Some(co) = desired_collation
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
                 {
                     let clean = validate_dialect_token(co, "collation")?;
                     clauses.push(format!("DEFAULT COLLATE = {clean}"));
@@ -642,21 +649,20 @@ fn emit_mysql_create_table_sql(table: &TableSchemaSnapshot) -> Result<String, En
     }
 
     // Primary key definition
-    let pk_cols: Vec<String> = if let Some(pk_idx) =
-        table.indexes.iter().find(|i| i.kind == IndexKind::Primary)
-    {
-        pk_idx
-            .key_parts
-            .iter()
-            .filter_map(|kp| kp.column_name.clone())
-            .collect()
-    } else {
-        cols_sorted
-            .iter()
-            .filter(|c| c.is_primary_key)
-            .map(|c| c.name.clone())
-            .collect()
-    };
+    let pk_cols: Vec<String> =
+        if let Some(pk_idx) = table.indexes.iter().find(|i| i.kind == IndexKind::Primary) {
+            pk_idx
+                .key_parts
+                .iter()
+                .filter_map(|kp| kp.column_name.clone())
+                .collect()
+        } else {
+            cols_sorted
+                .iter()
+                .filter(|c| c.is_primary_key)
+                .map(|c| c.name.clone())
+                .collect()
+        };
 
     if !pk_cols.is_empty() {
         let quoted: Vec<String> = pk_cols.iter().map(|c| quote_mysql_ident(c)).collect();
@@ -722,7 +728,10 @@ fn emit_mysql_create_table_sql(table: &TableSchemaSnapshot) -> Result<String, En
     } else {
         format!(" {}", tail_parts.join(" "))
     };
-    Ok(format!("CREATE TABLE {tbl} (\n{}\n){tail}", defs.join(",\n")))
+    Ok(format!(
+        "CREATE TABLE {tbl} (\n{}\n){tail}",
+        defs.join(",\n")
+    ))
 }
 
 fn format_mysql_column_def(col: &ColumnSchemaSpec) -> Result<String, EngineError> {
@@ -792,7 +801,10 @@ fn format_mysql_index_key_parts(idx: &IndexSchemaSpec) -> Result<String, EngineE
                 ExecutionPhase::Prepare,
                 KnownEffect::None,
                 false,
-                format!("索引 `{}` 包含表达式键列，1.0 不支持自动生成迁移 DDL。", idx.name),
+                format!(
+                    "索引 `{}` 包含表达式键列，1.0 不支持自动生成迁移 DDL。",
+                    idx.name
+                ),
                 "请手动审阅未覆盖清单中的表达式索引。",
             ));
         };
@@ -820,7 +832,10 @@ fn emit_mysql_add_index_sql(tbl: &str, idx: &IndexSchemaSpec) -> Result<String, 
                 ExecutionPhase::Prepare,
                 KnownEffect::None,
                 false,
-                format!("索引 `{}` 为 {:?} 类型，1.0 不自动生成迁移 DDL。", idx.name, idx.kind),
+                format!(
+                    "索引 `{}` 为 {:?} 类型，1.0 不自动生成迁移 DDL。",
+                    idx.name, idx.kind
+                ),
                 "请手动处理未覆盖清单中的全文/空间索引。",
             ));
         }
@@ -938,10 +953,7 @@ fn parens_balanced(s: &str) -> bool {
     depth == 0
 }
 
-fn normalize_mysql_default(
-    def: &ColumnDefaultKind,
-    canonical_type: &str,
-) -> NormalizedDefaultKind {
+fn normalize_mysql_default(def: &ColumnDefaultKind, canonical_type: &str) -> NormalizedDefaultKind {
     match def {
         ColumnDefaultKind::None => NormalizedDefaultKind::None,
         ColumnDefaultKind::Null => NormalizedDefaultKind::Null,
@@ -1162,9 +1174,27 @@ mod tests {
             captured_at: "2027-01-01T00:00:00Z".to_owned(),
             comment: None,
             columns: vec![
-                make_col("id", "BIGINT(20) UNSIGNED", None, None, ColumnDefaultKind::None),
-                make_col("cnt", "INTEGER(11)", None, None, ColumnDefaultKind::Literal("0".to_owned())),
-                make_col("active", "BOOLEAN", None, None, ColumnDefaultKind::Literal("true".to_owned())),
+                make_col(
+                    "id",
+                    "BIGINT(20) UNSIGNED",
+                    None,
+                    None,
+                    ColumnDefaultKind::None,
+                ),
+                make_col(
+                    "cnt",
+                    "INTEGER(11)",
+                    None,
+                    None,
+                    ColumnDefaultKind::Literal("0".to_owned()),
+                ),
+                make_col(
+                    "active",
+                    "BOOLEAN",
+                    None,
+                    None,
+                    ColumnDefaultKind::Literal("true".to_owned()),
+                ),
                 make_col(
                     "title",
                     "varchar(64)",
@@ -1199,8 +1229,20 @@ mod tests {
         let snap_b = TableSchemaSnapshot {
             columns: vec![
                 make_col("id", "bigint unsigned", None, None, ColumnDefaultKind::None),
-                make_col("cnt", "int", None, None, ColumnDefaultKind::Literal("0".to_owned())),
-                make_col("active", "tinyint(1)", None, None, ColumnDefaultKind::Literal("1".to_owned())),
+                make_col(
+                    "cnt",
+                    "int",
+                    None,
+                    None,
+                    ColumnDefaultKind::Literal("0".to_owned()),
+                ),
+                make_col(
+                    "active",
+                    "tinyint(1)",
+                    None,
+                    None,
+                    ColumnDefaultKind::Literal("1".to_owned()),
+                ),
                 make_col(
                     "title",
                     "VARCHAR(64)",
@@ -1271,9 +1313,27 @@ mod tests {
             captured_at: "2027-01-01T00:00:00Z".to_owned(),
             comment: None,
             columns: vec![
-                make_col("old_name", "varchar(64)", None, None, ColumnDefaultKind::None),
-                make_col("new_name", "varchar(128)", None, None, ColumnDefaultKind::None),
-                make_col("created_at", "datetime", None, None, ColumnDefaultKind::None),
+                make_col(
+                    "old_name",
+                    "varchar(64)",
+                    None,
+                    None,
+                    ColumnDefaultKind::None,
+                ),
+                make_col(
+                    "new_name",
+                    "varchar(128)",
+                    None,
+                    None,
+                    ColumnDefaultKind::None,
+                ),
+                make_col(
+                    "created_at",
+                    "datetime",
+                    None,
+                    None,
+                    ColumnDefaultKind::None,
+                ),
             ],
             indexes: Vec::new(),
             foreign_keys: Vec::new(),

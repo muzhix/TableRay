@@ -613,8 +613,13 @@ impl DriverSession for MySqlSession {
         scope: &'a tableray_domain::SnapshotScopeKind,
     ) -> BoxFuture<'a, Result<tableray_domain::DatabaseSchemaSnapshot, EngineError>> {
         Box::pin(async move {
-            crate::schema::capture_database_schema_snapshot(&mut self.conn, endpoint, display, scope)
-                .await
+            crate::schema::capture_database_schema_snapshot(
+                &mut self.conn,
+                endpoint,
+                display,
+                scope,
+            )
+            .await
         })
     }
 

@@ -105,7 +105,10 @@ pub fn diff_snapshots(
         .collect();
 
     for table_key in all_keys {
-        match (desired_tables.get(&table_key), target_tables.get(&table_key)) {
+        match (
+            desired_tables.get(&table_key),
+            target_tables.get(&table_key),
+        ) {
             (Some(d_tbl), None) => {
                 // Table exists only in desired -> CreateTable (Low risk, default selected)
                 let schema_name = target
@@ -351,10 +354,14 @@ fn diff_existing_table(
         .map(|c| (c.name.as_str(), c.expression.as_str()))
         .collect();
     if d_checks != t_checks {
-        let all_chk_names: BTreeSet<&str> = d_checks.keys().chain(t_checks.keys()).copied().collect();
+        let all_chk_names: BTreeSet<&str> =
+            d_checks.keys().chain(t_checks.keys()).copied().collect();
         for chk_name in all_chk_names {
             if d_checks.get(chk_name) != t_checks.get(chk_name) {
-                let side = match (d_checks.contains_key(chk_name), t_checks.contains_key(chk_name)) {
+                let side = match (
+                    d_checks.contains_key(chk_name),
+                    t_checks.contains_key(chk_name),
+                ) {
                     (true, true) => CompareSide::Both,
                     (true, false) => CompareSide::Desired,
                     (false, true) => CompareSide::Target,
@@ -382,16 +389,10 @@ fn diff_existing_table(
     );
 
     // 4. Column-level diff & deterministic RenameCandidate matching (ordinal differences ignored!)
-    let d_raw_cols: BTreeMap<&str, &ColumnSchemaSpec> = d_tbl
-        .columns
-        .iter()
-        .map(|c| (c.name.as_str(), c))
-        .collect();
-    let t_raw_cols: BTreeMap<&str, &ColumnSchemaSpec> = t_tbl
-        .columns
-        .iter()
-        .map(|c| (c.name.as_str(), c))
-        .collect();
+    let d_raw_cols: BTreeMap<&str, &ColumnSchemaSpec> =
+        d_tbl.columns.iter().map(|c| (c.name.as_str(), c)).collect();
+    let t_raw_cols: BTreeMap<&str, &ColumnSchemaSpec> =
+        t_tbl.columns.iter().map(|c| (c.name.as_str(), c)).collect();
     let d_norm_cols: BTreeMap<&str, &NormalizedColumnSpec> = norm_d
         .columns
         .iter()
@@ -588,7 +589,9 @@ pub(crate) fn build_add_column_diff_item(
         (
             SchemaRiskLevel::Medium,
             false,
-            Some("新增 NOT NULL 且无默认值的列在目标表已有数据时会执行失败，默认不勾选。".to_owned()),
+            Some(
+                "新增 NOT NULL 且无默认值的列在目标表已有数据时会执行失败，默认不勾选。".to_owned(),
+            ),
         )
     } else {
         (SchemaRiskLevel::Low, true, None)
@@ -655,13 +658,16 @@ pub(crate) fn build_drop_column_diff_item(
 
 /// Builds a `RenameColumn` diff item from an adjudicated `RenameCandidate`.
 pub(crate) fn build_rename_column_diff_item(cand: &RenameCandidate) -> SchemaDiffItem {
-    let type_changed = cand.added_normalized.canonical_type != cand.dropped_normalized.canonical_type;
+    let type_changed =
+        cand.added_normalized.canonical_type != cand.dropped_normalized.canonical_type;
     let nullable_changed = cand.added_normalized.nullable != cand.dropped_normalized.nullable;
     let default_changed =
         cand.added_normalized.default_value != cand.dropped_normalized.default_value;
     let comment_changed = cand.added_normalized.comment != cand.dropped_normalized.comment;
-    let (charset_or_collation_changed, extra_changed) =
-        diff_column_dialect_meta(&cand.added_normalized.dialect_meta, &cand.dropped_normalized.dialect_meta);
+    let (charset_or_collation_changed, extra_changed) = diff_column_dialect_meta(
+        &cand.added_normalized.dialect_meta,
+        &cand.dropped_normalized.dialect_meta,
+    );
 
     SchemaDiffItem {
         diff_item_id: format!(
@@ -683,12 +689,16 @@ pub(crate) fn build_rename_column_diff_item(cand: &RenameCandidate) -> SchemaDif
                 cand.old_column_name, cand.new_column_name
             )
         } else {
-            format!("重命名列 {} → {}", cand.old_column_name, cand.new_column_name)
+            format!(
+                "重命名列 {} → {}",
+                cand.old_column_name, cand.new_column_name
+            )
         },
         desired_summary: Some(cand.new_column_summary.clone()),
         target_summary: Some(cand.old_column_summary.clone()),
         risk_reason: Some(
-            "列改名可能影响依赖旧列名的应用查询或视图；已由人工显式裁决为 RENAME COLUMN。".to_owned(),
+            "列改名可能影响依赖旧列名的应用查询或视图；已由人工显式裁决为 RENAME COLUMN。"
+                .to_owned(),
         ),
         affected_by_rename_candidate_id: Some(cand.candidate_id.clone()),
         action: SchemaDiffAction::RenameColumn {
@@ -851,8 +861,7 @@ fn diff_common_column(
         return None;
     }
 
-    let only_metadata =
-        !type_changed && !nullable_changed && !default_changed && !extra_changed;
+    let only_metadata = !type_changed && !nullable_changed && !default_changed && !extra_changed;
     let significance = if only_metadata {
         DiffSignificance::MetadataOnly
     } else {
@@ -862,7 +871,10 @@ fn diff_common_column(
     let (risk_level, risk_reason) = if is_high_risk_column_change(d_norm, t_norm) {
         (
             SchemaRiskLevel::High,
-            Some("列类型变更、长度缩窄或改为 NOT NULL 存在数据截断/校验失败风险，请先执行预检查询。".to_owned()),
+            Some(
+                "列类型变更、长度缩窄或改为 NOT NULL 存在数据截断/校验失败风险，请先执行预检查询。"
+                    .to_owned(),
+            ),
         )
     } else if type_changed || nullable_changed || extra_changed {
         (
@@ -992,7 +1004,10 @@ fn diff_table_indexes(
                     (
                         SchemaRiskLevel::Medium,
                         false,
-                        Some("唯一索引在目标表存在重复键时会创建失败，请先执行重复键预检查询。".to_owned()),
+                        Some(
+                            "唯一索引在目标表存在重复键时会创建失败，请先执行重复键预检查询。"
+                                .to_owned(),
+                        ),
                     )
                 } else if affected_rc.is_some() {
                     (
@@ -1037,10 +1052,9 @@ fn diff_table_indexes(
                         table_key: Some(table_key.to_owned()),
                         category: "unsupported_index".to_owned(),
                         name: format!("{table_key}.{idx_name}"),
-                        reason: t_idx
-                            .unsupported_reason
-                            .clone()
-                            .unwrap_or_else(|| "目标端存在 1.0 不支持自动迁移的特殊索引。".to_owned()),
+                        reason: t_idx.unsupported_reason.clone().unwrap_or_else(|| {
+                            "目标端存在 1.0 不支持自动迁移的特殊索引。".to_owned()
+                        }),
                     });
                     continue;
                 }
@@ -1323,7 +1337,10 @@ fn summarize_column(col: &NormalizedColumnSpec) -> String {
         .as_deref()
         .map(|c| format!(" /* {c} */"))
         .unwrap_or_default();
-    format!("{}: {} {null_str}{def_str}{comment_str}", col.name, col.canonical_type)
+    format!(
+        "{}: {} {null_str}{def_str}{comment_str}",
+        col.name, col.canonical_type
+    )
 }
 
 fn summarize_index(idx: &NormalizedIndexSpec) -> String {
@@ -1424,7 +1441,9 @@ mod tests {
                         default_value: match &c.default_value {
                             ColumnDefaultKind::None => NormalizedDefaultKind::None,
                             ColumnDefaultKind::Null => NormalizedDefaultKind::Null,
-                            ColumnDefaultKind::Literal(v) => NormalizedDefaultKind::Literal(v.clone()),
+                            ColumnDefaultKind::Literal(v) => {
+                                NormalizedDefaultKind::Literal(v.clone())
+                            }
                             ColumnDefaultKind::Expression(e) => {
                                 NormalizedDefaultKind::Expression(e.clone())
                             }
@@ -1509,7 +1528,13 @@ mod tests {
         }
     }
 
-    fn mk_col(ordinal: u32, name: &str, data_type: &str, nullable: bool, pk: bool) -> ColumnSchemaSpec {
+    fn mk_col(
+        ordinal: u32,
+        name: &str,
+        data_type: &str,
+        nullable: bool,
+        pk: bool,
+    ) -> ColumnSchemaSpec {
         ColumnSchemaSpec {
             ordinal,
             name: name.to_owned(),
@@ -1615,18 +1640,25 @@ mod tests {
         let d = mk_snap("dev", "db", "8.4.4", Dialect::MySql84, vec![]);
         let t_pg = mk_snap("pg", "db", "17.2", Dialect::Postgres17, vec![]);
         assert!(
-            diff_snapshots(&d, &t_pg, &TestMySqlNormalizer, &SchemaCompareOptions::default())
-                .is_err()
+            diff_snapshots(
+                &d,
+                &t_pg,
+                &TestMySqlNormalizer,
+                &SchemaCompareOptions::default()
+            )
+            .is_err()
         );
 
         let t_old_mysql = mk_snap("old", "db", "8.0.36", Dialect::MySql84, vec![]);
-        assert!(diff_snapshots(
-            &d,
-            &t_old_mysql,
-            &TestMySqlNormalizer,
-            &SchemaCompareOptions::default()
-        )
-        .is_err());
+        assert!(
+            diff_snapshots(
+                &d,
+                &t_old_mysql,
+                &TestMySqlNormalizer,
+                &SchemaCompareOptions::default()
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1655,8 +1687,13 @@ mod tests {
         );
         let d = mk_snap("dev", "dev", "8.4.4", Dialect::MySql84, vec![t1]);
         let t = mk_snap("test", "test", "8.4.5", Dialect::MySql84, vec![t2]);
-        let diff =
-            diff_snapshots(&d, &t, &TestMySqlNormalizer, &SchemaCompareOptions::default()).unwrap();
+        let diff = diff_snapshots(
+            &d,
+            &t,
+            &TestMySqlNormalizer,
+            &SchemaCompareOptions::default(),
+        )
+        .unwrap();
         assert!(diff.additions.is_empty());
         assert!(diff.modifications.is_empty());
         assert!(diff.deletions.is_empty());
@@ -1723,10 +1760,27 @@ mod tests {
             Some("旧注释"),
         );
 
-        let d = mk_snap("dev", "dev", "8.4.4", Dialect::MySql84, vec![desired_tbl.clone()]);
-        let t = mk_snap("test", "test", "8.4.4", Dialect::MySql84, vec![target_tbl.clone()]);
-        let diff =
-            diff_snapshots(&d, &t, &TestMySqlNormalizer, &SchemaCompareOptions::default()).unwrap();
+        let d = mk_snap(
+            "dev",
+            "dev",
+            "8.4.4",
+            Dialect::MySql84,
+            vec![desired_tbl.clone()],
+        );
+        let t = mk_snap(
+            "test",
+            "test",
+            "8.4.4",
+            Dialect::MySql84,
+            vec![target_tbl.clone()],
+        );
+        let diff = diff_snapshots(
+            &d,
+            &t,
+            &TestMySqlNormalizer,
+            &SchemaCompareOptions::default(),
+        )
+        .unwrap();
 
         // `note` -> `order_note` paired as RenameCandidate
         assert_eq!(diff.rename_candidates.len(), 1);

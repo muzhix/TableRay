@@ -1979,18 +1979,29 @@ mod tests {
         let backups: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with("tableray.db.bak-v1-"))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("tableray.db.bak-v1-")
+            })
             .collect();
         assert_eq!(backups.len(), 1);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(backups[0].path()).unwrap().permissions().mode() & 0o777;
+            let mode = fs::metadata(backups[0].path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
             assert_eq!(mode, 0o600);
         }
 
         // Verify zero data loss across profile, workspace layout, and open verification item
-        let prof = store.get_profile("conn_seed_v1_dev").unwrap().expect("v1 profile");
+        let prof = store
+            .get_profile("conn_seed_v1_dev")
+            .unwrap()
+            .expect("v1 profile");
         assert_eq!(prof.name, "Seed V1 Dev MySQL");
         assert_eq!(prof.config_revision, 2);
 
@@ -2000,7 +2011,9 @@ mod tests {
 
         let (version, mig_count): (u32, i64) = store
             .exec_sync(|conn| {
-                let v: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+                let v: u32 = conn
+                    .query_row("PRAGMA user_version", [], |r| r.get(0))
+                    .unwrap();
                 let c: i64 = conn
                     .query_row("SELECT COUNT(*) FROM format_migrations", [], |r| r.get(0))
                     .unwrap();
@@ -2031,15 +2044,27 @@ mod tests {
         let backups: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with("tableray.db.bak-v4-"))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("tableray.db.bak-v4-")
+            })
             .collect();
         assert_eq!(backups.len(), 1);
 
-        let prof = store.get_profile("conn_seed_v4_pg").unwrap().expect("v4 profile");
+        let prof = store
+            .get_profile("conn_seed_v4_pg")
+            .unwrap()
+            .expect("v4 profile");
         assert_eq!(prof.name, "Seed V4 Test PG17");
 
         let saved = store
-            .list_saved_queries("conn_seed_v4_pg".to_owned(), Dialect::Postgres17, None, None)
+            .list_saved_queries(
+                "conn_seed_v4_pg".to_owned(),
+                Dialect::Postgres17,
+                None,
+                None,
+            )
             .unwrap();
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].title, "订单巡检");
@@ -2078,7 +2103,10 @@ mod tests {
 
         let bytes_after = fs::read(&db_path).unwrap();
         let hash_after = sha256_hex(&bytes_after);
-        assert_eq!(hash_before, hash_after, "v99 database file MUST NOT be mutated");
+        assert_eq!(
+            hash_before, hash_after,
+            "v99 database file MUST NOT be mutated"
+        );
         assert!(!dir.path().join("tableray.db-wal").exists());
         assert!(!dir.path().join("tableray.db-shm").exists());
     }
@@ -2100,14 +2128,20 @@ mod tests {
 
         // Transaction rolled back -> user_version stays at 1
         let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-        let ver: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let ver: u32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(ver, 1);
 
         // Automatic pre-upgrade backup exists and is intact
         let backups: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with("tableray.db.bak-v1-"))
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("tableray.db.bak-v1-")
+            })
             .collect();
         assert_eq!(backups.len(), 1);
     }

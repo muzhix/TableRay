@@ -37,7 +37,7 @@ public struct SchemaCompareDiffTreeView: View {
 
     @ViewBuilder
     private func renameSection(candidates: [AppRenameCandidate]) -> some View {
-        if !candidates.isEmpty && (viewModel.filterKind == .all || viewModel.filterKind == .rename) {
+        if !candidates.isEmpty, viewModel.filterKind == .all || viewModel.filterKind == .rename {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.left.arrow.right.circle.fill")
@@ -122,7 +122,7 @@ public struct SchemaCompareDiffTreeView: View {
     @ViewBuilder
     private func tableGroupsSection(diff: AppSchemaDiff) -> some View {
         let groups = groupedFilteredItems(in: diff)
-        if groups.isEmpty && viewModel.filterKind != .rename && viewModel.filterKind != .uncovered {
+        if groups.isEmpty, viewModel.filterKind != .rename, viewModel.filterKind != .uncovered {
             VStack(spacing: 6) {
                 Image(systemName: "checkmark.seal")
                     .font(.title3)

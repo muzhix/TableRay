@@ -155,33 +155,43 @@ public final class SchemaCompareViewModel {
     }
 
     private func applyLaunchPayload(_ payload: SchemaCompareLaunchPayload) {
-        if let srcId = payload.initialSourceConnectionId,
-           let src = profiles.first(where: { $0.connectionId == srcId }) {
-            desiredConnectionId = src.connectionId
-            desiredDatabase = payload.initialDatabase ?? src.defaultDatabase ?? ""
-            desiredSchema = payload.initialSchema ?? (src.dialect == .postgres17 ? "public" : "")
-            focusedTableName = payload.initialTableName
-            if let peer = profiles.first(where: {
-                $0.connectionId != src.connectionId && $0.dialect == src.dialect
-            }) {
-                targetConnectionId = peer.connectionId
-                targetDatabase = peer.defaultDatabase ?? desiredDatabase
-                targetSchema = peer.dialect == .postgres17
-                    ? (desiredSchema.isEmpty ? "public" : desiredSchema)
-                    : ""
-            }
-        } else if let first = profiles.first {
-            desiredConnectionId = first.connectionId
-            desiredDatabase = first.defaultDatabase ?? ""
-            desiredSchema = first.dialect == .postgres17 ? "public" : ""
-            if let second = profiles.first(where: {
-                $0.connectionId != first.connectionId && $0.dialect == first.dialect
-            }) {
-                targetConnectionId = second.connectionId
-                targetDatabase = second.defaultDatabase ?? ""
-                targetSchema = second.dialect == .postgres17 ? "public" : ""
-            }
+        if applyPayloadSource(payload) {
+            return
         }
+        applyDefaultEndpointPair()
+    }
+
+    private func applyPayloadSource(_ payload: SchemaCompareLaunchPayload) -> Bool {
+        guard let srcId = payload.initialSourceConnectionId,
+              let src = profiles.first(where: { $0.connectionId == srcId })
+        else { return false }
+        desiredConnectionId = src.connectionId
+        desiredDatabase = payload.initialDatabase ?? src.defaultDatabase ?? ""
+        desiredSchema = payload.initialSchema ?? (src.dialect == .postgres17 ? "public" : "")
+        focusedTableName = payload.initialTableName
+        if let peer = profiles.first(where: {
+            $0.connectionId != src.connectionId && $0.dialect == src.dialect
+        }) {
+            targetConnectionId = peer.connectionId
+            targetDatabase = peer.defaultDatabase ?? desiredDatabase
+            targetSchema = peer.dialect == .postgres17
+                ? (desiredSchema.isEmpty ? "public" : desiredSchema)
+                : ""
+        }
+        return true
+    }
+
+    private func applyDefaultEndpointPair() {
+        guard let first = profiles.first else { return }
+        desiredConnectionId = first.connectionId
+        desiredDatabase = first.defaultDatabase ?? ""
+        desiredSchema = first.dialect == .postgres17 ? "public" : ""
+        guard let second = profiles.first(where: {
+            $0.connectionId != first.connectionId && $0.dialect == first.dialect
+        }) else { return }
+        targetConnectionId = second.connectionId
+        targetDatabase = second.defaultDatabase ?? ""
+        targetSchema = second.dialect == .postgres17 ? "public" : ""
     }
 
     /// Observes `AppRuntime.shared.profileChangeGeneration`.
@@ -199,13 +209,15 @@ public final class SchemaCompareViewModel {
         profiles = latestProfiles
 
         var changedNames: [String] = []
-        if let liveDesired = latestProfiles.first(where: { $0.connectionId == dSnap.endpoint.connectionId }),
-           liveDesired.configRevision != dSnap.endpoint.configRevision {
+        if let liveDesired = latestProfiles.first(where: {
+            $0.connectionId == dSnap.endpoint.connectionId
+        }), liveDesired.configRevision != dSnap.endpoint.configRevision {
             let desc = "期望端「\(liveDesired.name)」(r\(dSnap.endpoint.configRevision)→r\(liveDesired.configRevision))"
             changedNames.append(desc)
         }
-        if let liveTarget = latestProfiles.first(where: { $0.connectionId == tSnap.endpoint.connectionId }),
-           liveTarget.configRevision != tSnap.endpoint.configRevision {
+        if let liveTarget = latestProfiles.first(where: {
+            $0.connectionId == tSnap.endpoint.connectionId
+        }), liveTarget.configRevision != tSnap.endpoint.configRevision {
             let desc = "目标端「\(liveTarget.name)」(r\(tSnap.endpoint.configRevision)→r\(liveTarget.configRevision))"
             changedNames.append(desc)
         }

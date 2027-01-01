@@ -102,17 +102,23 @@ public struct SchemaCompareEndpointSheet: View {
 
     @ViewBuilder
     private var dialectMismatchWarning: some View {
-        if let desired = viewModel.desiredProfile,
-           let target = viewModel.targetProfile,
-           desired.dialect != target.dialect {
+        if let pair = mismatchedDialectProfiles {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(SemanticTokens.dangerAccent)
-                Text("所选两端方言不同（\(desired.dialect.rawValue) vs \(target.dialect.rawValue)），不支持跨异构方言比较。")
+                Text("所选两端方言不同（\(pair.0.dialect.rawValue) vs \(pair.1.dialect.rawValue)），不支持跨异构方言比较。")
                     .font(.caption)
                     .foregroundStyle(SemanticTokens.dangerAccent)
             }
         }
+    }
+
+    private var mismatchedDialectProfiles: (AppConnectionProfile, AppConnectionProfile)? {
+        guard let desired = viewModel.desiredProfile,
+              let target = viewModel.targetProfile,
+              desired.dialect != target.dialect
+        else { return nil }
+        return (desired, target)
     }
 
     private var canStartCompare: Bool {

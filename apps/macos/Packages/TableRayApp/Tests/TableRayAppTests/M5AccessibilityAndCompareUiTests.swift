@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 import SwiftUI
-@testable import TableRayApp
 import Testing
+@testable import TableRayApp
 
 @Suite("M5-09: Accessibility, Reduce Motion, High-Contrast Diff Tints & SchemaCompare State Machine")
 struct M5AccessibilityAndCompareUiTests {

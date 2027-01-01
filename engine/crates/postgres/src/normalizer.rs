@@ -81,8 +81,9 @@ impl DialectNormalizer for PostgresNormalizer {
                                 "{}.{}.{}",
                                 schema_name, snapshot.identity.object_name, col.name
                             ),
-                            reason: "生成列（GENERATED ALWAYS AS）在 1.0 不自动生成跨环境变更 DDL。"
-                                .to_owned(),
+                            reason:
+                                "生成列（GENERATED ALWAYS AS）在 1.0 不自动生成跨环境变更 DDL。"
+                                    .to_owned(),
                         });
                     }
                     let norm_collation = collation
@@ -143,7 +144,11 @@ impl DialectNormalizer for PostgresNormalizer {
             });
         }
 
-        if let Some(pk_idx) = snapshot.indexes.iter().find(|i| i.kind == IndexKind::Primary) {
+        if let Some(pk_idx) = snapshot
+            .indexes
+            .iter()
+            .find(|i| i.kind == IndexKind::Primary)
+        {
             let ordered: Vec<String> = pk_idx
                 .key_parts
                 .iter()
@@ -290,7 +295,11 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
         validate_sql_identifier(schema, "schema")?;
         validate_sql_identifier(&item.table_name, "table")?;
         // Plan M5 §3.4.1: PG 17 DDL ALWAYS explicitly schema-qualifies `"target_schema"."table"`.
-        let tbl = format!("{}.{}", quote_pg_ident(schema), quote_pg_ident(&item.table_name));
+        let tbl = format!(
+            "{}.{}",
+            quote_pg_ident(schema),
+            quote_pg_ident(&item.table_name)
+        );
 
         match &item.action {
             SchemaDiffAction::CreateTable { desired_table } => {
@@ -457,7 +466,11 @@ impl DialectSqlEmitter for PostgresMigrationEmitter {
         item: &SchemaDiffItem,
     ) -> Vec<PrecheckItem> {
         let schema = resolve_pg_target_schema(target_endpoint, target_schema_override, item);
-        let tbl = format!("{}.{}", quote_pg_ident(schema), quote_pg_ident(&item.table_name));
+        let tbl = format!(
+            "{}.{}",
+            quote_pg_ident(schema),
+            quote_pg_ident(&item.table_name)
+        );
         let schema_lit = quote_sql_string(schema);
         let tbl_lit = quote_sql_string(&item.table_name);
         let target_label = format!("{schema}.{}", item.table_name);
@@ -658,21 +671,20 @@ fn emit_pg_create_table_sql(
         }
     }
 
-    let pk_cols: Vec<String> = if let Some(pk_idx) =
-        table.indexes.iter().find(|i| i.kind == IndexKind::Primary)
-    {
-        pk_idx
-            .key_parts
-            .iter()
-            .filter_map(|kp| kp.column_name.clone())
-            .collect()
-    } else {
-        cols_sorted
-            .iter()
-            .filter(|c| c.is_primary_key)
-            .map(|c| c.name.clone())
-            .collect()
-    };
+    let pk_cols: Vec<String> =
+        if let Some(pk_idx) = table.indexes.iter().find(|i| i.kind == IndexKind::Primary) {
+            pk_idx
+                .key_parts
+                .iter()
+                .filter_map(|kp| kp.column_name.clone())
+                .collect()
+        } else {
+            cols_sorted
+                .iter()
+                .filter(|c| c.is_primary_key)
+                .map(|c| c.name.clone())
+                .collect()
+        };
 
     if !pk_cols.is_empty() {
         let quoted: Vec<String> = pk_cols.iter().map(|c| quote_pg_ident(c)).collect();
@@ -806,10 +818,7 @@ fn emit_pg_alter_column_steps(
         };
         out.push(EmittedMigrationSql {
             sql: format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} {clause}"),
-            summary: format!(
-                "修改列 \"{}\" 可空性（{clause}）",
-                desired_column.name
-            ),
+            summary: format!("修改列 \"{}\" 可空性（{clause}）", desired_column.name),
             requires_non_tx: false,
             risk_reason_extra: None,
         });
@@ -881,7 +890,10 @@ fn emit_pg_add_index_sql(
                 ExecutionPhase::Prepare,
                 KnownEffect::None,
                 false,
-                format!("索引 \"{}\" 包含表达式键列，1.0 不支持自动生成迁移 DDL。", idx.name),
+                format!(
+                    "索引 \"{}\" 包含表达式键列，1.0 不支持自动生成迁移 DDL。",
+                    idx.name
+                ),
                 "请手动审阅未覆盖清单中的表达式索引。",
             ));
         };
@@ -1119,8 +1131,10 @@ pub(crate) fn normalize_pg_type(
     let full_canonical = format!("{canonical_core}{array_suffix}");
 
     let char_max_length = if array_suffix.is_empty()
-        && matches!(base, "varchar" | "character varying" | "char" | "bpchar" | "character")
-    {
+        && matches!(
+            base,
+            "varchar" | "character varying" | "char" | "bpchar" | "character"
+        ) {
         params.as_deref().and_then(|p| p.parse::<u32>().ok())
     } else {
         None
@@ -1165,7 +1179,11 @@ mod tests {
     use super::*;
     use tableray_domain::{ConnectionId, IndexKeyPart, ObjectIdentity, ObjectType};
 
-    fn make_pg_col(name: &str, data_type: &str, default_value: ColumnDefaultKind) -> ColumnSchemaSpec {
+    fn make_pg_col(
+        name: &str,
+        data_type: &str,
+        default_value: ColumnDefaultKind,
+    ) -> ColumnSchemaSpec {
         ColumnSchemaSpec {
             ordinal: 0,
             name: name.to_owned(),
@@ -1208,15 +1226,25 @@ mod tests {
                 make_pg_col(
                     "id",
                     "int8",
-                    ColumnDefaultKind::Expression("nextval('public.orders_id_seq'::regclass)".to_owned()),
+                    ColumnDefaultKind::Expression(
+                        "nextval('public.orders_id_seq'::regclass)".to_owned(),
+                    ),
                 ),
                 make_pg_col(
                     "status",
                     "varchar(32)",
                     ColumnDefaultKind::Expression("'pending'::character varying".to_owned()),
                 ),
-                make_pg_col("is_paid", "bool", ColumnDefaultKind::Literal("false".to_owned())),
-                make_pg_col("amount", "decimal(18,2)", ColumnDefaultKind::Literal("0".to_owned())),
+                make_pg_col(
+                    "is_paid",
+                    "bool",
+                    ColumnDefaultKind::Literal("false".to_owned()),
+                ),
+                make_pg_col(
+                    "amount",
+                    "decimal(18,2)",
+                    ColumnDefaultKind::Literal("0".to_owned()),
+                ),
                 make_pg_col(
                     "created_at",
                     "timestamptz",
@@ -1268,8 +1296,16 @@ mod tests {
                     "character varying(32)",
                     ColumnDefaultKind::Literal("pending".to_owned()),
                 ),
-                make_pg_col("is_paid", "boolean", ColumnDefaultKind::Literal("false".to_owned())),
-                make_pg_col("amount", "numeric(18,2)", ColumnDefaultKind::Literal("0".to_owned())),
+                make_pg_col(
+                    "is_paid",
+                    "boolean",
+                    ColumnDefaultKind::Literal("false".to_owned()),
+                ),
+                make_pg_col(
+                    "amount",
+                    "numeric(18,2)",
+                    ColumnDefaultKind::Literal("0".to_owned()),
+                ),
                 make_pg_col(
                     "created_at",
                     "timestamp with time zone",

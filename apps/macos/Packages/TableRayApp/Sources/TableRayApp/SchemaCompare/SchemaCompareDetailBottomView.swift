@@ -46,8 +46,7 @@ public struct SchemaCompareDetailBottomView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
-            if viewModel.bottomTab == .migrationSql,
-               viewModel.diff?.desiredEndpoint.dialect == .postgres17 {
+            if viewModel.bottomTab == .migrationSql, viewModel.diff?.desiredEndpoint.dialect == .postgres17 {
                 Toggle(
                     isOn: Binding(
                         get: { viewModel.pgIndexConcurrently },

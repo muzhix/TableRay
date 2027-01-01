@@ -649,9 +649,10 @@ pub(crate) async fn capture_database_schema_snapshot(
     effective_endpoint.dialect_version = version.clone();
     effective_endpoint.schema = match scope {
         SnapshotScopeKind::SingleSchema { schema_name } => Some(schema_name.clone()),
-        SnapshotScopeKind::SingleTable { schema_name, .. } => {
-            schema_name.clone().or_else(|| endpoint.schema.clone()).or_else(|| Some("public".to_owned()))
-        }
+        SnapshotScopeKind::SingleTable { schema_name, .. } => schema_name
+            .clone()
+            .or_else(|| endpoint.schema.clone())
+            .or_else(|| Some("public".to_owned())),
         SnapshotScopeKind::WholeDatabase => None,
     };
 
@@ -751,7 +752,11 @@ pub(crate) async fn capture_database_schema_snapshot(
                         name,
                         relkind,
                         has_rls,
-                        tablespace: if ts_raw.is_empty() { None } else { Some(ts_raw) },
+                        tablespace: if ts_raw.is_empty() {
+                            None
+                        } else {
+                            Some(ts_raw)
+                        },
                         comment,
                     },
                 );
