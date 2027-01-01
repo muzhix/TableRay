@@ -1,0 +1,241 @@
+{
+  "schema_v": 1,
+  "snapshot_id": "snap_golden_pg17_desired_v1",
+  "endpoint": {
+    "connection_id": "conn_golden_pg_dev",
+    "config_revision": 1,
+    "account_context": "tableray_ro@127.0.0.1:15432",
+    "dialect": "Postgres17",
+    "dialect_version": "17.2",
+    "database": "t05_pg_dev",
+    "schema": "public"
+  },
+  "display": {
+    "connection_name": "PostgreSQL 开发库（黄金快照）",
+    "environment_tag": {
+      "name": "开发",
+      "symbol_name": "hammer.circle.fill",
+      "color_token": "Blue"
+    },
+    "safety_profile": "Standard"
+  },
+  "scope": {
+    "SingleSchema": {
+      "schema_name": "public"
+    }
+  },
+  "snapshot_revision": 1,
+  "schema_digest": "golden-pg17-desired-digest-v1",
+  "captured_at": "2027-01-01T00:00:00Z",
+  "tables": [
+    {
+      "identity": {
+        "connection_id": "conn_golden_pg_dev",
+        "config_revision": 1,
+        "account_context": "tableray_ro@127.0.0.1:15432",
+        "database": "t05_pg_dev",
+        "schema": "public",
+        "object_type": "Table",
+        "object_name": "orders"
+      },
+      "dialect": "Postgres17",
+      "dialect_version": "17.2",
+      "snapshot_revision": 1,
+      "schema_digest": "golden-pg17-orders-desired-v1",
+      "captured_at": "2027-01-01T00:00:00Z",
+      "comment": "Orders table v2",
+      "columns": [
+        {
+          "ordinal": 1,
+          "name": "id",
+          "data_type": "bigint",
+          "nullable": false,
+          "default_value": "None",
+          "is_primary_key": true,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": "BY DEFAULT",
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        },
+        {
+          "ordinal": 2,
+          "name": "order_no",
+          "data_type": "character varying(64)",
+          "nullable": false,
+          "default_value": "None",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": null,
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        },
+        {
+          "ordinal": 3,
+          "name": "buyer_phone",
+          "data_type": "character varying(32)",
+          "nullable": true,
+          "default_value": "None",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": null,
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        },
+        {
+          "ordinal": 4,
+          "name": "created_at",
+          "data_type": "timestamp with time zone",
+          "nullable": false,
+          "default_value": {
+            "Expression": "now()"
+          },
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": null,
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        },
+        {
+          "ordinal": 5,
+          "name": "remark",
+          "data_type": "text",
+          "nullable": true,
+          "default_value": "None",
+          "is_primary_key": false,
+          "comment": "Customer remark",
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": null,
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        }
+      ],
+      "indexes": [
+        {
+          "name": "orders_pkey",
+          "kind": "Primary",
+          "method": "btree",
+          "key_parts": [
+            {
+              "ordinal": 1,
+              "column_name": "id",
+              "expression": null,
+              "direction": "Asc",
+              "prefix_length": null,
+              "nulls_order": null
+            }
+          ],
+          "include_columns": [],
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "is_valid": true,
+              "partial_predicate": null,
+              "tablespace": null
+            }
+          }
+        },
+        {
+          "name": "idx_orders_created_at",
+          "kind": "Regular",
+          "method": "btree",
+          "key_parts": [
+            {
+              "ordinal": 1,
+              "column_name": "created_at",
+              "expression": null,
+              "direction": "Desc",
+              "prefix_length": null,
+              "nulls_order": null
+            }
+          ],
+          "include_columns": [],
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "is_valid": true,
+              "partial_predicate": null,
+              "tablespace": null
+            }
+          }
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "fk_orders_customer",
+          "columns": ["order_no"],
+          "referenced_schema": "public",
+          "referenced_table": "customers",
+          "referenced_columns": ["customer_no"],
+          "on_update": "NO ACTION",
+          "on_delete": "NO ACTION"
+        }
+      ],
+      "check_constraints": [],
+      "triggers": [
+        {
+          "name": "trg_orders_audit",
+          "timing": "AFTER",
+          "event": "INSERT"
+        }
+      ],
+      "table_meta": {
+        "Postgres": {
+          "tablespace": null,
+          "relkind": "r",
+          "has_rls": true,
+          "is_partitioned": false
+        }
+      },
+      "raw_ddl": "",
+      "uncovered_items": [
+        {
+          "category": "ForeignKey",
+          "name": "fk_orders_customer",
+          "reason": "1.0 跨环境迁移不自动生成外键约束 DDL。"
+        },
+        {
+          "category": "Trigger",
+          "name": "trg_orders_audit",
+          "reason": "1.0 跨环境迁移不自动生成触发器 DDL。"
+        },
+        {
+          "category": "RLS",
+          "name": "public.orders",
+          "reason": "行级安全策略（RLS）在 1.0 仅纳入未覆盖清单，需手工核验。"
+        }
+      ]
+    }
+  ],
+  "uncovered_items": [
+    {
+      "category": "View",
+      "name": "public.v_active_orders",
+      "reason": "1.0 跨环境迁移仅覆盖基础表/列/索引，视图仅作只读提示。"
+    }
+  ],
+  "permission_gaps": []
+}

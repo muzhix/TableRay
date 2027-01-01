@@ -1,0 +1,223 @@
+{
+  "schema_v": 1,
+  "snapshot_id": "snap_golden_mysql84_desired_v1",
+  "endpoint": {
+    "connection_id": "conn_golden_mysql_dev",
+    "config_revision": 1,
+    "account_context": "tableray_ro@127.0.0.1:13306",
+    "dialect": "MySql84",
+    "dialect_version": "8.4.4",
+    "database": "t05_dev",
+    "schema": null
+  },
+  "display": {
+    "connection_name": "MySQL 开发库（黄金快照）",
+    "environment_tag": {
+      "name": "开发",
+      "symbol_name": "hammer.circle.fill",
+      "color_token": "Blue"
+    },
+    "safety_profile": "Standard"
+  },
+  "scope": "WholeDatabase",
+  "snapshot_revision": 1,
+  "schema_digest": "golden-mysql84-desired-digest-v1",
+  "captured_at": "2027-01-01T00:00:00Z",
+  "tables": [
+    {
+      "identity": {
+        "connection_id": "conn_golden_mysql_dev",
+        "config_revision": 1,
+        "account_context": "tableray_ro@127.0.0.1:13306",
+        "database": "t05_dev",
+        "schema": null,
+        "object_type": "Table",
+        "object_name": "orders"
+      },
+      "dialect": "MySql84",
+      "dialect_version": "8.4.4",
+      "snapshot_revision": 1,
+      "schema_digest": "golden-mysql84-orders-desired-v1",
+      "captured_at": "2027-01-01T00:00:00Z",
+      "comment": "Orders table v2",
+      "columns": [
+        {
+          "ordinal": 1,
+          "name": "id",
+          "data_type": "bigint",
+          "nullable": false,
+          "default_value": "None",
+          "is_primary_key": true,
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "charset": null,
+              "collation": null,
+              "auto_increment": true,
+              "on_update_expression": null,
+              "generation_expression": null,
+              "generation_kind": null,
+              "extra_raw": "auto_increment"
+            }
+          }
+        },
+        {
+          "ordinal": 2,
+          "name": "order_no",
+          "data_type": "varchar(64)",
+          "nullable": false,
+          "default_value": "None",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_0900_ai_ci",
+              "auto_increment": false,
+              "on_update_expression": null,
+              "generation_expression": null,
+              "generation_kind": null,
+              "extra_raw": ""
+            }
+          }
+        },
+        {
+          "ordinal": 3,
+          "name": "buyer_phone",
+          "data_type": "varchar(32)",
+          "nullable": true,
+          "default_value": "Null",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_0900_ai_ci",
+              "auto_increment": false,
+              "on_update_expression": null,
+              "generation_expression": null,
+              "generation_kind": null,
+              "extra_raw": ""
+            }
+          }
+        },
+        {
+          "ordinal": 4,
+          "name": "remark",
+          "data_type": "varchar(255)",
+          "nullable": true,
+          "default_value": "Null",
+          "is_primary_key": false,
+          "comment": "Customer remark",
+          "dialect_meta": {
+            "MySql": {
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_0900_ai_ci",
+              "auto_increment": false,
+              "on_update_expression": null,
+              "generation_expression": null,
+              "generation_kind": null,
+              "extra_raw": ""
+            }
+          }
+        }
+      ],
+      "indexes": [
+        {
+          "name": "PRIMARY",
+          "kind": "Primary",
+          "method": "BTREE",
+          "key_parts": [
+            {
+              "ordinal": 1,
+              "column_name": "id",
+              "expression": null,
+              "direction": "Asc",
+              "prefix_length": null,
+              "nulls_order": null
+            }
+          ],
+          "include_columns": [],
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "is_visible": true
+            }
+          }
+        },
+        {
+          "name": "idx_orders_phone",
+          "kind": "Regular",
+          "method": "BTREE",
+          "key_parts": [
+            {
+              "ordinal": 1,
+              "column_name": "buyer_phone",
+              "expression": null,
+              "direction": "Asc",
+              "prefix_length": null,
+              "nulls_order": null
+            }
+          ],
+          "include_columns": [],
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "is_visible": true
+            }
+          }
+        }
+      ],
+      "foreign_keys": [
+        {
+          "name": "fk_orders_customer",
+          "columns": ["order_no"],
+          "referenced_schema": null,
+          "referenced_table": "customers",
+          "referenced_columns": ["customer_no"],
+          "on_update": "RESTRICT",
+          "on_delete": "RESTRICT"
+        }
+      ],
+      "check_constraints": [],
+      "triggers": [
+        {
+          "name": "trg_orders_audit",
+          "timing": "AFTER",
+          "event": "INSERT"
+        }
+      ],
+      "table_meta": {
+        "MySql": {
+          "engine": "InnoDB",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_0900_ai_ci",
+          "row_format": "Dynamic",
+          "auto_increment": 1001,
+          "is_partitioned": false
+        }
+      },
+      "raw_ddl": "",
+      "uncovered_items": [
+        {
+          "category": "ForeignKey",
+          "name": "fk_orders_customer",
+          "reason": "1.0 跨环境迁移不自动生成外键约束 DDL，请结合业务依赖手工核验。"
+        },
+        {
+          "category": "Trigger",
+          "name": "trg_orders_audit",
+          "reason": "1.0 跨环境迁移不自动生成触发器 DDL。"
+        }
+      ]
+    }
+  ],
+  "uncovered_items": [
+    {
+      "category": "View",
+      "name": "v_active_orders",
+      "reason": "1.0 跨环境迁移仅覆盖基础表/列/索引，视图仅作只读提示。"
+    }
+  ],
+  "permission_gaps": []
+}

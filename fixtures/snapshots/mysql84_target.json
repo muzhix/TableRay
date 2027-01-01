@@ -1,0 +1,190 @@
+{
+  "schema_v": 1,
+  "snapshot_id": "snap_golden_mysql84_target_v1",
+  "endpoint": {
+    "connection_id": "conn_golden_mysql_test",
+    "config_revision": 1,
+    "account_context": "tableray_ro@127.0.0.1:13306",
+    "dialect": "MySql84",
+    "dialect_version": "8.4.4",
+    "database": "t05_target",
+    "schema": null
+  },
+  "display": {
+    "connection_name": "MySQL 测试库（黄金快照）",
+    "environment_tag": {
+      "name": "测试",
+      "symbol_name": "checkmark.seal.fill",
+      "color_token": "Teal"
+    },
+    "safety_profile": "Standard"
+  },
+  "scope": "WholeDatabase",
+  "snapshot_revision": 1,
+  "schema_digest": "golden-mysql84-target-digest-v1",
+  "captured_at": "2027-01-01T00:00:00Z",
+  "tables": [
+    {
+      "identity": {
+        "connection_id": "conn_golden_mysql_test",
+        "config_revision": 1,
+        "account_context": "tableray_ro@127.0.0.1:13306",
+        "database": "t05_target",
+        "schema": null,
+        "object_type": "Table",
+        "object_name": "orders"
+      },
+      "dialect": "MySql84",
+      "dialect_version": "8.4.4",
+      "snapshot_revision": 1,
+      "schema_digest": "golden-mysql84-orders-target-v1",
+      "captured_at": "2027-01-01T00:00:00Z",
+      "comment": "Orders table v1",
+      "columns": [
+        {
+          "ordinal": 1,
+          "name": "id",
+          "data_type": "bigint(20)",
+          "nullable": false,
+          "default_value": "None",
+          "is_primary_key": true,
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "charset": null,
+              "collation": null,
+              "auto_increment": true,
+              "on_update_expression": null,
+              "generation_expression": null,
+              "generation_kind": null,
+              "extra_raw": "auto_increment"
+            }
+          }
+        },
+        {
+          "ordinal": 2,
+          "name": "order_no",
+          "data_type": "varchar(64)",
+          "nullable": false,
+          "default_value": "None",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_0900_ai_ci",
+              "auto_increment": false,
+              "on_update_expression": null,
+              "generation_expression": null,
+              "generation_kind": null,
+              "extra_raw": ""
+            }
+          }
+        },
+        {
+          "ordinal": 3,
+          "name": "customer_phone",
+          "data_type": "varchar(32)",
+          "nullable": true,
+          "default_value": "Null",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "charset": "utf8mb4",
+              "collation": "utf8mb4_0900_ai_ci",
+              "auto_increment": false,
+              "on_update_expression": null,
+              "generation_expression": null,
+              "generation_kind": null,
+              "extra_raw": ""
+            }
+          }
+        },
+        {
+          "ordinal": 4,
+          "name": "legacy_code",
+          "data_type": "bigint",
+          "nullable": true,
+          "default_value": "Null",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "charset": null,
+              "collation": null,
+              "auto_increment": false,
+              "on_update_expression": null,
+              "generation_expression": null,
+              "generation_kind": null,
+              "extra_raw": ""
+            }
+          }
+        }
+      ],
+      "indexes": [
+        {
+          "name": "PRIMARY",
+          "kind": "Primary",
+          "method": "BTREE",
+          "key_parts": [
+            {
+              "ordinal": 1,
+              "column_name": "id",
+              "expression": null,
+              "direction": "Asc",
+              "prefix_length": null,
+              "nulls_order": null
+            }
+          ],
+          "include_columns": [],
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "is_visible": true
+            }
+          }
+        },
+        {
+          "name": "idx_orders_phone",
+          "kind": "Regular",
+          "method": "BTREE",
+          "key_parts": [
+            {
+              "ordinal": 1,
+              "column_name": "customer_phone",
+              "expression": null,
+              "direction": "Asc",
+              "prefix_length": null,
+              "nulls_order": null
+            }
+          ],
+          "include_columns": [],
+          "comment": null,
+          "dialect_meta": {
+            "MySql": {
+              "is_visible": true
+            }
+          }
+        }
+      ],
+      "foreign_keys": [],
+      "check_constraints": [],
+      "triggers": [],
+      "table_meta": {
+        "MySql": {
+          "engine": "InnoDB",
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_0900_ai_ci",
+          "row_format": "Dynamic",
+          "auto_increment": 99999,
+          "is_partitioned": false
+        }
+      },
+      "raw_ddl": "",
+      "uncovered_items": []
+    }
+  ],
+  "uncovered_items": [],
+  "permission_gaps": []
+}

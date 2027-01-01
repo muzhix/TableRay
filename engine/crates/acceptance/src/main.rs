@@ -5,6 +5,7 @@ mod d04_cancel;
 mod d05_bench;
 mod d07_t02_t06;
 mod m2_t01_t03;
+mod m5_t05_compare;
 mod mysql_s3a;
 mod postgres_s3b;
 mod s2_bench;
@@ -105,6 +106,13 @@ async fn main() {
         && let Err(err) = d07_t02_t06::run_d07_suite(mysql_port, pg_port, &cert_dir).await
     {
         eprintln!("[D07] FAIL: {err}");
+        failed = true;
+    }
+
+    if (suite == "m5" || suite == "all")
+        && let Err(err) = m5_t05_compare::run_m5_t05_suite(mysql_port, pg_port, &cert_dir).await
+    {
+        eprintln!("[M5-T05] FAIL: {err}");
         failed = true;
     }
 

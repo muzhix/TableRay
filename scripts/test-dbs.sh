@@ -14,7 +14,8 @@ while [[ $# -gt 0 ]]; do
     --d04) TARGET="d04"; shift ;;
     --d07) TARGET="d07"; shift ;;
     --m2) TARGET="m2"; shift ;;
-    *) tr_die "Unknown option '$1'. Usage: $0 [--all|--mysql|--pg|--d02|--d04|--d07|--m2]" ;;
+    --m5) TARGET="m5"; shift ;;
+    *) tr_die "Unknown option '$1'. Usage: $0 [--all|--mysql|--pg|--d02|--d04|--d07|--m2|--m5]" ;;
   esac
 done
 

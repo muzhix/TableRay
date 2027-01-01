@@ -1,0 +1,179 @@
+{
+  "schema_v": 1,
+  "snapshot_id": "snap_golden_pg17_target_v1",
+  "endpoint": {
+    "connection_id": "conn_golden_pg_test",
+    "config_revision": 1,
+    "account_context": "tableray_ro@127.0.0.1:15432",
+    "dialect": "Postgres17",
+    "dialect_version": "17.2",
+    "database": "t05_pg_target",
+    "schema": "public"
+  },
+  "display": {
+    "connection_name": "PostgreSQL 测试库（黄金快照）",
+    "environment_tag": {
+      "name": "测试",
+      "symbol_name": "checkmark.seal.fill",
+      "color_token": "Teal"
+    },
+    "safety_profile": "Standard"
+  },
+  "scope": {
+    "SingleSchema": {
+      "schema_name": "public"
+    }
+  },
+  "snapshot_revision": 1,
+  "schema_digest": "golden-pg17-target-digest-v1",
+  "captured_at": "2027-01-01T00:00:00Z",
+  "tables": [
+    {
+      "identity": {
+        "connection_id": "conn_golden_pg_test",
+        "config_revision": 1,
+        "account_context": "tableray_ro@127.0.0.1:15432",
+        "database": "t05_pg_target",
+        "schema": "public",
+        "object_type": "Table",
+        "object_name": "orders"
+      },
+      "dialect": "Postgres17",
+      "dialect_version": "17.2",
+      "snapshot_revision": 1,
+      "schema_digest": "golden-pg17-orders-target-v1",
+      "captured_at": "2027-01-01T00:00:00Z",
+      "comment": "Orders table v1",
+      "columns": [
+        {
+          "ordinal": 1,
+          "name": "id",
+          "data_type": "int8",
+          "nullable": false,
+          "default_value": "None",
+          "is_primary_key": true,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": "BY DEFAULT",
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        },
+        {
+          "ordinal": 2,
+          "name": "order_no",
+          "data_type": "varchar(64)",
+          "nullable": false,
+          "default_value": "None",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": null,
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        },
+        {
+          "ordinal": 3,
+          "name": "customer_phone",
+          "data_type": "varchar(32)",
+          "nullable": true,
+          "default_value": "None",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": null,
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        },
+        {
+          "ordinal": 4,
+          "name": "created_at",
+          "data_type": "timestamptz",
+          "nullable": false,
+          "default_value": {
+            "Expression": "now()"
+          },
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": null,
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        },
+        {
+          "ordinal": 5,
+          "name": "legacy_code",
+          "data_type": "bigint",
+          "nullable": true,
+          "default_value": "None",
+          "is_primary_key": false,
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "collation": null,
+              "identity": null,
+              "generation_expression": null,
+              "storage": null
+            }
+          }
+        }
+      ],
+      "indexes": [
+        {
+          "name": "orders_pkey",
+          "kind": "Primary",
+          "method": "btree",
+          "key_parts": [
+            {
+              "ordinal": 1,
+              "column_name": "id",
+              "expression": null,
+              "direction": "Asc",
+              "prefix_length": null,
+              "nulls_order": null
+            }
+          ],
+          "include_columns": [],
+          "comment": null,
+          "dialect_meta": {
+            "Postgres": {
+              "is_valid": true,
+              "partial_predicate": null,
+              "tablespace": null
+            }
+          }
+        }
+      ],
+      "foreign_keys": [],
+      "check_constraints": [],
+      "triggers": [],
+      "table_meta": {
+        "Postgres": {
+          "tablespace": null,
+          "relkind": "r",
+          "has_rls": false,
+          "is_partitioned": false
+        }
+      },
+      "raw_ddl": "",
+      "uncovered_items": []
+    }
+  ],
+  "uncovered_items": [],
+  "permission_gaps": []
+}
