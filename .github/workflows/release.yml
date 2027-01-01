@@ -81,6 +81,7 @@ jobs:
       - name: Install Rust toolchain & arm64 target
         uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.101.0"
           targets: aarch64-apple-darwin
 
       - name: Cache Cargo artifacts
@@ -93,12 +94,16 @@ jobs:
           CARGO_DENY_VERSION="0.22.3"
           TMPDIR="$(mktemp -d)"
           curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-aarch64-apple-darwin.tar.gz" | tar -xz -C "$TMPDIR"
+          mkdir -p "$HOME/.cargo/bin"
           install -m 0755 "$TMPDIR/cargo-deny-${CARGO_DENY_VERSION}-aarch64-apple-darwin/cargo-deny" "$HOME/.cargo/bin/cargo-deny"
           rm -rf "$TMPDIR"
           brew install swiftformat swiftlint
 
       - name: Environment diagnostics
         run: ./scripts/doctor.sh
+
+      - name: Assemble TableRayCoreFFI.xcframework
+        run: ./scripts/gen-bindings.sh
 
       - name: Run authoritative quality gate
         run: ./scripts/check.sh
@@ -124,13 +129,13 @@ jobs:
           set -euo pipefail
           DMG="dist/TableRay-${VERSION}-macOS.dmg"
           NOTES_FILE="$(mktemp)"
-          cat > "$NOTES_FILE" <<EOF
-TableRay ${VERSION} macOS disk image.
-
-Download \`TableRay-${VERSION}-macOS.dmg\`, open it, and drag TableRay.app into Applications.
-
-This build is currently unsigned. Developer ID signing and notarization are scheduled for the M6 release gate. On first launch, macOS may require right-click → Open.
-EOF
+          {
+            printf '%s\n' "TableRay ${VERSION} macOS disk image."
+            printf '\n'
+            printf '%s\n' "Download \`TableRay-${VERSION}-macOS.dmg\`, open it, and drag TableRay.app into Applications."
+            printf '\n'
+            printf '%s\n' "This build is currently unsigned. Developer ID signing and notarization are scheduled for the M6 release gate. On first launch, macOS may require right-click → Open."
+          } > "$NOTES_FILE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$DMG" --clobber

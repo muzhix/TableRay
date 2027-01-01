@@ -552,14 +552,14 @@ apps/macos/Packages/TableRayApp/
 | CI 轨道 | 运行环境 | 必过检查 |
 |---|---|---|
 | **`engine-linux`** | `ubuntu-latest` + 原生 GitHub `services:`（`mysql:8.4.4` & `postgres:17.2`） | `rustfmt`、`clippy -D warnings`、`cargo-deny`、`check-boundaries.sh`、Rust 单测、完整 `tableray-acceptance` 双库集成与真实 TCP 断线故障注入 |
-| **`macos-app`** | `macos-15`（Apple Silicon） | `gen-bindings.sh --check`、`swiftformat`、`swiftlint`、`swift test`（`TableRayApp` 包秒级单测）、`build-macos.sh` |
+| **`macos-app`** | `macos-15`（Apple Silicon） | `gen-bindings.sh --check`、`gen-bindings.sh` 组装 gitignore 的 `TableRayCoreFFI.xcframework`、`swiftformat`、`swiftlint`、`swift test`（`TableRayApp` 包秒级单测）、`build-macos.sh` |
 
 ### 10.4 Release DMG 流水线（`.github/workflows/release.yml`）
 
 推送符合 `x.x.x` 或 `vx.x.x` 的 tag，或在 GitHub Actions 手动发起并指定已存在的同格式 tag 时，在 `macos-15` 上执行：
 
 1. 校验 tag 格式，并确认其核心版本与 `engine/Cargo.toml` / `Info.plist` 一致；
-2. 运行 `./scripts/check.sh` 质量门禁；
+2. 运行 `./scripts/gen-bindings.sh` 组装 `TableRayCoreFFI.xcframework`，再跑 `./scripts/check.sh` 质量门禁；
 3. 调用 `./scripts/package-dmg.sh` 生成 `TableRay-<版本>-macOS.dmg`；
 4. 将 DMG 作为 GitHub Release 资产发布，并同步上传 workflow artifact 供下载。
 
