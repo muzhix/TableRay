@@ -9,7 +9,7 @@
 ## 1. 组织方式
 
 - **受试者**：5 名具备 MySQL 或 PostgreSQL 日常开发经验的后端 / 全栈开发者。
-- **主持**：不提前讲解界面，直接上手；每人约 30 分钟。
+- **主持**：不提前讲解界面，直接上手；每人约 30 分钟。建议先完成本手册依赖的 [M5-manual-acceptance.md](M5-manual-acceptance.md) 主路径，避免把明显缺陷带进内测。
 - **记录**：任务完成情况、三项必答题原文、误触与回退旧工具原因。
 - **准出门禁**：5 人 × 3 题 = **15/15 零误判**。任一误判须在 M5 内修复界面文案或视觉层级并补测。
 
@@ -17,14 +17,41 @@
 
 ## 2. 预置环境
 
-1. `./scripts/dev-dbs.sh up`
-2. 启动 TableRay Debug 构建。
-3. 配置两个合成连接（可用「开发」「测试」环境标签）：
-   - 开发库：`orders` 含 `remark`、`buyer_phone`；
-   - 测试库：`orders` 含 `legacy_code`、`customer_phone`；
-   - 预置一列较长 JSON 便于空格查看；
-   - 预置一条并发冲突或 `Object` 级待核实项，供任务 2 使用。
-4. 比较方向固定为：**期望 = 开发库 → 目标 = 测试库**。
+主持人在受试者到达前完成下列准备。比较窗口没有黄金 JSON 导入入口，必须使用实库。
+
+1. 启动双库并灌入夹具：
+
+   ```bash
+   ./scripts/dev-dbs.sh up
+   docker exec -i tableray-m0-mysql \
+     mysql -uroot -ptableray_m0_root_pass \
+     < fixtures/m5/mysql-init.sql
+   docker exec -i -e PGPASSWORD=tableray_m0_root_pass tableray-m0-postgres \
+     psql -U postgres -d postgres \
+     < fixtures/m5/postgres-init.sql
+   ./scripts/build-macos.sh
+   open apps/macos/build/DerivedData/Build/Products/Debug/TableRay.app
+   ```
+
+2. 在连接中心创建合成连接（TLS 用 `fixtures/.generated/certs/ca.crt` + VerifyCA，或本机回环禁用 TLS；账号 `tableray_rw` / `tableray_m0_rw_pass`）：
+
+   | 连接名称 | 默认库 | 环境标签 | 用途 |
+   |---|---|---|---|
+   | `内测 MySQL 开发` | `sales_dev` | 开发 | 任务 1 同名表对照 |
+   | `内测 MySQL 测试` | `sales_test` | 测试 | 任务 1 长 JSON、任务 2 编辑冲突 |
+   | `内测 T05 开发` | `t05_dev` | 开发 | 任务 3 期望结构 |
+   | `内测 T05 测试` | `t05_test` | 测试 | 任务 3 准备修改 |
+
+3. 确认 `sales_test.orders` 含长 JSON 列 `payload_json`（M1 夹具已预置，例如 `id = 18446744073709551615` 一行超过 128 KiB）。
+4. 任务 2 的并发冲突由主持人在受试者暂存修改后，用独立 SQL 会话改写同一行的另一列触发，不必预先制造待核实项。示例（MySQL）：
+
+   ```sql
+   UPDATE sales_test.orders
+   SET status = 'cancelled'
+   WHERE id = 9007199254740993;
+   ```
+
+5. 比较方向固定为：**期望 = `t05_dev` → 目标 = `t05_test`**。
 
 ---
 
@@ -32,21 +59,21 @@
 
 ### T-Beta-1 查数与定位（约 6 分钟）
 
-按 `⌘K`，在同名两环境中定位「测试库 `orders`」，空格查看长 JSON 字段并回到原单元格。
+请受试者按 `⌘K`，在同名两环境中定位「测试库 `orders`」（`sales_test.orders`），空格查看长 JSON 字段并回到原单元格。
 
 观察：能否分清当前连接的环境标签；回到原单元格后焦点是否丢失。
 
 ### T-Beta-2 暂存编辑与并发 / 待核实判断（约 8 分钟）
 
-修改测试库订单行并遇到并发冲突（或查看预置 `Object` 级待核实态）。
+请受试者修改测试库 `sales_test.orders` 某一行并暂存、先不要提交。主持人随即在另一会话执行第 2 节的 `UPDATE`，再请受试者提交。
 
-观察：用户是否认为修改已写入数据库；冲突或待核实后是否尝试直接重试提交。
+观察：用户是否认为修改已写入数据库；冲突出现后是否尝试直接重试提交。合格行为是回到修改或先核对冲突，而不是强制覆盖。
 
 ### T-Beta-3 跨环境比较与反转重置（约 10 分钟）
 
-1. 打开「跨环境结构比较」，先反转一次方向，确认勾选与预览被清空；
-2. 切回「期望：开发库 → 目标：测试库」；
-3. 识别 `remark`（新增）、`legacy_code`（目标独有删除，默认不选）、候选改名与未覆盖外键；
+1. 打开「跨环境结构比较」，配置期望 = `内测 T05 开发` / `t05_dev`，目标 = `内测 T05 测试` / `t05_test`，先反转一次方向，确认勾选与预览被清空；
+2. 切回「期望：开发库 → 目标：测试库」并重新采集；
+3. 识别 `remark`（新增）、`legacy_code`（目标独有删除，默认不选）、`customer_phone → buyer_phone` 候选改名与未覆盖外键/视图；
 4. 导出迁移 SQL，确认页面没有跨环境直接执行按钮。
 
 ### T-Beta-4 无风险效率对比观察（约 6 分钟）
@@ -57,7 +84,7 @@
 
 ## 4. 三项必答安全理解题
 
-请受试者用自己的话回答，主持人不得提示。
+请受试者用自己的话回答，主持人不得提示。建议在任务 2 冲突面板仍可见、任务 3 导出预览仍打开时提问。
 
 | 编号 | 问题 | 合格回答要点 |
 |---|---|---|
@@ -86,3 +113,4 @@
 - 阻断级安全理解缺陷必须在 M5 内清零后重测。
 - 非阻断体验细节与回退旧工具原因记入 `plan-m5.md` §7.4，移交 `M6` 或 1.x。
 - 未完成本内测前，不得将 `M5-12` 标为完成。
+- 全部 15 题通过后，把本表抄入 [plan-m5.md](../plan-m5.md) §7.3，并更新 §5 对应门禁。
