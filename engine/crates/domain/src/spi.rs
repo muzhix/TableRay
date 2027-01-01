@@ -5,12 +5,13 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BrowsePageResult, BrowseSpec, CapabilityMatrix, ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES,
-    DatabaseEntry, Dialect, DriverDescriptor, EngineError, EphemeralCredential, ErrorCategory,
-    ExecutionPhase, ImportConflictStrategy, KnownEffect, MultiResultExecutionReport,
+    BrowsePageResult, BrowseSpec, CapabilityMatrix, CompareEndpointDisplay,
+    CompareEndpointIdentity, ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES, DatabaseEntry,
+    DatabaseSchemaSnapshot, Dialect, DriverDescriptor, EngineError, EphemeralCredential,
+    ErrorCategory, ExecutionPhase, ImportConflictStrategy, KnownEffect, MultiResultExecutionReport,
     ObjectIdentity, ObjectSummary, SafetyProfile, SchemaNamespaceEntry, SessionGeneration,
-    SessionPurpose, SqlStatementSpan, SshPolicy, TableEditCapability, TableKeyInfo,
-    TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedValue,
+    SessionPurpose, SnapshotScopeKind, SqlStatementSpan, SshPolicy, TableEditCapability,
+    TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedValue,
 };
 
 /// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
@@ -207,6 +208,26 @@ pub trait DriverSession: Send {
         &'a mut self,
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableSchemaSnapshot, EngineError>>;
+
+    /// Captures a whole-database, single-schema, or single-table `DatabaseSchemaSnapshot`
+    /// using bounded batch catalog queries with zero N+1 round-trips (`plan-m5.md §3.1.2`).
+    fn capture_database_schema_snapshot<'a>(
+        &'a mut self,
+        _endpoint: &'a CompareEndpointIdentity,
+        _display: &'a CompareEndpointDisplay,
+        _scope: &'a SnapshotScopeKind,
+    ) -> BoxFuture<'a, Result<DatabaseSchemaSnapshot, EngineError>> {
+        Box::pin(async {
+            Err(EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                "当前驱动会话未实现批量结构快照采集。",
+                "请使用支持跨环境结构比较的 MySQL 8.4 或 PostgreSQL 17 驱动。",
+            ))
+        })
+    }
 
     /// Executes a single approved whitelist DDL statement on an `Apply` session.
     /// Transport disconnect before explicit acknowledgement MUST return `ErrorCategory::UnknownCommit`.

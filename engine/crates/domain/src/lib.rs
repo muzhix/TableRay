@@ -4,6 +4,7 @@
 //! database drivers, filesystem I/O, or platform UI frameworks.
 
 pub(crate) mod capability;
+pub(crate) mod compare;
 pub(crate) mod connection;
 pub(crate) mod edit;
 pub(crate) mod error;
@@ -20,6 +21,21 @@ pub(crate) mod value;
 pub(crate) mod verification;
 
 pub use capability::{CapabilityMatrix, ConnectionTestFailureKind, ConnectionTestResult};
+pub use compare::{
+    CompareEndpointDisplay, CompareEndpointIdentity, CompareSide, DATABASE_SCHEMA_SNAPSHOT_V1,
+    DatabaseSchemaSnapshot, DialectNormalizer, DialectSqlEmitter, DiffCategory, DiffObjectKind,
+    DiffSignificance, EmittedMigrationSql, MigrationAllowedAction, MigrationBundleMode,
+    MigrationBundleReceipt, MigrationPlan, MigrationPlanRequest, MigrationRenderOptions,
+    MigrationStep, MigrationStepPhase, NormalizedColumnMeta, NormalizedColumnSpec,
+    NormalizedDefaultKind, NormalizedIndexKeyPart, NormalizedIndexMeta, NormalizedIndexSpec,
+    NormalizedTableMeta, NormalizedTableSpec, NormalizedTypeFamily, PlanBindingMode, PrecheckItem,
+    PrecheckSeverity, RenameCandidate, RenameDecision, SchemaCompareOptions, SchemaDiff,
+    SchemaDiffAction, SchemaDiffItem, SchemaPermissionGap, SnapshotScopeKind, UncoveredDiffEntry,
+    compare_endpoints_forbid_local_persistence, compute_database_schema_digest,
+    format_column_default_clause, is_numeric_or_bool_type, is_safely_single_quoted,
+    parse_dialect_major_minor, quote_mysql_ident, quote_pg_ident, quote_sql_string,
+    validate_compare_compatibility, validate_dialect_token,
+};
 pub use connection::{
     ConnectionProfile, EnvironmentTag, ProfileDraft, SanitizedProfileBundle,
     SanitizedProfileExport, SaveProfileResult, SemanticColorToken, SshPolicy,

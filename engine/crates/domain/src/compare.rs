@@ -1,0 +1,1050 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    CheckConstraintSpec, ColumnDefaultKind, ColumnSchemaSpec, ConnectionId, Dialect, EngineError,
+    EnvironmentTag, ErrorCategory, ExecutionPhase, ForeignKeySpec, IndexKind, IndexSchemaSpec,
+    IndexSortDirection, KnownEffect, SafetyProfile, SchemaRiskLevel, TableSchemaSnapshot,
+    TriggerSummary, UncoveredSchemaItem,
+};
+
+/// Current serialization format version for `DatabaseSchemaSnapshot`.
+pub const DATABASE_SCHEMA_SNAPSHOT_V1: u32 = 1;
+
+/// Capture scope for cross-environment schema comparison (`plan-m5.md §3.1.1`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SnapshotScopeKind {
+    /// MySQL: all base tables in the target database;
+    /// PostgreSQL: all non-system schemas in the target database.
+    WholeDatabase,
+    /// PostgreSQL: a single named schema (e.g. `"public"`, `"billing"`).
+    SingleSchema { schema_name: String },
+    /// Quick single-table entry point: captures only the target table initially;
+    /// users can expand to `WholeDatabase` / `SingleSchema` on demand.
+    SingleTable {
+        schema_name: Option<String>,
+        table_name: String,
+    },
+}
+
+/// Pure identity and version anchor for one side of a schema comparison (`ADR-0012`).
+/// Display-only metadata is intentionally excluded so renaming a connection or changing
+/// visual tags never invalidates a snapshot or alters its structural digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompareEndpointIdentity {
+    pub connection_id: ConnectionId,
+    pub config_revision: u64,
+    pub account_context: String,
+    pub dialect: Dialect,
+    pub dialect_version: String,
+    pub database: String,
+    pub schema: Option<String>,
+}
+
+/// Display and safety guardrail context for one comparison endpoint (`ADR-0012`).
+/// Used for UI presentation, export headers, and local SQLite persistence gating;
+/// never participates in `schema_digest` or offline byte-parity comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompareEndpointDisplay {
+    pub connection_name: String,
+    pub environment_tag: EnvironmentTag,
+    pub safety_profile: SafetyProfile,
+}
+
+/// Explicit permission gap discovered during catalog capture (`blueprint.md §4.2`).
+/// Strictly distinguishes "account lacks privilege to inspect" from "object absent".
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SchemaPermissionGap {
+    pub scope_label: String,
+    pub object_name: Option<String>,
+    pub reason: String,
+}
+
+/// Whole-database / schema-level strongly-typed schema snapshot (`plan-m5.md §3.1.1`).
+/// Serves as both the live comparison input and the offline golden fixture format.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseSchemaSnapshot {
+    pub schema_v: u32,
+    pub snapshot_id: String,
+    pub endpoint: CompareEndpointIdentity,
+    pub display: CompareEndpointDisplay,
+    pub scope: SnapshotScopeKind,
+    pub snapshot_revision: u64,
+    pub schema_digest: String,
+    pub captured_at: String,
+    /// Deterministically sorted by `(schema.unwrap_or(""), table_name)` ascending.
+    pub tables: Vec<TableSchemaSnapshot>,
+    /// Database- or schema-level uncovered objects (views, functions, extensions, etc.).
+    pub uncovered_items: Vec<UncoveredSchemaItem>,
+    /// Permission gaps encountered while querying system catalogs.
+    pub permission_gaps: Vec<SchemaPermissionGap>,
+}
+
+/// Normalized default representation stripped of dialect formatting noise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NormalizedDefaultKind {
+    None,
+    Null,
+    Literal(String),
+    Expression(String),
+}
+
+/// Normalized dialect-specific column attributes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NormalizedColumnMeta {
+    MySql {
+        /// `None` means inherited from the table default charset.
+        charset: Option<String>,
+        /// `None` means inherited from the table default collation.
+        collation: Option<String>,
+        auto_increment: bool,
+        on_update_expression: Option<String>,
+        generation_expression: Option<String>,
+        generation_kind: Option<String>,
+    },
+    Postgres {
+        collation: Option<String>,
+        identity: Option<String>,
+        generation_expression: Option<String>,
+        storage: Option<String>,
+    },
+}
+
+/// Coarse type family used for rename candidate compatibility checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NormalizedTypeFamily {
+    Integer,
+    Decimal,
+    Float,
+    Boolean,
+    String,
+    Binary,
+    DateTime,
+    Json,
+    Uuid,
+    EnumOrSet,
+    Other,
+}
+
+/// Deterministically normalized column specification produced by `DialectNormalizer`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NormalizedColumnSpec {
+    pub ordinal: u32,
+    pub name: String,
+    pub canonical_type: String,
+    pub raw_type: String,
+    pub type_family: NormalizedTypeFamily,
+    pub char_max_length: Option<u32>,
+    pub nullable: bool,
+    pub default_value: NormalizedDefaultKind,
+    pub is_primary_key: bool,
+    pub is_generated: bool,
+    pub comment: Option<String>,
+    pub dialect_meta: NormalizedColumnMeta,
+}
+
+/// Normalized index key part with default sort/nulls semantics collapsed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NormalizedIndexKeyPart {
+    pub ordinal: u32,
+    pub column_name: Option<String>,
+    pub expression: Option<String>,
+    pub direction: IndexSortDirection,
+    pub prefix_length: Option<u32>,
+    /// Canonicalized nulls ordering (`None` when matching the default for `direction`).
+    pub nulls_order: Option<String>,
+}
+
+/// Normalized dialect-specific index attributes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NormalizedIndexMeta {
+    MySql {
+        is_visible: bool,
+    },
+    Postgres {
+        is_valid: bool,
+        partial_predicate: Option<String>,
+        tablespace: Option<String>,
+    },
+}
+
+/// Deterministically normalized index specification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NormalizedIndexSpec {
+    pub name: String,
+    pub kind: IndexKind,
+    pub method: String,
+    pub key_parts: Vec<NormalizedIndexKeyPart>,
+    pub include_columns: Vec<String>,
+    pub comment: Option<String>,
+    pub dialect_meta: NormalizedIndexMeta,
+    /// False for FULLTEXT, SPATIAL, expression indexes, or partial indexes (surfaced as uncovered).
+    pub is_supported_for_migration: bool,
+    pub unsupported_reason: Option<String>,
+}
+
+/// Normalized dialect-specific table attributes (runtime counters stripped).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NormalizedTableMeta {
+    MySql {
+        engine: Option<String>,
+        charset: Option<String>,
+        collation: Option<String>,
+        row_format: Option<String>,
+        is_partitioned: bool,
+    },
+    Postgres {
+        tablespace: Option<String>,
+        relkind: String,
+        has_rls: bool,
+        is_partitioned: bool,
+    },
+}
+
+/// Deterministically normalized table specification produced by `DialectNormalizer`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NormalizedTableSpec {
+    pub schema: Option<String>,
+    pub table_name: String,
+    pub comment: Option<String>,
+    pub columns: Vec<NormalizedColumnSpec>,
+    pub indexes: Vec<NormalizedIndexSpec>,
+    pub primary_key_columns: Vec<String>,
+    pub foreign_keys: Vec<ForeignKeySpec>,
+    pub check_constraints: Vec<CheckConstraintSpec>,
+    pub triggers: Vec<TriggerSummary>,
+    pub table_meta: NormalizedTableMeta,
+    pub uncovered_items: Vec<UncoveredSchemaItem>,
+}
+
+/// Side of a comparison where an uncovered object originated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum CompareSide {
+    Desired,
+    Target,
+    Both,
+}
+
+/// High-level bucket for a schema difference item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DiffCategory {
+    Addition,
+    Modification,
+    Deletion,
+}
+
+/// Distinguishes structural differences from comment/collation metadata-only differences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DiffSignificance {
+    Structural,
+    MetadataOnly,
+}
+
+/// Granular schema object type affected by a diff item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DiffObjectKind {
+    Table,
+    Column,
+    Index,
+    TableMeta,
+}
+
+/// Strongly-typed action payload carried by a `SchemaDiffItem`.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SchemaDiffAction {
+    CreateTable {
+        desired_table: TableSchemaSnapshot,
+    },
+    DropTable {
+        target_table: TableSchemaSnapshot,
+    },
+    AlterTableMeta {
+        desired_comment: Option<String>,
+        target_comment: Option<String>,
+        comment_changed: bool,
+        desired_engine: Option<String>,
+        target_engine: Option<String>,
+        engine_changed: bool,
+        desired_charset: Option<String>,
+        target_charset: Option<String>,
+        charset_changed: bool,
+        desired_collation: Option<String>,
+        target_collation: Option<String>,
+        collation_changed: bool,
+    },
+    AddColumn {
+        desired_column: ColumnSchemaSpec,
+        desired_normalized: NormalizedColumnSpec,
+    },
+    DropColumn {
+        target_column: ColumnSchemaSpec,
+        target_normalized: NormalizedColumnSpec,
+    },
+    AlterColumn {
+        desired_column: ColumnSchemaSpec,
+        target_column: ColumnSchemaSpec,
+        desired_normalized: NormalizedColumnSpec,
+        target_normalized: NormalizedColumnSpec,
+        type_changed: bool,
+        nullable_changed: bool,
+        default_changed: bool,
+        comment_changed: bool,
+        charset_or_collation_changed: bool,
+        extra_changed: bool,
+    },
+    RenameColumn {
+        old_name: String,
+        new_name: String,
+        desired_column: ColumnSchemaSpec,
+        target_column: ColumnSchemaSpec,
+        desired_normalized: NormalizedColumnSpec,
+        target_normalized: NormalizedColumnSpec,
+        also_alters_definition: bool,
+        type_changed: bool,
+        nullable_changed: bool,
+        default_changed: bool,
+        comment_changed: bool,
+        charset_or_collation_changed: bool,
+        extra_changed: bool,
+    },
+    AddIndex {
+        desired_index: IndexSchemaSpec,
+        desired_normalized: NormalizedIndexSpec,
+    },
+    DropIndex {
+        target_index: IndexSchemaSpec,
+        target_normalized: NormalizedIndexSpec,
+    },
+    ModifyIndex {
+        desired_index: IndexSchemaSpec,
+        target_index: IndexSchemaSpec,
+        desired_normalized: NormalizedIndexSpec,
+        target_normalized: NormalizedIndexSpec,
+    },
+}
+
+/// Deterministic difference item with stable non-random ID (`plan-m5.md §3.3.1`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaDiffItem {
+    pub diff_item_id: String,
+    pub table_key: String,
+    pub schema_name: Option<String>,
+    pub table_name: String,
+    pub object_name: String,
+    pub object_kind: DiffObjectKind,
+    pub category: DiffCategory,
+    pub significance: DiffSignificance,
+    pub risk_level: SchemaRiskLevel,
+    pub default_selected: bool,
+    pub summary: String,
+    pub desired_summary: Option<String>,
+    pub target_summary: Option<String>,
+    pub risk_reason: Option<String>,
+    pub affected_by_rename_candidate_id: Option<String>,
+    pub action: SchemaDiffAction,
+}
+
+/// Mandatory three-state user adjudication for a `RenameCandidate`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RenameDecision {
+    Unresolved,
+    RenameColumn,
+    SeparateDropAndAdd,
+}
+
+/// Matched dropped+added column pair requiring explicit user adjudication (`blueprint.md §7.2`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameCandidate {
+    pub candidate_id: String,
+    pub table_key: String,
+    pub schema_name: Option<String>,
+    pub table_name: String,
+    pub old_column_name: String,
+    pub new_column_name: String,
+    pub old_column_summary: String,
+    pub new_column_summary: String,
+    pub dropped_column: ColumnSchemaSpec,
+    pub added_column: ColumnSchemaSpec,
+    pub dropped_normalized: NormalizedColumnSpec,
+    pub added_normalized: NormalizedColumnSpec,
+    pub compatibility_score: u32,
+    pub also_alters_definition: bool,
+    pub risk_level: SchemaRiskLevel,
+    pub affected_index_names: Vec<String>,
+}
+
+/// Single uncovered object or unsupported edge-case difference surfaced explicitly.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct UncoveredDiffEntry {
+    pub source_side: CompareSide,
+    pub table_key: Option<String>,
+    pub category: String,
+    pub name: String,
+    pub reason: String,
+}
+
+/// Options governing comparison evaluation.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaCompareOptions {
+    pub filter_metadata_only: bool,
+}
+
+/// Complete deterministic structural diff between two same-dialect same-major.minor snapshots.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SchemaDiff {
+    pub desired_endpoint: CompareEndpointIdentity,
+    pub target_endpoint: CompareEndpointIdentity,
+    pub desired_display: CompareEndpointDisplay,
+    pub target_display: CompareEndpointDisplay,
+    pub desired_snapshot_id: String,
+    pub target_snapshot_id: String,
+    pub desired_snapshot_revision: u64,
+    pub target_snapshot_revision: u64,
+    pub desired_schema_digest: String,
+    pub target_schema_digest: String,
+    pub scope: SnapshotScopeKind,
+    pub additions: Vec<SchemaDiffItem>,
+    pub modifications: Vec<SchemaDiffItem>,
+    pub deletions: Vec<SchemaDiffItem>,
+    pub rename_candidates: Vec<RenameCandidate>,
+    pub unsupported_or_uncovered: Vec<UncoveredDiffEntry>,
+    pub permission_gaps: Vec<SchemaPermissionGap>,
+}
+
+impl SchemaDiff {
+    /// Returns all regular diff items across additions, modifications, and deletions.
+    pub fn all_items(&self) -> impl Iterator<Item = &SchemaDiffItem> {
+        self.additions
+            .iter()
+            .chain(self.modifications.iter())
+            .chain(self.deletions.iter())
+    }
+}
+
+/// Binding mode distinguishing online profile verification vs offline golden snapshot parity (`ADR-0012`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlanBindingMode {
+    OnlineProfiles,
+    OfflineSnapshots,
+}
+
+/// 1.0 cross-environment migration plan action boundary (`PlanOnly`, no direct cross-env apply).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MigrationAllowedAction {
+    ExportOnly,
+}
+
+/// Nine-phase deterministic dependency ordering for migration DDL (`plan-m5.md §3.4.1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MigrationStepPhase {
+    CreateTable = 1,
+    DropIndex = 2,
+    RenameColumn = 3,
+    AddColumn = 4,
+    AlterColumn = 5,
+    AlterTableMeta = 6,
+    AddIndex = 7,
+    DropColumn = 8,
+    DropTable = 9,
+}
+
+/// Single deterministic migration DDL statement step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationStep {
+    pub step_index: u32,
+    pub phase: MigrationStepPhase,
+    pub diff_item_id: String,
+    pub table_key: String,
+    pub object_name: String,
+    pub summary: String,
+    pub sql: String,
+    pub risk_level: SchemaRiskLevel,
+    pub requires_non_tx: bool,
+    pub risk_reason: Option<String>,
+}
+
+/// Severity classification for a read-only precheck query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PrecheckSeverity {
+    Info,
+    Warning,
+    Critical,
+}
+
+/// Read-only precheck SQL query emitted alongside a `MigrationPlan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrecheckItem {
+    pub id: String,
+    pub title: String,
+    pub target_table: String,
+    pub severity: PrecheckSeverity,
+    pub sql: String,
+    pub expected_condition: String,
+}
+
+/// Export format mode for `export_migration_bundle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MigrationBundleMode {
+    SingleSqlFile,
+    DirectoryBundle,
+}
+
+/// Rendering options for deterministic vs timestamped audit SQL output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationRenderOptions {
+    pub include_timestamp: bool,
+}
+
+/// User selection & adjudication parameters to freeze an immutable `MigrationPlan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationPlanRequest {
+    pub binding_mode: PlanBindingMode,
+    pub selected_item_ids: Vec<String>,
+    pub rename_decisions: BTreeMap<String, RenameDecision>,
+    pub filter_metadata_only: bool,
+    pub pg_index_concurrently: bool,
+}
+
+/// Immutable `PlanOnly` cross-environment migration deliverable (`blueprint.md §7.1`, `ADR-0012`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationPlan {
+    pub plan_id: String,
+    pub allowed_action: MigrationAllowedAction,
+    pub binding_mode: PlanBindingMode,
+    pub dialect: Dialect,
+    pub desired_endpoint: CompareEndpointIdentity,
+    pub target_endpoint: CompareEndpointIdentity,
+    pub desired_display: CompareEndpointDisplay,
+    pub target_display: CompareEndpointDisplay,
+    pub desired_snapshot_id: String,
+    pub target_snapshot_id: String,
+    pub desired_snapshot_revision: u64,
+    pub target_snapshot_revision: u64,
+    pub overall_risk: SchemaRiskLevel,
+    pub transaction_notice: String,
+    pub steps: Vec<MigrationStep>,
+    pub prechecks: Vec<PrecheckItem>,
+    pub unselected_items: Vec<String>,
+    pub unresolved_renames: Vec<String>,
+    pub uncovered_items: Vec<UncoveredDiffEntry>,
+    pub permission_gaps: Vec<SchemaPermissionGap>,
+    pub rendered_sql: String,
+    pub rendered_sql_deterministic: String,
+    pub created_at: String,
+    pub persisted_to_local_store: bool,
+}
+
+/// Atomic filesystem receipt returned after exporting a migration SQL file or directory bundle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationBundleReceipt {
+    pub plan_id: String,
+    pub bundle_mode: MigrationBundleMode,
+    pub output_path: String,
+    pub written_files: Vec<String>,
+    pub total_bytes: u64,
+}
+
+/// Single SQL statement emitted by a `DialectSqlEmitter` for one `SchemaDiffItem`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmittedMigrationSql {
+    pub sql: String,
+    pub summary: String,
+    pub requires_non_tx: bool,
+    pub risk_reason_extra: Option<String>,
+}
+
+/// Pure synchronous SPI for dialect-specific schema normalization (`ADR-0012`).
+/// Implemented by `tableray-mysql` and `tableray-postgres`; injected into `tableray-runtime`.
+pub trait DialectNormalizer: Send + Sync {
+    fn dialect(&self) -> Dialect;
+
+    /// Normalizes a raw `TableSchemaSnapshot` into a deterministic comparable representation.
+    fn normalize_table(&self, snapshot: &TableSchemaSnapshot) -> NormalizedTableSpec;
+
+    /// Returns true if a dropped and added column within the same table are type-compatible
+    /// candidates for a `RenameCandidate`.
+    fn are_columns_rename_compatible(
+        &self,
+        dropped: &NormalizedColumnSpec,
+        added: &NormalizedColumnSpec,
+    ) -> bool;
+
+    /// Deterministic compatibility score (higher is stronger match; 0 means incompatible).
+    fn column_rename_compatibility_score(
+        &self,
+        dropped: &NormalizedColumnSpec,
+        added: &NormalizedColumnSpec,
+    ) -> u32 {
+        if !self.are_columns_rename_compatible(dropped, added) {
+            return 0;
+        }
+        let mut score: u32 = 10;
+        if dropped.canonical_type == added.canonical_type {
+            score += 50;
+        } else if dropped.type_family == added.type_family {
+            score += 25;
+        }
+        if dropped.nullable == added.nullable {
+            score += 15;
+        }
+        if dropped.comment.is_some() && dropped.comment == added.comment {
+            score += 10;
+        }
+        let ordinal_delta = dropped.ordinal.abs_diff(added.ordinal);
+        score += 10u32.saturating_sub(ordinal_delta.min(10));
+        score
+    }
+}
+
+/// Pure synchronous SPI for dialect-specific migration DDL and precheck SQL emission (`ADR-0012`).
+pub trait DialectSqlEmitter: Send + Sync {
+    fn dialect(&self) -> Dialect;
+
+    /// Emits one or more deterministic DDL statements for a single diff item.
+    /// `target_schema_override` provides the target schema name for PostgreSQL cross-schema comparisons.
+    fn emit_step_sql(
+        &self,
+        target_endpoint: &CompareEndpointIdentity,
+        target_schema_override: Option<&str>,
+        item: &SchemaDiffItem,
+        pg_index_concurrently: bool,
+    ) -> Result<Vec<EmittedMigrationSql>, EngineError>;
+
+    /// Emits read-only precheck SQL queries relevant to a single selected diff item.
+    fn emit_prechecks(
+        &self,
+        target_endpoint: &CompareEndpointIdentity,
+        target_schema_override: Option<&str>,
+        item: &SchemaDiffItem,
+    ) -> Vec<PrecheckItem>;
+
+    /// Returns a clear human-readable DDL transaction semantics notice for the dialect.
+    fn transaction_notice(&self, has_non_tx_steps: bool) -> String;
+}
+
+// ============================================================================
+// Shared dialect SQL primitives & deterministic helpers (T04 & T05 shared)
+// ============================================================================
+
+/// Quotes a MySQL identifier using backticks (escaping embedded backticks).
+#[must_use]
+pub fn quote_mysql_ident(ident: &str) -> String {
+    format!("`{}`", ident.replace('`', "``"))
+}
+
+/// Quotes a PostgreSQL identifier using double quotes (escaping embedded double quotes).
+#[must_use]
+pub fn quote_pg_ident(ident: &str) -> String {
+    format!("\"{}\"", ident.replace('"', "\"\""))
+}
+
+/// Quotes a SQL string literal using single quotes (escaping embedded single quotes).
+#[must_use]
+pub fn quote_sql_string(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Validates a dialect token (engine, charset, collation, row_format, index method).
+pub fn validate_dialect_token(value: &str, field: &str) -> Result<String, EngineError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    {
+        return Err(EngineError::new(
+            ErrorCategory::Syntax,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!("无效的 {field} 参数值：`{value}`。"),
+            "仅允许使用字母、数字与下划线组成的合法方言关键字。",
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Returns true if the SQL data type represents a numeric or boolean column.
+#[must_use]
+pub fn is_numeric_or_bool_type(data_type: &str) -> bool {
+    let base = data_type
+        .trim()
+        .split(|c: char| c.is_whitespace() || c == '(')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "tinyint"
+            | "smallint"
+            | "mediumint"
+            | "int"
+            | "integer"
+            | "bigint"
+            | "int2"
+            | "int4"
+            | "int8"
+            | "decimal"
+            | "dec"
+            | "numeric"
+            | "fixed"
+            | "float"
+            | "float4"
+            | "float8"
+            | "double"
+            | "real"
+            | "serial"
+            | "smallserial"
+            | "bigserial"
+            | "bit"
+            | "year"
+            | "money"
+            | "bool"
+            | "boolean"
+    )
+}
+
+/// Checks if a string is already safely single-quoted with doubled internal quotes.
+#[must_use]
+pub fn is_safely_single_quoted(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() < 2 || bytes[0] != b'\'' || bytes[bytes.len() - 1] != b'\'' {
+        return false;
+    }
+    let inner = &bytes[1..bytes.len() - 1];
+    let mut i = 0;
+    while i < inner.len() {
+        if inner[i] == b'\'' {
+            if i + 1 < inner.len() && inner[i + 1] == b'\'' {
+                i += 2;
+                continue;
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Formats a column `DEFAULT ...` SQL clause using dialect-aware quoting rules.
+#[must_use]
+pub fn format_column_default_clause(
+    dialect: Dialect,
+    data_type: &str,
+    def: &ColumnDefaultKind,
+) -> String {
+    match def {
+        ColumnDefaultKind::None => String::new(),
+        ColumnDefaultKind::Null => " DEFAULT NULL".to_owned(),
+        ColumnDefaultKind::Literal(val) => {
+            let trimmed = val.trim();
+            let already_quoted = is_safely_single_quoted(trimmed);
+            let unquoted_numeric_or_bool = is_numeric_or_bool_type(data_type)
+                && (trimmed.eq_ignore_ascii_case("true")
+                    || trimmed.eq_ignore_ascii_case("false")
+                    || trimmed.parse::<f64>().is_ok());
+            if already_quoted || unquoted_numeric_or_bool {
+                format!(" DEFAULT {trimmed}")
+            } else {
+                format!(" DEFAULT {}", quote_sql_string(val))
+            }
+        }
+        ColumnDefaultKind::Expression(expr) => {
+            let trimmed = expr.trim();
+            match dialect {
+                Dialect::MySql84 => {
+                    let upper = trimmed.to_ascii_uppercase();
+                    if upper == "CURRENT_TIMESTAMP"
+                        || upper.starts_with("CURRENT_TIMESTAMP(")
+                        || (trimmed.starts_with('(') && trimmed.ends_with(')'))
+                    {
+                        format!(" DEFAULT {trimmed}")
+                    } else {
+                        format!(" DEFAULT ({trimmed})")
+                    }
+                }
+                Dialect::Postgres17 => format!(" DEFAULT {trimmed}"),
+            }
+        }
+    }
+}
+
+/// Parses `(major, minor)` version numbers from a server version string.
+///
+/// Examples:
+/// - MySQL `"8.4.4"` / `"8.4.4-commercial"` -> `Some((8, 4))`
+/// - PostgreSQL `"17.2"` / `"PostgreSQL 17.2 (Debian 17.2-1.pgdg120+1)"` -> `Some((17, 2))`
+///   (For PostgreSQL 10+, major is the first number and minor is treated as `0` for major-version gating,
+///   because PG 17.0..17.99 are all patch releases of major version 17!)
+#[must_use]
+pub fn parse_dialect_major_minor(dialect: Dialect, raw_version: &str) -> Option<(u32, u32)> {
+    let token = raw_version
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .find(|part| !part.is_empty() && part.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+    let mut parts = token.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    match dialect {
+        Dialect::MySql84 => Some((major, minor)),
+        // PostgreSQL 10+ uses `<major>.<patch>` (e.g. 17.2, 17.4 are patch releases of PG 17).
+        Dialect::Postgres17 => Some((major, 0)),
+    }
+}
+
+/// Hard entry-point gate enforcing same-dialect and same-major.minor comparison (`blueprint.md §7.2`).
+/// Only MySQL `8.4.x <-> 8.4.x` and PostgreSQL `17.x <-> 17.x` are permitted in 1.0.
+pub fn validate_compare_compatibility(
+    desired: &CompareEndpointIdentity,
+    target: &CompareEndpointIdentity,
+) -> Result<(), EngineError> {
+    if desired.dialect != target.dialect {
+        return Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "1.0 结构比较仅支持同方言同主次版本（MySQL 8.4.x ↔ 8.4.x 或 PostgreSQL 17.x ↔ 17.x），不支持跨异构引擎比较（源端：{:?}，目标端：{:?}）。",
+                desired.dialect, target.dialect
+            ),
+            "请选择同方言、同主次版本的两个环境进行比较。",
+        ));
+    }
+
+    let expected_family = match desired.dialect {
+        Dialect::MySql84 => (8, 4),
+        Dialect::Postgres17 => (17, 0),
+    };
+
+    let desired_ver = parse_dialect_major_minor(desired.dialect, &desired.dialect_version);
+    let target_ver = parse_dialect_major_minor(target.dialect, &target.dialect_version);
+
+    match (desired_ver, target_ver) {
+        (Some(dv), Some(tv)) if dv == expected_family && tv == expected_family => Ok(()),
+        _ => Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "1.0 结构比较仅支持同主次版本（MySQL 8.4.x ↔ 8.4.x 或 PostgreSQL 17.x ↔ 17.x），当前版本不兼容（源端：{}，目标端：{}）。",
+                desired.dialect_version, target.dialect_version
+            ),
+            "请确认两端实例均为 MySQL 8.4.x 或均为 PostgreSQL 17.x 后再比较。",
+        )),
+    }
+}
+
+/// Computes a deterministic 32-hex-character structural digest for a `DatabaseSchemaSnapshot`.
+/// Intentionally ignores display fields, `captured_at`, and runtime counters (`ADR-0012`).
+#[must_use]
+pub fn compute_database_schema_digest(
+    endpoint: &CompareEndpointIdentity,
+    tables: &[TableSchemaSnapshot],
+    uncovered_items: &[UncoveredSchemaItem],
+    permission_gaps: &[SchemaPermissionGap],
+) -> String {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            h1 ^= u64::from(b);
+            h1 = h1.wrapping_mul(0x0100_0000_01b3);
+            h2 = h2.wrapping_mul(0x0100_0000_01b3);
+            h2 ^= u64::from(b).wrapping_add(0x9e);
+        }
+        h1 ^= 0xff;
+        h2 ^= 0x55;
+    };
+
+    feed(match endpoint.dialect {
+        Dialect::MySql84 => b"MYSQL84",
+        Dialect::Postgres17 => b"PG17",
+    });
+    feed(endpoint.database.as_bytes());
+    if let Some(schema) = &endpoint.schema {
+        feed(schema.as_bytes());
+    }
+
+    let mut table_keys: Vec<(&str, &str, &str)> = tables
+        .iter()
+        .map(|t| {
+            (
+                t.identity.schema.as_deref().unwrap_or(""),
+                t.identity.object_name.as_str(),
+                t.schema_digest.as_str(),
+            )
+        })
+        .collect();
+    table_keys.sort_unstable();
+    for (schema, name, digest) in table_keys {
+        feed(b"TBL");
+        feed(schema.as_bytes());
+        feed(name.as_bytes());
+        feed(digest.as_bytes());
+    }
+
+    let mut uncovered_sorted: Vec<(&str, &str, &str)> = uncovered_items
+        .iter()
+        .map(|u| (u.category.as_str(), u.name.as_str(), u.reason.as_str()))
+        .collect();
+    uncovered_sorted.sort_unstable();
+    for (cat, name, reason) in uncovered_sorted {
+        feed(b"UNC");
+        feed(cat.as_bytes());
+        feed(name.as_bytes());
+        feed(reason.as_bytes());
+    }
+
+    let mut gaps_sorted: Vec<(&str, &str, &str)> = permission_gaps
+        .iter()
+        .map(|g| {
+            (
+                g.scope_label.as_str(),
+                g.object_name.as_deref().unwrap_or(""),
+                g.reason.as_str(),
+            )
+        })
+        .collect();
+    gaps_sorted.sort_unstable();
+    for (scope, obj, reason) in gaps_sorted {
+        feed(b"GAP");
+        feed(scope.as_bytes());
+        feed(obj.as_bytes());
+        feed(reason.as_bytes());
+    }
+
+    format!("{h1:016x}{h2:016x}")
+}
+
+/// Returns true if either comparison endpoint carries a `Protected` or `ReadOnlyGuard` profile,
+/// in which case snapshots and migration plans MUST NOT be persisted to local SQLite (`plan-m5.md §3.4.3`).
+#[must_use]
+pub fn compare_endpoints_forbid_local_persistence(
+    desired_display: &CompareEndpointDisplay,
+    target_display: &CompareEndpointDisplay,
+) -> bool {
+    desired_display.safety_profile != SafetyProfile::Standard
+        || target_display.safety_profile != SafetyProfile::Standard
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_endpoint(dialect: Dialect, version: &str) -> CompareEndpointIdentity {
+        CompareEndpointIdentity {
+            connection_id: ConnectionId("conn_test".to_owned()),
+            config_revision: 1,
+            account_context: "dev".to_owned(),
+            dialect,
+            dialect_version: version.to_owned(),
+            database: "app_db".to_owned(),
+            schema: if dialect == Dialect::Postgres17 {
+                Some("public".to_owned())
+            } else {
+                None
+            },
+        }
+    }
+
+    #[test]
+    fn validates_same_dialect_and_major_minor_versions() {
+        let mysql_a = sample_endpoint(Dialect::MySql84, "8.4.4");
+        let mysql_b = sample_endpoint(Dialect::MySql84, "8.4.6-commercial");
+        assert!(validate_compare_compatibility(&mysql_a, &mysql_b).is_ok());
+
+        let mysql_old = sample_endpoint(Dialect::MySql84, "8.0.39");
+        assert!(validate_compare_compatibility(&mysql_a, &mysql_old).is_err());
+
+        let pg_a = sample_endpoint(Dialect::Postgres17, "PostgreSQL 17.2 (Debian 17.2)");
+        let pg_b = sample_endpoint(Dialect::Postgres17, "17.4");
+        assert!(validate_compare_compatibility(&pg_a, &pg_b).is_ok());
+
+        let pg_old = sample_endpoint(Dialect::Postgres17, "16.4");
+        assert!(validate_compare_compatibility(&pg_a, &pg_old).is_err());
+
+        assert!(validate_compare_compatibility(&mysql_a, &pg_a).is_err());
+    }
+
+    #[test]
+    fn database_schema_digest_is_deterministic_and_ignores_display() {
+        let ep = sample_endpoint(Dialect::MySql84, "8.4.4");
+        let d1 = compute_database_schema_digest(&ep, &[], &[], &[]);
+        let d2 = compute_database_schema_digest(&ep, &[], &[], &[]);
+        assert_eq!(d1, d2);
+        assert_eq!(d1.len(), 32);
+
+        let gaps = vec![SchemaPermissionGap {
+            scope_label: "information_schema.TRIGGERS".to_owned(),
+            object_name: None,
+            reason: "denied".to_owned(),
+        }];
+        let d3 = compute_database_schema_digest(&ep, &[], &[], &gaps);
+        assert_ne!(d1, d3);
+    }
+
+    #[test]
+    fn persistence_gate_blocks_protected_and_readonly_endpoints() {
+        let std_disp = CompareEndpointDisplay {
+            connection_name: "dev".to_owned(),
+            environment_tag: EnvironmentTag::dev(),
+            safety_profile: SafetyProfile::Standard,
+        };
+        let prot_disp = CompareEndpointDisplay {
+            connection_name: "prod".to_owned(),
+            environment_tag: EnvironmentTag::prod(),
+            safety_profile: SafetyProfile::Protected,
+        };
+        let ro_disp = CompareEndpointDisplay {
+            connection_name: "ro".to_owned(),
+            environment_tag: EnvironmentTag::prod(),
+            safety_profile: SafetyProfile::ReadOnlyGuard,
+        };
+        assert!(!compare_endpoints_forbid_local_persistence(
+            &std_disp, &std_disp
+        ));
+        assert!(compare_endpoints_forbid_local_persistence(
+            &std_disp, &prot_disp
+        ));
+        assert!(compare_endpoints_forbid_local_persistence(
+            &ro_disp, &std_disp
+        ));
+    }
+
+    #[test]
+    fn shared_sql_primitives_quote_and_format_defaults_safely() {
+        assert_eq!(quote_mysql_ident("ord`ers"), "`ord``ers`");
+        assert_eq!(quote_pg_ident("ord\"ers"), "\"ord\"\"ers\"");
+        assert_eq!(quote_sql_string("it's ok"), "'it''s ok'");
+        assert_eq!(
+            format_column_default_clause(
+                Dialect::MySql84,
+                "varchar(64)",
+                &ColumnDefaultKind::Literal("hello".to_owned())
+            ),
+            " DEFAULT 'hello'"
+        );
+        assert_eq!(
+            format_column_default_clause(
+                Dialect::MySql84,
+                "bigint",
+                &ColumnDefaultKind::Literal("0".to_owned())
+            ),
+            " DEFAULT 0"
+        );
+        assert_eq!(
+            format_column_default_clause(
+                Dialect::MySql84,
+                "datetime",
+                &ColumnDefaultKind::Expression("CURRENT_TIMESTAMP".to_owned())
+            ),
+            " DEFAULT CURRENT_TIMESTAMP"
+        );
+    }
+}
