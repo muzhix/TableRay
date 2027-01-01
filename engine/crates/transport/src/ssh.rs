@@ -25,10 +25,13 @@ mod unix_pgid {
     const SIGTERM: i32 = 15;
     const SIGKILL: i32 = 9;
 
+    const LOCK_EX: i32 = 2;
+
     unsafe extern "C" {
         fn setsid() -> i32;
         fn kill(pid: i32, sig: i32) -> i32;
         fn mkfifo(path: *const i8, mode: u32) -> i32;
+        fn flock(fd: i32, operation: i32) -> i32;
     }
 
     pub(super) fn create_session() -> std::io::Result<()> {
@@ -89,6 +92,44 @@ mod unix_pgid {
             .write(true)
             .custom_flags(O_NONBLOCK)
             .open(path)
+    }
+
+    fn flock_exclusive(file: &std::fs::File) -> std::io::Result<()> {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: `fd` is a valid open descriptor owned by `file`; `LOCK_EX` is a documented flock op.
+        let rc = unsafe { flock(file.as_raw_fd(), LOCK_EX) };
+        if rc == -1 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Write a `0700` helper and wait until no process still holds a write fd to it.
+    ///
+    /// Linux returns `ETXTBSY` if any process has the inode open for write. In a multithreaded
+    /// runtime, another thread's `fork` can inherit this process's write fd until that child
+    /// `exec`s (`O_CLOEXEC`). BSD `flock` is held on the open file description, so locking
+    /// before close and then locking a read-only reopen waits for those inherited writers.
+    pub(super) fn write_private_executable(path: &Path, contents: &str) -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o700)
+            .open(path)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        flock_exclusive(&file)?;
+        drop(file);
+
+        let file = std::fs::File::open(path)?;
+        flock_exclusive(&file)?;
+        Ok(())
     }
 }
 
@@ -232,7 +273,11 @@ impl AskpassBundle {
         let script_path = dir.join("askpass.sh");
         // Check `-p` first so a second prompt (e.g. 2FA / wrong password) fails fast instead of hanging.
         let script = "#!/bin/sh\n[ -p \"$TABLERAY_ASKPASS_FIFO\" ] || exit 1\nexec /bin/cat \"$TABLERAY_ASKPASS_FIFO\"\n";
-        std::fs::write(&script_path, script).map_err(|err| {
+        #[cfg(unix)]
+        let write_result = unix_pgid::write_private_executable(&script_path, script);
+        #[cfg(not(unix))]
+        let write_result = std::fs::write(&script_path, script);
+        write_result.map_err(|err| {
             let _ = std::fs::remove_dir_all(&dir);
             EngineError::new(
                 ErrorCategory::Internal,
@@ -243,11 +288,6 @@ impl AskpassBundle {
                 "Check temporary directory permissions and retry.",
             )
         })?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700));
-        }
 
         let writer_fifo = fifo_path.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -985,6 +1025,40 @@ mod tests {
         // Drop removes FIFO, helper script, and the 0700 temp directory.
         drop(bundle);
         assert!(!dir.exists(), "askpass temp dir must be cleaned up on drop");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn freshly_written_askpass_helper_execs_under_concurrent_process_spawns() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut spawners = Vec::new();
+        for _ in 0..4 {
+            let stop = Arc::clone(&stop);
+            spawners.push(std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = Command::new("/bin/true").status();
+                }
+            }));
+        }
+
+        let dir = std::env::temp_dir().join(format!("tableray-askpass-exec-{}", Ulid::new()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let script_path = dir.join("askpass.sh");
+        let script = "#!/bin/sh\nexit 0\n";
+        for _ in 0..80 {
+            unix_pgid::write_private_executable(&script_path, script)
+                .expect("write sealed askpass helper");
+            let status = Command::new(&script_path)
+                .status()
+                .expect("exec sealed askpass helper while other threads spawn");
+            assert!(status.success());
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        for handle in spawners {
+            handle.join().expect("join spawn thread");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

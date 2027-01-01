@@ -312,7 +312,9 @@ extension ImportWizardSheet {
     }
 
     /// Minimal RFC 4180 single-line parser so quoted headers containing delimiters stay intact.
-    static func parseCsvLineRespectingQuotes(_ line: String, delimiter: Character) -> [String] {
+    /// Pure string parsing; kept `nonisolated` so unit tests and background precheck can call it
+    /// without hopping to the MainActor that SwiftUI isolates `View` types onto.
+    nonisolated static func parseCsvLineRespectingQuotes(_ line: String, delimiter: Character) -> [String] {
         var cells: [String] = []
         var current = ""
         var inQuotes = false

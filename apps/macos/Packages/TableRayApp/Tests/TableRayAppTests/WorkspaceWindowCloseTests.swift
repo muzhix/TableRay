@@ -62,6 +62,7 @@ struct WorkspaceWindowCloseTests {
         updatedAt: "2026-12-30T00:00:00Z"
     )
 
+    @MainActor
     private static func makeTestWindow(delegate: any NSWindowDelegate) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
