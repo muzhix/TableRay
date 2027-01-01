@@ -1,5 +1,6 @@
 pub(crate) mod apply;
 pub(crate) mod compare;
+pub(crate) mod migration;
 pub(crate) mod plan;
 
 #[cfg(test)]

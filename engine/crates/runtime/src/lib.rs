@@ -13,6 +13,7 @@ pub(crate) mod synthetic_stream;
 pub(crate) mod task;
 pub(crate) mod transfer;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,16 +21,21 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use tableray_domain::{
-    AttentionSummary, BatchLimits, BrowsePageResult, BrowseSpec, CapabilityMatrix, ConnectionId,
-    ConnectionProfile, ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver,
-    DatabaseEntry, DdlApplyOutcome, Dialect, DriverDescriptor, EditDraftSubmission, EngineError,
-    EphemeralCredential, ErrorCategory, ExecScope, ExecutionPhase, ExecutionReceiptRecord,
-    ExportFormat, ExportOutcome, ExportPreviewSample, ExportSpec, KnownEffect,
-    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowApplyOutcome, RowChangePlan,
-    RowIdentity, RunEvent, SchemaNamespaceEntry, SessionConnectRequest, SingleTableDdlPlan,
-    TableEditCapability, TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot, TaskJobRecord,
-    TransactionState, TypedBatch, TypedValue, VerificationItem, VerificationProbeResult,
-    WriteApproval, split_sql_statements,
+    AttentionSummary, BatchLimits, BrowsePageResult, BrowseSpec, CapabilityMatrix,
+    CompareEndpointDisplay, CompareEndpointIdentity, ConnectionId, ConnectionProfile,
+    ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DatabaseEntry,
+    DatabaseSchemaSnapshot, DdlApplyOutcome, Dialect, DialectNormalizer, DialectSqlEmitter,
+    DriverDescriptor, EditDraftSubmission, EngineError, EphemeralCredential, ErrorCategory,
+    ExecScope, ExecutionPhase, ExecutionReceiptRecord, ExportFormat, ExportOutcome,
+    ExportPreviewSample, ExportSpec, KnownEffect, MigrationBundleMode, MigrationBundleReceipt,
+    MigrationPlan, MigrationPlanRequest, MigrationRenderOptions, MultiResultExecutionReport,
+    ObjectIdentity, ObjectSummary, PlanBindingMode, RowApplyOutcome, RowChangePlan, RowIdentity,
+    RunEvent, SafetyProfile, SchemaCompareOptions, SchemaDiff, SchemaNamespaceEntry,
+    SessionConnectRequest, SessionGeneration, SessionPurpose, SingleTableDdlPlan,
+    SnapshotScopeKind, TableEditCapability, TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot,
+    TaskJobRecord, TransactionState, TypedBatch, TypedValue, VerificationItem,
+    VerificationProbeResult, WriteApproval, compare_endpoints_forbid_local_persistence,
+    split_sql_statements,
 };
 
 use crate::query::RunRegistry;
@@ -86,6 +92,8 @@ pub struct CoreEngineFacade {
     runs: Arc<RunRegistry>,
     sessions: SessionRegistry,
     tasks: Arc<TaskManager>,
+    normalizers: HashMap<Dialect, Arc<dyn DialectNormalizer>>,
+    sql_emitters: HashMap<Dialect, Arc<dyn DialectSqlEmitter>>,
 }
 
 impl std::fmt::Debug for CoreEngineFacade {
@@ -104,7 +112,7 @@ impl CoreEngineFacade {
         config: CoreEngineConfig,
         drivers: Vec<DriverDescriptor>,
     ) -> Result<Self, EngineError> {
-        Self::init_internal(config, drivers, Vec::new())
+        Self::init_internal(config, drivers, Vec::new(), Vec::new(), Vec::new())
     }
 
     /// Initializes the runtime with compile-time injected `DatabaseDriver` implementations.
@@ -113,13 +121,33 @@ impl CoreEngineFacade {
         driver_impls: Vec<Arc<dyn DatabaseDriver>>,
     ) -> Result<Self, EngineError> {
         let descriptors = driver_impls.iter().map(|d| d.descriptor()).collect();
-        Self::init_internal(config, descriptors, driver_impls)
+        Self::init_internal(config, descriptors, driver_impls, Vec::new(), Vec::new())
+    }
+
+    /// Initializes the runtime with injected drivers, dialect normalizers, and migration SQL emitters
+    /// (`ADR-0012`).
+    pub fn initialize_with_adapters(
+        config: CoreEngineConfig,
+        driver_impls: Vec<Arc<dyn DatabaseDriver>>,
+        normalizer_impls: Vec<Arc<dyn DialectNormalizer>>,
+        emitter_impls: Vec<Arc<dyn DialectSqlEmitter>>,
+    ) -> Result<Self, EngineError> {
+        let descriptors = driver_impls.iter().map(|d| d.descriptor()).collect();
+        Self::init_internal(
+            config,
+            descriptors,
+            driver_impls,
+            normalizer_impls,
+            emitter_impls,
+        )
     }
 
     fn init_internal(
         config: CoreEngineConfig,
         drivers: Vec<DriverDescriptor>,
         driver_impls: Vec<Arc<dyn DatabaseDriver>>,
+        normalizer_impls: Vec<Arc<dyn DialectNormalizer>>,
+        emitter_impls: Vec<Arc<dyn DialectSqlEmitter>>,
     ) -> Result<Self, EngineError> {
         if config.data_dir.as_os_str().is_empty() {
             return Err(EngineError::new(
@@ -176,6 +204,15 @@ impl CoreEngineFacade {
 
         let tasks = Arc::new(TaskManager::new());
 
+        let mut normalizers = HashMap::new();
+        for n in normalizer_impls {
+            normalizers.insert(n.dialect(), n);
+        }
+        let mut sql_emitters = HashMap::new();
+        for e in emitter_impls {
+            sql_emitters.insert(e.dialect(), e);
+        }
+
         Ok(Self {
             config,
             drivers,
@@ -184,6 +221,8 @@ impl CoreEngineFacade {
             runs,
             sessions,
             tasks,
+            normalizers,
+            sql_emitters,
         })
     }
 
@@ -1199,6 +1238,264 @@ impl CoreEngineFacade {
 
     pub fn close_synthetic_stream(&self, run_id: u64) -> bool {
         self.close_result(run_id)
+    }
+
+    // ========================================================================
+    // M5: Cross-Environment Schema Compare & PlanOnly Migration (`T05`)
+    // ========================================================================
+
+    /// Captures a whole-database, single-schema, or single-table `DatabaseSchemaSnapshot`
+    /// over a dedicated short-lived `SessionPurpose::Metadata` session (`plan-m5.md §3.1.2`).
+    /// Credentials are erased immediately on handshake completion/failure.
+    /// Snapshots for `Protected` or `ReadOnlyGuard` profiles are NEVER persisted to local SQLite.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn capture_database_schema_snapshot_for_profile(
+        &self,
+        connection_id: &str,
+        database: &str,
+        schema: Option<&str>,
+        scope: SnapshotScopeKind,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
+    ) -> Result<DatabaseSchemaSnapshot, EngineError> {
+        let profile = self.store.get_profile(connection_id)?.ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("未找到连接配置 `{connection_id}`。"),
+                "请确认连接配置未被删除后重试。",
+            )
+        })?;
+        self.capture_database_schema_snapshot_direct(
+            &profile,
+            database,
+            schema,
+            scope,
+            credential,
+            ssh_credential,
+            true,
+        )
+        .await
+    }
+
+    /// Captures a `DatabaseSchemaSnapshot` directly from a `ConnectionProfile` (also used by
+    /// headless `tableray-acceptance` tests).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn capture_database_schema_snapshot_direct(
+        &self,
+        profile: &ConnectionProfile,
+        database: &str,
+        schema: Option<&str>,
+        scope: SnapshotScopeKind,
+        credential: EphemeralCredential,
+        ssh_credential: Option<EphemeralCredential>,
+        allow_local_store: bool,
+    ) -> Result<DatabaseSchemaSnapshot, EngineError> {
+        let driver = self
+            .sessions
+            .drivers_map()
+            .get(&profile.dialect)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Connect,
+                    KnownEffect::None,
+                    false,
+                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
+                    "请检查核心引擎初始化。",
+                )
+            })?;
+
+        let req = connect_request_from_profile_with_ssh(
+            profile,
+            credential,
+            ssh_credential,
+            Some(database.to_owned()),
+            schema.map(ToOwned::to_owned),
+            SessionPurpose::Metadata,
+        );
+
+        let mut session = driver.connect(req, SessionGeneration(1)).await?;
+        let endpoint = CompareEndpointIdentity {
+            connection_id: profile.connection_id.clone(),
+            config_revision: profile.config_revision,
+            account_context: format!("{}@{}:{}", profile.username, profile.host, profile.port),
+            dialect: profile.dialect,
+            dialect_version: String::new(),
+            database: database.to_owned(),
+            schema: schema.map(ToOwned::to_owned),
+        };
+        let display = CompareEndpointDisplay {
+            connection_name: profile.name.clone(),
+            environment_tag: profile.environment_tag.clone(),
+            safety_profile: profile.safety_profile,
+        };
+
+        let result = session
+            .capture_database_schema_snapshot(&endpoint, &display, &scope)
+            .await;
+        let _ = session.close().await;
+        let snapshot = result?;
+
+        // Enforce ADR-0012 non-persistence boundary: NEVER persist Protected / ReadOnlyGuard snapshots.
+        if allow_local_store && profile.safety_profile == SafetyProfile::Standard {
+            self.store.save_database_schema_snapshot(&snapshot)?;
+        }
+
+        Ok(snapshot)
+    }
+
+    /// Pure deterministic schema diff across two same-dialect same-major.minor snapshots.
+    pub fn diff_schema_snapshots(
+        &self,
+        desired: &DatabaseSchemaSnapshot,
+        target: &DatabaseSchemaSnapshot,
+        options: &SchemaCompareOptions,
+    ) -> Result<SchemaDiff, EngineError> {
+        let normalizer = self
+            .normalizers
+            .get(&desired.endpoint.dialect)
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Internal,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "未注册方言 {:?} 的 DialectNormalizer 适配器。",
+                        desired.endpoint.dialect
+                    ),
+                    "请使用 initialize_with_adapters 注入双引擎规范化器。",
+                )
+            })?;
+        schema::compare::diff_snapshots(desired, target, normalizer.as_ref(), options)
+    }
+
+    /// Compiles an immutable `PlanOnly` `MigrationPlan` with 9-phase dependency ordering,
+    /// read-only prechecks, and deterministic SQL (`plan-m5.md §3.4`, `ADR-0012`).
+    pub fn prepare_migration_plan(
+        &self,
+        desired: &DatabaseSchemaSnapshot,
+        target: &DatabaseSchemaSnapshot,
+        request: &MigrationPlanRequest,
+    ) -> Result<MigrationPlan, EngineError> {
+        // OnlineProfiles mode enforces real-time config_revision verification for both endpoints.
+        if request.binding_mode == PlanBindingMode::OnlineProfiles {
+            self.verify_compare_endpoint_revision(&desired.endpoint, "期望结构（源端）")?;
+            self.verify_compare_endpoint_revision(&target.endpoint, "准备修改（目标端）")?;
+        }
+
+        let normalizer = self
+            .normalizers
+            .get(&desired.endpoint.dialect)
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Internal,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "未注册方言 {:?} 的 DialectNormalizer 适配器。",
+                        desired.endpoint.dialect
+                    ),
+                    "请使用 initialize_with_adapters 注入双引擎规范化器。",
+                )
+            })?;
+        let emitter = self
+            .sql_emitters
+            .get(&desired.endpoint.dialect)
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Internal,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "未注册方言 {:?} 的 DialectSqlEmitter 适配器。",
+                        desired.endpoint.dialect
+                    ),
+                    "请使用 initialize_with_adapters 注入双引擎迁移 SQL 生成器。",
+                )
+            })?;
+
+        let mut plan = schema::migration::prepare_migration_plan(
+            desired,
+            target,
+            normalizer.as_ref(),
+            emitter.as_ref(),
+            request,
+        )?;
+
+        // Enforce ADR-0012: persist ONLY in OnlineProfiles mode when BOTH endpoints are Standard.
+        let forbid_persist =
+            compare_endpoints_forbid_local_persistence(&desired.display, &target.display);
+        if request.binding_mode == PlanBindingMode::OnlineProfiles && !forbid_persist {
+            self.store.save_migration_plan(&plan)?;
+            plan.persisted_to_local_store = true;
+        }
+
+        Ok(plan)
+    }
+
+    /// Atomically exports a `MigrationPlan` (single `.sql` file or directory bundle).
+    pub fn export_migration_bundle(
+        &self,
+        plan: &MigrationPlan,
+        output_path: &Path,
+        mode: MigrationBundleMode,
+    ) -> Result<MigrationBundleReceipt, EngineError> {
+        schema::migration::export_migration_bundle(plan, output_path, mode)
+    }
+
+    /// Loads a persisted `MigrationPlan` by `plan_id` (if stored in local SQLite).
+    pub fn load_migration_plan(&self, plan_id: &str) -> Result<Option<MigrationPlan>, EngineError> {
+        self.store.load_migration_plan(plan_id)
+    }
+
+    /// Renders deterministic or timestamped SQL for a `MigrationPlan`.
+    #[must_use]
+    pub fn render_migration_sql(
+        plan: &MigrationPlan,
+        options: MigrationRenderOptions,
+    ) -> String {
+        schema::migration::render_migration_sql(plan, options)
+    }
+
+    fn verify_compare_endpoint_revision(
+        &self,
+        endpoint: &CompareEndpointIdentity,
+        label: &str,
+    ) -> Result<(), EngineError> {
+        let profile = self
+            .store
+            .get_profile(&endpoint.connection_id.0)?
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Conflict,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!("{label}关联的连接配置已不存在，当前比较快照已失效。"),
+                    "请重新选择连接并重新采集快照。",
+                )
+            })?;
+        if profile.config_revision != endpoint.config_revision {
+            return Err(EngineError::new(
+                ErrorCategory::Conflict,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!(
+                    "{label}连接配置已变更（快照修订 {} ≠ 当前修订 {}），当前比较快照已过期。",
+                    endpoint.config_revision, profile.config_revision
+                ),
+                "请点击「重新采集快照」后再生成或导出迁移计划。",
+            ));
+        }
+        Ok(())
     }
 }
 
