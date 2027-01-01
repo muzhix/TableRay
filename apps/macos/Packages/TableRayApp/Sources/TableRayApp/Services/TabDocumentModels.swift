@@ -133,6 +133,7 @@ public struct TableTabDocumentState: Sendable, Identifiable {
     public var sessionTz: String = "UTC"
     public var displayState: GridDisplayState = .normal
     public var selectedRowIndex: Int?
+    public var selectedRowIndexes: Set<Int> = []
     public var selectedColumnIndex: Int = 0
     public var loadedFullValues: [String: AppTypedValue] = [:]
     public var editCapability: AppTableEditCapability?
@@ -199,6 +200,7 @@ public struct SqlTabDocumentState: Sendable, Identifiable {
     public var showingScriptReport: Bool = false
     public var activeResultSetIndex: UInt32 = 0
     public var selectedResultRowIndex: Int?
+    public var selectedResultRowIndexes: Set<Int> = []
     public var selectedResultColumnIndex: Int = 0
     public var isResultPaneExpanded: Bool = false
     public var jumpTarget: SqlJumpTarget?

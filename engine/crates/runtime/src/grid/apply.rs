@@ -93,6 +93,7 @@ pub async fn apply_row_changes_inner(
             bytes_written: 0,
             elapsed_ms: 0,
             phase_label: "正在建立独立提交会话".to_owned(),
+            output_path: None,
         },
     )?;
     store.update_change_plan_status(&plan.plan_id, "applying")?;
@@ -120,6 +121,7 @@ pub async fn apply_row_changes_inner(
                     bytes_written: 0,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     phase_label: "提交会话连接失败".to_owned(),
+                    output_path: None,
                 },
             );
             let _ = store.record_execution_receipt(
@@ -320,6 +322,7 @@ pub async fn apply_row_changes_inner(
                 bytes_written: 0,
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 phase_label: format!("检测到 {} 处并发冲突，整批已回滚", conflicts.len()),
+                output_path: None,
             },
         );
         let receipt = store.record_execution_receipt(
@@ -402,6 +405,7 @@ pub async fn apply_row_changes_inner(
                     bytes_written: 0,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     phase_label: summary.clone(),
+                    output_path: None,
                 },
             )?;
             let receipt = store.record_execution_receipt(
@@ -436,6 +440,7 @@ pub async fn apply_row_changes_inner(
                     bytes_written: 0,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     phase_label: "提交应答前断线，等待只读核验".to_owned(),
+                    output_path: None,
                 },
             );
 
@@ -563,6 +568,7 @@ fn fail_apply_task(
             bytes_written: 0,
             elapsed_ms: started.elapsed().as_millis() as u64,
             phase_label: format!("阶段 {phase} 失败，事务已回滚"),
+            output_path: None,
         },
     );
     let _ = store.record_execution_receipt(

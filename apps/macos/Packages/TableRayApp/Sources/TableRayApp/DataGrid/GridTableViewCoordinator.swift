@@ -242,6 +242,8 @@ public extension GridTableViewRepresentable {
             guard !isProgrammaticSelection,
                   let tableView = notification.object as? NSTableView
             else { return }
+            let indexes = Set(tableView.selectedRowIndexes.filter { $0 >= 0 && $0 < totalRowCount })
+            parent.onSelectionIndexesChanged?(indexes)
             let row = tableView.selectedRow
             if row >= 0, row < totalRowCount {
                 let col = resolveDataOrdinal(forTableColumnIndex: tableView.clickedColumn)

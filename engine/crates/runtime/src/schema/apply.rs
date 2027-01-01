@@ -159,6 +159,7 @@ pub async fn apply_single_table_ddl_plan_inner(
             bytes_written: 0,
             elapsed_ms: started.elapsed().as_millis() as u64,
             phase_label: "正在执行结构变更".to_owned(),
+            output_path: None,
         },
     )?;
     store.update_change_plan_status(&plan.plan_id, "applying")?;
@@ -324,6 +325,7 @@ pub async fn apply_single_table_ddl_plan_inner(
         bytes_written: 0,
         elapsed_ms: started.elapsed().as_millis() as u64,
         phase_label,
+        output_path: None,
     };
     store.finish_task_job(&task.task_id, TaskStatus::Succeeded, final_progress.clone())?;
     let mut finished_task = task;
@@ -376,6 +378,7 @@ async fn finish_failed(
         bytes_written: 0,
         elapsed_ms: started.elapsed().as_millis() as u64,
         phase_label: "DDL 执行失败".to_owned(),
+        output_path: None,
     };
     store.finish_task_job(&task.task_id, TaskStatus::Failed, final_progress.clone())?;
     let mut finished_task = task.clone();
@@ -417,6 +420,7 @@ async fn finish_unknown_commit(
         bytes_written: 0,
         elapsed_ms: started.elapsed().as_millis() as u64,
         phase_label: "DDL 提交结果待核实".to_owned(),
+        output_path: None,
     };
     store.finish_task_job(
         &task.task_id,

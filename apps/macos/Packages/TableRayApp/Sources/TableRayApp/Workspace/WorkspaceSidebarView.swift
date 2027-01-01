@@ -108,6 +108,19 @@ public struct WorkspaceSidebarView: View {
                 onImportCsv: { summary in
                     Task { await controller.openImportWizardSheet(for: summary.identity) }
                 },
+                onExportTable: { summary in
+                    controller.openExportSheet(forTable: summary)
+                },
+                onQuickDumpTableSql: { summary, content in
+                    controller.quickDumpTableSql(summary: summary, content: content)
+                },
+                onExportContainerMultiTable: { database, schema in
+                    Task { await controller.openMultiTableExportSheet(database: database, schema: schema) }
+                },
+                onQuickDumpContainerSql: { database, schema, content in
+                    Task { await controller.quickDumpContainerSql(database: database, schema: schema, content: content)
+                    }
+                },
                 onCompareWithOtherEnv: { database, schema, tableName in
                     AppRuntime.shared.openSchemaCompare(
                         sourceConnectionId: controller.profile.connectionId,
@@ -209,6 +222,19 @@ private extension WorkspaceSidebarView {
             Menu {
                 Button("新建表…") {
                     controller.openCreateTableSheet()
+                }
+                if let activeDb = controller.activeDatabaseName, !activeDb.isEmpty {
+                    Button("批量导出「\(activeDb)」多表 SQL…") {
+                        Task { await controller.openMultiTableExportSheetForActiveDatabase() }
+                    }
+                    Menu("转储「\(activeDb)」SQL 文件") {
+                        Button("结构与数据 (.sql)…") {
+                            Task { await controller.quickDumpActiveDatabaseSql(content: .structureAndData) }
+                        }
+                        Button("仅结构 (.sql)…") {
+                            Task { await controller.quickDumpActiveDatabaseSql(content: .structureOnly) }
+                        }
+                    }
                 }
                 Divider()
                 Button("新建独立 SQL 标签 (⌘T)") {

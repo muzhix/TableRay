@@ -758,6 +758,7 @@ pub async fn start_csv_import_inner(
             bytes_written: 0,
             elapsed_ms: started.elapsed().as_millis() as u64,
             phase_label: "正在分批导入 CSV".to_owned(),
+            output_path: None,
         },
     )?;
     let cancel_flag = tasks.register_cancellable(task.task_id.clone());
@@ -845,6 +846,7 @@ pub async fn start_csv_import_inner(
                     phase_label: format!(
                         "已取消（已提交 {committed_batches} 批 / {committed_rows} 行）"
                     ),
+                    output_path: None,
                 },
             )?;
             let final_task = store
@@ -1040,6 +1042,7 @@ pub async fn start_csv_import_inner(
                             "已提交第 {committed_batches} 批（{committed_rows} / {} 行）",
                             precheck.total_data_rows
                         ),
+                        output_path: None,
                     },
                 );
             }
@@ -1072,6 +1075,7 @@ pub async fn start_csv_import_inner(
                         bytes_written: 0,
                         elapsed_ms: started.elapsed().as_millis() as u64,
                         phase_label: format!("第 {batch_index} 批提交状态未知，待核实"),
+                        output_path: None,
                     },
                 )?;
                 let final_task = store
@@ -1143,6 +1147,7 @@ pub async fn start_csv_import_inner(
             bytes_written: 0,
             elapsed_ms: started.elapsed().as_millis() as u64,
             phase_label: format!("导入完成（共 {committed_batches} 批 / {committed_rows} 行）"),
+            output_path: None,
         },
     )?;
     let final_task = store
@@ -1212,6 +1217,7 @@ async fn finish_import_failed(
             phase_label: format!(
                 "第 {failed_batch_index} 批（CSV 行 {failed_csv_start_line}–{failed_csv_end_line}）失败已回滚，已停续导入"
             ),
+            output_path: None,
         },
     )?;
     let final_task = store

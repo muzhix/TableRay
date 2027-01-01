@@ -19,7 +19,7 @@ pub async fn run_m5_t05_suite(
     cert_dir: &Path,
 ) -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-    let facade = CoreEngineFacade::initialize_with_adapters(
+    let facade = CoreEngineFacade::initialize_with_all_adapters(
         CoreEngineConfig::with_data_dir(dir.path()),
         vec![tableray_mysql::driver(), tableray_postgres::driver()],
         vec![
@@ -29,6 +29,10 @@ pub async fn run_m5_t05_suite(
         vec![
             tableray_mysql::sql_emitter(),
             tableray_postgres::sql_emitter(),
+        ],
+        vec![
+            tableray_mysql::sql_dump_emitter(),
+            tableray_postgres::sql_dump_emitter(),
         ],
     )
     .map_err(|e| format!("init facade with M5 adapters: {e}"))?;

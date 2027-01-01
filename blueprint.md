@@ -373,7 +373,7 @@ TypedValue =
 ### 8.1 领域模型与契约
 
 - **`TaskJob`**：后台长耗时操作与受控变更的统一追踪对象，包含 `task_id`、`kind`（`Export / Import / ScriptRun / RowApply / DdlApply`）、绑定目标身份、范围声明、可合并进度指标、取消标记与终态。
-- **`ExportSpec`**：显式声明三类互斥范围——`Selection(选区行列)`、`LoadedBuffer(当前已读结果)`、`FullQuery(用户显式发起的受支持全量读取)`；格式支持 `CSV` 与 `JSON`。CSV 导出默认采用 **RFC 4180 无损「原始数据交换模式」**（保证导出再导入严格往返一致），并显式提供勾选的 **「电子表格安全转义模式」**（对以 `= + - @ \t \r` 开头的文本单元格加前缀转义并标明不可无损往返）；导出与导入均提供显式 `NULL` 哨兵配置（默认空串写作 `""`、`NULL` 写作未加引号空字段或指定哨兵如 `\N`），并在预览界面明确展示 `NULL` 与空串对照。
+- **`ExportSpec`**：显式声明互斥范围——`Selection(选区多行，含 Unloaded 全值回读)`、`LoadedBuffer(当前已读结果)`、`FullTableBrowse(单表全量流式读取)`、`FullConfirmedQuery(用户显式发起的受支持全量 SQL 读取)` 与 `MultiTable(多表/库级一致性只读快照流式导出)`；支持按列投影（`selected_columns`）；格式支持 `CSV/定界文本`（默认 RFC 4180 无损模式，支持自定义分隔符、`UTF-8 BOM`、`CRLF/LF`、二进制 `Hex/Base64` 与可选「电子表格安全转义模式」）、`JSON/NDJSON`（支持 Pretty Print 与大整数/高精度小数字符串保真）与 `SQL 脚本`（通过 `DialectSqlDumpEmitter` SPI 精确覆盖 MySQL 8.4 与 PostgreSQL 17 的仅结构 / 仅数据 / 结构与数据、单行与批量 Extended `INSERT`、一致性只读快照、外键/序列同步及未覆盖对象诚实清单，见 [ADR-0013](docs/adr/0013-dialect-sql-dump-and-export-codecs.md)）；网格右键 `Copy As` 复用同一引擎原始值与方言编码契约（支持 SQL `INSERT` / `UPDATE`、TSV、CSV、JSON、Markdown）。导出与导入均提供显式 `NULL` 哨兵配置（默认空串写作 `""`、`NULL` 写作未加引号空字段或指定哨兵如 `\N`），并在预览界面明确展示 `NULL` 与空串对照。
 - **`ImportMapping`**：CSV 字段到目标列的显式映射、类型校验规则、1.0 冲突策略（仅支持默认 `InsertOnly` 与 `InsertIgnore`；`Upsert` 留待 1.x）与批量提交大小。
 - **`ExecutionReceipt` & `VerificationItem`**：记录每步执行阶段、已确认影响、失败位置、错误分类及核验建议；当任何 `TaskJob` 或可能改变状态的 `QueryRun` 处于未确认断线时，持久化独立的一等实体 `VerificationItem`（详见 [ADR-0002](file:///Users/hanbd/Code/project-tableray/TableRay/docs/adr/0002-verification-items-and-object-write-gating.md)）。
 
@@ -391,7 +391,7 @@ TypedValue =
 
 ### 8.3 扩展点
 
-编解码器插件槽位支持后续按需接入 XLSX、SQL 转储与列式格式；任务中心契约可平滑承接任务模板、原生备份还原封装与定时/CI 门禁执行。
+编解码器插件槽位支持后续按需接入 XLSX（恒定内存流式）、列式格式（Parquet）与导出配置预设；任务中心契约可平滑承接任务模板、原生备份还原封装与定时/CI 门禁执行。
 
 ---
 
@@ -472,7 +472,7 @@ TypedValue =
 | | `diff_snapshots` | 期望快照、目标快照 → `SchemaDiff` | 离线可测、确定性排序；单列候选改名与未覆盖项 |
 | | `prepare_ddl_plan` / `export_migration_bundle` | `SchemaDiff` + 勾选集 → `MigrationPlan` / 迁移脚本与预检清单 | 跨环境 1.0 仅开放导出；单表设计校验无未提交数据草稿 |
 | | `apply_ddl_plan` | `plan_id` + 目标身份批准 → `TaskJob` + 复检后快照回执 | 执行前复验前置状态；显式标明隐式提交语义 |
-| **交换与任务** | `start_export` / `preview_import` / `start_import` | `ExportSpec` 或 `ImportMapping` → `TaskJob` | 流式背压写临时文件原子更名；导入全文件预检、分批遇错即停、禁服务端读本地文件 |
+| **交换与任务** | `start_export` / `format_rows_copy_as` / `preview_import` / `start_import` | `ExportSpec`、`CopyAsFormat` 或 `ImportMapping` → `TaskJob` 或剪贴板文本 | 流式背压写临时文件原子更名（支持 CSV/JSON/SQL 脚本与多表一致性快照、选区长值回读）；网格 Copy As 共用引擎方言编码；导入全文件预检、分批遇错即停、禁服务端读本地文件 |
 | | `list_tasks` / `get_receipt` / `list_verifications` | 过滤条件或 ID → 任务列表、分步回执、待核实项清单 | 覆盖结构化 `TaskJob` 与手写 `QueryRun` 断线产生的所有未决项 |
 | | `probe_verification` / `clear_verification_manually` | `verification_id` (+ 人工确认原因) → 只读核验比对结果或消警回执 | 解除对应的 `Object` 级硬阻断或 `Database` 级写前确认门控 |
 

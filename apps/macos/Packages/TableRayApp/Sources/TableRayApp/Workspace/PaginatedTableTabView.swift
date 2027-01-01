@@ -316,8 +316,15 @@ private extension PaginatedTableTabView {
             onColumnWidthChanged: { colName, width in
                 controller.tabRegistry.updateTableTab(id: tabId) { $0.columnWidths[colName] = width }
             },
+            onSelectionIndexesChanged: { indexes in
+                controller.tabRegistry.updateTableTab(id: tabId) { $0.selectedRowIndexes = indexes }
+            },
             onCopyCell: { row, col in copyCellLosslessly(row: row, col: col) },
             onCopyRowAsJson: { copyRowAsJson(state: state, rowIndex: $0) },
+            onCopyRowsAs: { rowIndices, format in
+                Task { await controller.copyTableRowsAs(tabId: tabId, rowIndices: rowIndices, format: format) }
+            },
+            canCopyAsSqlUpdate: !state.pkColumns.isEmpty,
             onFilterByCellValue: { requestDraftGuarded(.quickFilter(columnName: $0, value: $1), state: state) },
             onEditCell: canEdit ? { openEditor(row: $0, col: $1) } : nil,
             onCommitInlineValue: canEdit ? { commitInline(row: $0, col: $1, val: $2) } : nil,

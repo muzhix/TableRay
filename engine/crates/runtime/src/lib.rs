@@ -23,17 +23,17 @@ use std::time::Duration;
 use tableray_domain::{
     AttentionSummary, BatchLimits, BrowsePageResult, BrowseSpec, CapabilityMatrix,
     CompareEndpointDisplay, CompareEndpointIdentity, ConnectionId, ConnectionProfile,
-    ConnectionTestResult, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DatabaseEntry,
-    DatabaseSchemaSnapshot, DdlApplyOutcome, Dialect, DialectNormalizer, DialectSqlEmitter,
-    DriverDescriptor, EditDraftSubmission, EngineError, EphemeralCredential, ErrorCategory,
-    ExecScope, ExecutionPhase, ExecutionReceiptRecord, ExportFormat, ExportOutcome,
-    ExportPreviewSample, ExportSpec, KnownEffect, MigrationBundleMode, MigrationBundleReceipt,
-    MigrationPlan, MigrationPlanRequest, MigrationRenderOptions, MultiResultExecutionReport,
-    ObjectIdentity, ObjectSummary, PlanBindingMode, RowApplyOutcome, RowChangePlan, RowIdentity,
-    RunEvent, SafetyProfile, SchemaCompareOptions, SchemaDiff, SchemaNamespaceEntry,
-    SessionConnectRequest, SessionGeneration, SessionPurpose, SingleTableDdlPlan,
-    SnapshotScopeKind, TableEditCapability, TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot,
-    TaskJobRecord, TransactionState, TypedBatch, TypedValue, VerificationItem,
+    ConnectionTestResult, CopyAsRequest, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver,
+    DatabaseEntry, DatabaseSchemaSnapshot, DdlApplyOutcome, Dialect, DialectNormalizer,
+    DialectSqlDumpEmitter, DialectSqlEmitter, DriverDescriptor, EditDraftSubmission, EngineError,
+    EphemeralCredential, ErrorCategory, ExecScope, ExecutionPhase, ExecutionReceiptRecord,
+    ExportFormat, ExportOutcome, ExportPreviewSample, ExportSpec, KnownEffect, MigrationBundleMode,
+    MigrationBundleReceipt, MigrationPlan, MigrationPlanRequest, MigrationRenderOptions,
+    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, PlanBindingMode, RowApplyOutcome,
+    RowChangePlan, RowIdentity, RunEvent, SafetyProfile, SchemaCompareOptions, SchemaDiff,
+    SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
+    SingleTableDdlPlan, SnapshotScopeKind, TableEditCapability, TableKeyInfo, TableSchemaDraft,
+    TableSchemaSnapshot, TaskJobRecord, TransactionState, TypedBatch, TypedValue, VerificationItem,
     VerificationProbeResult, WriteApproval, compare_endpoints_forbid_local_persistence,
     split_sql_statements,
 };
@@ -94,6 +94,7 @@ pub struct CoreEngineFacade {
     tasks: Arc<TaskManager>,
     normalizers: HashMap<Dialect, Arc<dyn DialectNormalizer>>,
     sql_emitters: HashMap<Dialect, Arc<dyn DialectSqlEmitter>>,
+    sql_dump_emitters: HashMap<Dialect, Arc<dyn DialectSqlDumpEmitter>>,
 }
 
 impl std::fmt::Debug for CoreEngineFacade {
@@ -112,7 +113,14 @@ impl CoreEngineFacade {
         config: CoreEngineConfig,
         drivers: Vec<DriverDescriptor>,
     ) -> Result<Self, EngineError> {
-        Self::init_internal(config, drivers, Vec::new(), Vec::new(), Vec::new())
+        Self::init_internal(
+            config,
+            drivers,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
     }
 
     /// Initializes the runtime with compile-time injected `DatabaseDriver` implementations.
@@ -121,7 +129,14 @@ impl CoreEngineFacade {
         driver_impls: Vec<Arc<dyn DatabaseDriver>>,
     ) -> Result<Self, EngineError> {
         let descriptors = driver_impls.iter().map(|d| d.descriptor()).collect();
-        Self::init_internal(config, descriptors, driver_impls, Vec::new(), Vec::new())
+        Self::init_internal(
+            config,
+            descriptors,
+            driver_impls,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
     }
 
     /// Initializes the runtime with injected drivers, dialect normalizers, and migration SQL emitters
@@ -132,6 +147,23 @@ impl CoreEngineFacade {
         normalizer_impls: Vec<Arc<dyn DialectNormalizer>>,
         emitter_impls: Vec<Arc<dyn DialectSqlEmitter>>,
     ) -> Result<Self, EngineError> {
+        Self::initialize_with_all_adapters(
+            config,
+            driver_impls,
+            normalizer_impls,
+            emitter_impls,
+            Vec::new(),
+        )
+    }
+
+    /// Initializes the runtime with all dialect adapters including `DialectSqlDumpEmitter` (`ADR-0013`).
+    pub fn initialize_with_all_adapters(
+        config: CoreEngineConfig,
+        driver_impls: Vec<Arc<dyn DatabaseDriver>>,
+        normalizer_impls: Vec<Arc<dyn DialectNormalizer>>,
+        emitter_impls: Vec<Arc<dyn DialectSqlEmitter>>,
+        dump_emitter_impls: Vec<Arc<dyn DialectSqlDumpEmitter>>,
+    ) -> Result<Self, EngineError> {
         let descriptors = driver_impls.iter().map(|d| d.descriptor()).collect();
         Self::init_internal(
             config,
@@ -139,6 +171,7 @@ impl CoreEngineFacade {
             driver_impls,
             normalizer_impls,
             emitter_impls,
+            dump_emitter_impls,
         )
     }
 
@@ -148,6 +181,7 @@ impl CoreEngineFacade {
         driver_impls: Vec<Arc<dyn DatabaseDriver>>,
         normalizer_impls: Vec<Arc<dyn DialectNormalizer>>,
         emitter_impls: Vec<Arc<dyn DialectSqlEmitter>>,
+        dump_emitter_impls: Vec<Arc<dyn DialectSqlDumpEmitter>>,
     ) -> Result<Self, EngineError> {
         if config.data_dir.as_os_str().is_empty() {
             return Err(EngineError::new(
@@ -212,6 +246,10 @@ impl CoreEngineFacade {
         for e in emitter_impls {
             sql_emitters.insert(e.dialect(), e);
         }
+        let mut sql_dump_emitters = HashMap::new();
+        for d in dump_emitter_impls {
+            sql_dump_emitters.insert(d.dialect(), d);
+        }
 
         Ok(Self {
             config,
@@ -223,6 +261,7 @@ impl CoreEngineFacade {
             tasks,
             normalizers,
             sql_emitters,
+            sql_dump_emitters,
         })
     }
 
@@ -916,11 +955,31 @@ impl CoreEngineFacade {
         self.tasks.attention_summary(&self.store)
     }
 
-    // --- M3 Formal Streaming Atomic Export (`T06` Export) ---
+    // --- M3 Formal Streaming Atomic Export (`T06` Export & `ADR-0013`) ---
+
+    pub(crate) fn sql_dump_emitter(
+        &self,
+        dialect: Dialect,
+    ) -> Result<&Arc<dyn DialectSqlDumpEmitter>, EngineError> {
+        self.sql_dump_emitters.get(&dialect).ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!("当前运行时未注册 {dialect:?} 的 SQL 转储发射器。"),
+                "请使用 initialize_with_all_adapters 注入双引擎 SQL 转储适配器。",
+            )
+        })
+    }
 
     #[must_use]
     pub fn preview_export_sample(&self, format: &ExportFormat) -> ExportPreviewSample {
-        transfer::export::preview_export_sample(format)
+        transfer::export::preview_export_sample(self, format)
+    }
+
+    pub fn format_rows_copy_as(&self, req: &CopyAsRequest) -> Result<String, EngineError> {
+        transfer::copy_as::format_rows_copy_as(self, req)
     }
 
     pub async fn start_export(

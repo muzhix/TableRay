@@ -94,6 +94,7 @@ pub async fn execute_script_run(
             bytes_written: 0,
             elapsed_ms: 0,
             phase_label: format!("正在执行第 1 / {total_statements} 条语句"),
+            output_path: None,
         },
     )?;
     let cancel_flag = facade.tasks.register_cancellable(task.task_id.clone());
@@ -121,6 +122,7 @@ pub async fn execute_script_run(
                         executed.len(),
                         skipped.len()
                     ),
+                    output_path: None,
                 },
             );
             let _ = facade.store.record_execution_receipt(
@@ -221,6 +223,7 @@ pub async fn execute_script_run(
                             "已执行 {} / {total_statements} 条语句",
                             executed.len()
                         ),
+                        output_path: None,
                     },
                 );
             }
@@ -258,6 +261,7 @@ pub async fn execute_script_run(
             bytes_written: 0,
             elapsed_ms: elapsed,
             phase_label: format!("脚本执行完成（共 {total_statements} 条语句）"),
+            output_path: None,
         },
     );
     let _ = facade.store.record_execution_receipt(
@@ -354,6 +358,7 @@ fn finish_script_error(
                 bytes_written: 0,
                 elapsed_ms: elapsed,
                 phase_label: format!("第 {stmt_index} 条语句断线，状态待核实"),
+                output_path: None,
             },
         );
         Some(vid)
@@ -371,6 +376,7 @@ fn finish_script_error(
                     executed.len(),
                     skipped.len()
                 ),
+                output_path: None,
             },
         );
         None

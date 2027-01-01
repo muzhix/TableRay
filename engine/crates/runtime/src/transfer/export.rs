@@ -7,23 +7,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use tableray_domain::{
-    BatchLimits, BrowseSpec, ColumnMeta, ConnectionId, CsvExportMode, CsvNullSentinel, Dialect,
-    EngineError, EphemeralCredential, ErrorCategory, ExecutionPhase, ExportFormat, ExportOutcome,
-    ExportPreviewSample, ExportScope, ExportSpec, FilterOperator, JsonExportStyle, KnownEffect,
-    RunState, SessionPurpose, TaskKind, TaskProgress, TaskStatus, TypedRow, TypedValue,
+    BatchLimits, BinaryEncoding, BrowseSpec, ColumnMeta, ConnectionId, CsvExportMode,
+    CsvNullSentinel, Dialect, EngineError, EphemeralCredential, ErrorCategory, ExecScope,
+    ExecutionPhase, ExportFormat, ExportOutcome, ExportPreviewSample, ExportScope, ExportSpec,
+    FilterOperator, JsonExportStyle, KnownEffect, ObjectIdentity, ObjectType, RunState,
+    SessionPurpose, SqlDumpContent, SqlExportOptions, TableExportItem, TaskKind, TaskProgress,
+    TaskStatus, TextFileEncoding, TypedRow, TypedValue, UnloadedCellLocator,
     validate_sql_identifier,
 };
 
 use crate::CoreEngineFacade;
 use crate::connection::connect_request_from_profile_with_ssh;
+use crate::transfer::sql_codec::{
+    encode_sql_data_rows_to_writer, stream_tables_to_sql_writer, write_in_memory_sql_rows,
+};
 
 const JS_MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
 const JS_MAX_SAFE_UINT: u64 = 9_007_199_254_740_991;
 
 /// Produces a live encoding preview showing `NULL`, `""`, formula text, negative decimal,
-/// `UInt64::MAX`, and UTF-8 text so users see exact output semantics before exporting.
+/// `UInt64::MAX`, binary bytes, and UTF-8 text so users see exact output semantics before exporting.
 #[must_use]
-pub fn preview_export_sample(format: &ExportFormat) -> ExportPreviewSample {
+pub fn preview_export_sample(
+    facade: &CoreEngineFacade,
+    format: &ExportFormat,
+) -> ExportPreviewSample {
     let columns = vec![
         ColumnMeta {
             ordinal: 0,
@@ -77,32 +85,54 @@ pub fn preview_export_sample(format: &ExportFormat) -> ExportPreviewSample {
         },
     ];
 
-    let mut buf = Vec::new();
-    let _ = encode_rows_to_writer(&mut buf, &columns, &rows, format);
-    let preview_text = String::from_utf8_lossy(&buf).into_owned();
-
     let mut warnings = Vec::new();
+    let preview_text = match format {
+        ExportFormat::SqlScript { options } => {
+            render_sql_preview_sample(facade, &columns, &rows, options, &mut warnings)
+        }
+        _ => {
+            let mut buf = Vec::new();
+            let _ = encode_rows_to_writer(&mut buf, &columns, &rows, format);
+            // Strip BOM in display preview so UI text box does not show invisible leading char.
+            let slice = buf.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&buf);
+            String::from_utf8_lossy(slice).into_owned()
+        }
+    };
+
     match format {
         ExportFormat::Csv {
             mode: CsvExportMode::SpreadsheetSafe,
+            encoding,
             ..
         } => {
             warnings.push(
                 "已启用电子表格安全转义模式：以 = + - @ 制表符开头的文本将加前缀单引号，不可无损往返导入；纯数值负数保持数值语义。"
                     .to_owned(),
             );
+            if *encoding == TextFileEncoding::Utf8Bom {
+                warnings.push(
+                    "已启用 UTF-8 BOM（文件头写入 EF BB BF），方便 Excel 直接识别中文编码。"
+                        .to_owned(),
+                );
+            }
         }
         ExportFormat::Csv {
             mode: CsvExportMode::Rfc4180Lossless,
             null_sentinel,
+            encoding,
             ..
         } => {
             let null_desc = match null_sentinel {
                 CsvNullSentinel::EmptyUnquoted => "未加引号空字段",
                 CsvNullSentinel::Custom { token } => token.as_str(),
             };
+            let bom_note = if *encoding == TextFileEncoding::Utf8Bom {
+                "；含 UTF-8 BOM"
+            } else {
+                ""
+            };
             warnings.push(format!(
-                "RFC 4180 原始无损交换模式：NULL 输出为 {null_desc}，空字符串输出为 \"\"。"
+                "RFC 4180 原始无损交换模式：NULL 输出为 {null_desc}，空字符串输出为 \"\"{bom_note}。"
             ));
         }
         ExportFormat::Json {
@@ -114,13 +144,101 @@ pub fn preview_export_sample(format: &ExportFormat) -> ExportPreviewSample {
                     .to_owned(),
             );
         }
-        ExportFormat::Json { .. } => {}
+        ExportFormat::Json { .. } | ExportFormat::SqlScript { .. } => {}
     }
 
     ExportPreviewSample {
         preview_text,
         warnings,
     }
+}
+
+fn render_sql_preview_sample(
+    facade: &CoreEngineFacade,
+    columns: &[ColumnMeta],
+    rows: &[TypedRow],
+    options: &SqlExportOptions,
+    warnings: &mut Vec<String>,
+) -> String {
+    let target = ObjectIdentity {
+        connection_id: ConnectionId("preview".to_owned()),
+        config_revision: 0,
+        account_context: String::new(),
+        database: "sales".to_owned(),
+        schema: (options.dialect == Dialect::Postgres17).then(|| "public".to_owned()),
+        object_type: ObjectType::Table,
+        object_name: "orders".to_owned(),
+    };
+    let nl = options.line_ending.as_str();
+    let mut out = String::new();
+    match facade.sql_dump_emitter(options.dialect) {
+        Ok(emitter) => {
+            out.push_str(&emitter.emit_session_prologue(options));
+            if options.content != SqlDumpContent::DataOnly {
+                if options.include_drop_table {
+                    let drop_stmt = match options.dialect {
+                        Dialect::MySql84 => "DROP TABLE IF EXISTS `orders`;",
+                        Dialect::Postgres17 if options.drop_cascade => {
+                            "DROP TABLE IF EXISTS \"public\".\"orders\" CASCADE;"
+                        }
+                        Dialect::Postgres17 => "DROP TABLE IF EXISTS \"public\".\"orders\";",
+                    };
+                    out.push_str(drop_stmt);
+                    out.push_str(nl);
+                }
+                let sample_create = match options.dialect {
+                    Dialect::MySql84 => {
+                        "CREATE TABLE `orders` (`id` bigint unsigned NOT NULL, `note` text, `amount` decimal(18,2) NOT NULL, PRIMARY KEY (`id`));"
+                    }
+                    Dialect::Postgres17 => {
+                        "CREATE TABLE \"public\".\"orders\" (\"id\" bigint NOT NULL, \"note\" text, \"amount\" numeric(18,2) NOT NULL, PRIMARY KEY (\"id\"));"
+                    }
+                };
+                out.push_str(sample_create);
+                out.push_str(nl);
+                out.push_str(nl);
+            }
+            if options.content != SqlDumpContent::StructureOnly {
+                let mut buf = Vec::new();
+                if encode_sql_data_rows_to_writer(
+                    &mut buf,
+                    emitter.as_ref(),
+                    &target,
+                    columns,
+                    rows,
+                    options,
+                )
+                .is_ok()
+                {
+                    out.push_str(&String::from_utf8_lossy(&buf));
+                }
+            }
+            out.push_str(&emitter.emit_session_epilogue(options));
+        }
+        Err(_) => {
+            out.push_str("-- 当前运行时未注入该方言的 SQL 转储发射器。\n");
+        }
+    }
+
+    if options.include_drop_table && options.drop_cascade && options.dialect == Dialect::Postgres17
+    {
+        warnings.push(
+            "高风险提示：已勾选 DROP TABLE ... CASCADE，目标库执行该脚本时将级联删除依赖视图、外键或子对象。"
+                .to_owned(),
+        );
+    } else if options.include_drop_table {
+        warnings.push(
+            "注意：脚本包含 DROP TABLE IF EXISTS，导入目标库前请确认目标环境，避免覆盖线上数据。"
+                .to_owned(),
+        );
+    }
+    if options.content != SqlDumpContent::DataOnly {
+        warnings.push(
+            "触发器、RLS 策略与部分分区定义如存在，将在脚本顶部注释区与任务回执中如实列为未覆盖项。"
+                .to_owned(),
+        );
+    }
+    out
 }
 
 /// Executes a formal atomic export task tracked in `task_jobs` & `execution_receipts`,
@@ -167,6 +285,7 @@ pub async fn run_export_task(
             bytes_written: 0,
             elapsed_ms: 0,
             phase_label: "正在准备流式导出".to_owned(),
+            output_path: None,
         },
     )?;
     let cancel_flag = facade.tasks.register_cancellable(task.task_id.clone());
@@ -187,7 +306,7 @@ pub async fn run_export_task(
     facade.tasks.unregister(&task.task_id);
 
     match exec_res {
-        Ok((rows_written, bytes_written, cancelled)) => {
+        Ok((rows_written, bytes_written, cancelled, uncovered_summary)) => {
             if cancelled {
                 let _ = fs::remove_file(&tmp_path);
                 let _ = facade.store().finish_task_job(
@@ -199,6 +318,7 @@ pub async fn run_export_task(
                         bytes_written: 0,
                         elapsed_ms: started.elapsed().as_millis() as u64,
                         phase_label: "导出已取消，临时文件已清理".to_owned(),
+                        output_path: None,
                     },
                 );
                 let _ = facade.store().record_execution_receipt(
@@ -218,6 +338,7 @@ pub async fn run_export_task(
                     bytes_written: 0,
                     output_path: target_path.display().to_string(),
                     cancelled: true,
+                    uncovered_summary: Vec::new(),
                 });
             }
 
@@ -235,7 +356,14 @@ pub async fn run_export_task(
                 return Err(eng_err);
             }
 
-            let summary = format!("已导出 {rows_written} 行（{bytes_written} 字节）");
+            let output_path_str = target_path.display().to_string();
+            let uncovered_note = if uncovered_summary.is_empty() {
+                String::new()
+            } else {
+                format!("（含 {} 项未覆盖结构说明）", uncovered_summary.len())
+            };
+            let summary =
+                format!("已导出 {rows_written} 行（{bytes_written} 字节）{uncovered_note}");
             let _ = facade.store().finish_task_job(
                 &task.task_id,
                 TaskStatus::Succeeded,
@@ -245,6 +373,7 @@ pub async fn run_export_task(
                     bytes_written,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     phase_label: summary.clone(),
+                    output_path: Some(output_path_str.clone()),
                 },
             );
             let _ = facade.store().record_execution_receipt(
@@ -256,15 +385,20 @@ pub async fn run_export_task(
                 None,
                 None,
                 true,
-                None,
+                if uncovered_summary.is_empty() {
+                    None
+                } else {
+                    Some(uncovered_summary.join("；"))
+                },
             );
 
             Ok(ExportOutcome {
                 task_id: task.task_id,
                 rows_written,
                 bytes_written,
-                output_path: target_path.display().to_string(),
+                output_path: output_path_str,
                 cancelled: false,
+                uncovered_summary,
             })
         }
         Err(err) => {
@@ -285,54 +419,160 @@ async fn execute_export_to_temp(
     ssh_credential: Option<EphemeralCredential>,
     cancel_flag: Arc<AtomicBool>,
     started: Instant,
-) -> Result<(u64, u64, bool), EngineError> {
+) -> Result<(u64, u64, bool, Vec<String>), EngineError> {
     let file = create_private_temp_file(tmp_path)?;
     let mut writer = CountingBufWriter::new(file);
 
     match &spec.scope {
-        ExportScope::Selection { columns, rows, .. }
-        | ExportScope::LoadedBuffer { columns, rows, .. } => {
-            let mut encoder = StreamRowEncoder::new(&spec.format, columns);
-            encoder.write_start(&mut writer)?;
-            let mut count = 0_u64;
-            for row in rows {
-                if cancel_flag.load(Ordering::SeqCst) {
-                    return Ok((count, writer.bytes_written(), true));
-                }
-                encoder.write_row(&mut writer, row)?;
-                count += 1;
-                if count.is_multiple_of(4096) {
-                    let _ = facade.store().update_task_progress(
-                        task_id,
-                        TaskProgress {
-                            rows_processed: count,
-                            total_rows_estimate: Some(rows.len() as u64),
-                            bytes_written: writer.bytes_written(),
-                            elapsed_ms: started.elapsed().as_millis() as u64,
-                            phase_label: format!("正在写出第 {count} 行"),
-                        },
-                    );
-                }
+        ExportScope::Selection {
+            connection_id,
+            config_revision,
+            source_identity,
+            columns,
+            rows,
+            unloaded_locators,
+            selected_columns,
+        } => {
+            let mut hydrated_rows = rows.clone();
+            if !unloaded_locators.is_empty() {
+                hydrate_unloaded_selection_cells(
+                    facade,
+                    task_id,
+                    connection_id.as_ref(),
+                    *config_revision,
+                    unloaded_locators,
+                    &mut hydrated_rows,
+                    credential,
+                    ssh_credential,
+                    started,
+                )
+                .await?;
             }
-            encoder.write_end(&mut writer)?;
-            let bytes = writer.finish_and_sync()?;
-            Ok((count, bytes, false))
+            if let ExportFormat::SqlScript { options } = &spec.format {
+                return write_in_memory_sql_rows(
+                    facade,
+                    task_id,
+                    source_identity.as_ref(),
+                    columns,
+                    &hydrated_rows,
+                    selected_columns.as_deref(),
+                    options,
+                    &spec.target_label,
+                    &cancel_flag,
+                    started,
+                    writer,
+                );
+            }
+            write_in_memory_tabular_rows(
+                facade,
+                task_id,
+                columns,
+                &hydrated_rows,
+                selected_columns.as_deref(),
+                &spec.format,
+                &cancel_flag,
+                started,
+                &mut writer,
+            )
+            .map(|(r, c)| (r, if c { 0 } else { writer.bytes_written() }, c))
+            .and_then(|(r, _, cancelled)| {
+                if cancelled {
+                    Ok((r, 0, true, Vec::new()))
+                } else {
+                    let bytes = writer.finish_and_sync()?;
+                    Ok((r, bytes, false, Vec::new()))
+                }
+            })
+        }
+        ExportScope::LoadedBuffer {
+            source_identity,
+            columns,
+            rows,
+            selected_columns,
+            ..
+        } => {
+            if let ExportFormat::SqlScript { options } = &spec.format {
+                return write_in_memory_sql_rows(
+                    facade,
+                    task_id,
+                    source_identity.as_ref(),
+                    columns,
+                    rows,
+                    selected_columns.as_deref(),
+                    options,
+                    &spec.target_label,
+                    &cancel_flag,
+                    started,
+                    writer,
+                );
+            }
+            write_in_memory_tabular_rows(
+                facade,
+                task_id,
+                columns,
+                rows,
+                selected_columns.as_deref(),
+                &spec.format,
+                &cancel_flag,
+                started,
+                &mut writer,
+            )
+            .and_then(|(r, cancelled)| {
+                if cancelled {
+                    Ok((r, 0, true, Vec::new()))
+                } else {
+                    let bytes = writer.finish_and_sync()?;
+                    Ok((r, bytes, false, Vec::new()))
+                }
+            })
         }
         ExportScope::FullTableBrowse {
             connection_id,
             config_revision,
             browse_spec,
+            selected_columns,
+            consistent_snapshot,
         } => {
+            if let ExportFormat::SqlScript { options } = &spec.format {
+                let item = TableExportItem {
+                    target: browse_spec.target.clone(),
+                    selected_columns: selected_columns.clone(),
+                    browse_spec: Some(browse_spec.clone()),
+                };
+                return stream_tables_to_sql_writer(
+                    facade,
+                    task_id,
+                    connection_id,
+                    *config_revision,
+                    &[item],
+                    *consistent_snapshot,
+                    false,
+                    options,
+                    &spec.target_label,
+                    credential,
+                    ssh_credential,
+                    cancel_flag,
+                    started,
+                    writer,
+                )
+                .await;
+            }
             let profile = load_checked_profile(facade, connection_id, *config_revision)?;
-            let sql = build_unpaginated_browse_sql(profile.dialect, browse_spec)?;
+            let sql = build_unpaginated_browse_sql(
+                profile.dialect,
+                browse_spec,
+                selected_columns.as_deref(),
+            )?;
             let cred = credential.ok_or_else(missing_cred_err)?;
-            stream_sql_into_writer(
+            let (rows_written, bytes_written, cancelled) = stream_sql_into_writer(
                 facade,
                 task_id,
                 &profile,
                 browse_spec.target.database.clone(),
                 browse_spec.target.schema.clone(),
                 sql,
+                None,
+                *consistent_snapshot,
                 &spec.format,
                 cred,
                 ssh_credential,
@@ -340,7 +580,8 @@ async fn execute_export_to_temp(
                 started,
                 writer,
             )
-            .await
+            .await?;
+            Ok((rows_written, bytes_written, cancelled, Vec::new()))
         }
         ExportScope::FullConfirmedQuery {
             connection_id,
@@ -348,16 +589,49 @@ async fn execute_export_to_temp(
             database,
             schema,
             confirmed_sql,
+            selected_columns,
         } => {
             let profile = load_checked_profile(facade, connection_id, *config_revision)?;
             let cred = credential.ok_or_else(missing_cred_err)?;
-            stream_sql_into_writer(
+            if let ExportFormat::SqlScript { options } = &spec.format {
+                if options.content != SqlDumpContent::DataOnly {
+                    return Err(EngineError::new(
+                        ErrorCategory::Constraint,
+                        ExecutionPhase::Prepare,
+                        KnownEffect::None,
+                        false,
+                        "任意 SQL 查询结果导出仅支持「仅数据（INSERT）」模式，不包含建表 DDL。",
+                        "请将 SQL 导出内容切换为「仅数据」后再试。",
+                    ));
+                }
+                let (rows_written, bytes_written, cancelled) = stream_query_into_sql_writer(
+                    facade,
+                    task_id,
+                    &profile,
+                    database.clone(),
+                    schema.clone(),
+                    confirmed_sql.clone(),
+                    selected_columns.as_deref(),
+                    options,
+                    &spec.target_label,
+                    cred,
+                    ssh_credential,
+                    cancel_flag,
+                    started,
+                    writer,
+                )
+                .await?;
+                return Ok((rows_written, bytes_written, cancelled, Vec::new()));
+            }
+            let (rows_written, bytes_written, cancelled) = stream_sql_into_writer(
                 facade,
                 task_id,
                 &profile,
                 database.clone(),
                 schema.clone(),
                 confirmed_sql.clone(),
+                selected_columns.as_deref(),
+                false,
                 &spec.format,
                 cred,
                 ssh_credential,
@@ -365,37 +639,207 @@ async fn execute_export_to_temp(
                 started,
                 writer,
             )
-            .await
+            .await?;
+            Ok((rows_written, bytes_written, cancelled, Vec::new()))
         }
+        ExportScope::MultiTable {
+            connection_id,
+            config_revision,
+            tables,
+            consistent_snapshot,
+            continue_on_table_error,
+        } => match &spec.format {
+            ExportFormat::SqlScript { options } => {
+                stream_tables_to_sql_writer(
+                    facade,
+                    task_id,
+                    connection_id,
+                    *config_revision,
+                    tables,
+                    *consistent_snapshot,
+                    *continue_on_table_error,
+                    options,
+                    &spec.target_label,
+                    credential,
+                    ssh_credential,
+                    cancel_flag,
+                    started,
+                    writer,
+                )
+                .await
+            }
+            _ => Err(EngineError::new(
+                ErrorCategory::Constraint,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                "当前阶段多表合并单文件导出仅支持 SQL 脚本格式。",
+                "请选择 SQL 脚本格式进行多表转储，或打开单表执行 CSV / JSON 导出。",
+            )),
+        },
     }
 }
 
+/// Reloads every `TypedValue::Unloaded` cell in a selection export via a dedicated `Browse`
+/// session so exported files never silently contain truncated previews (`ADR-0013`).
 #[allow(clippy::too_many_arguments)]
-async fn stream_sql_into_writer(
+async fn hydrate_unloaded_selection_cells(
+    facade: &CoreEngineFacade,
+    task_id: &str,
+    connection_id: Option<&ConnectionId>,
+    config_revision: Option<u64>,
+    locators: &[UnloadedCellLocator],
+    rows: &mut [TypedRow],
+    credential: Option<EphemeralCredential>,
+    ssh_credential: Option<EphemeralCredential>,
+    started: Instant,
+) -> Result<(), EngineError> {
+    let (Some(conn_id), Some(expected_rev)) = (connection_id, config_revision) else {
+        return Err(EngineError::new(
+            ErrorCategory::Constraint,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            "选区包含未加载的超长字段，但缺少连接身份信息，无法回读完整原始值。",
+            "请改用「全表流式导出」或重新打开表标签后再导出选区。",
+        ));
+    };
+    let profile = load_checked_profile(facade, conn_id, expected_rev)?;
+    let cred = credential.ok_or_else(missing_cred_err)?;
+    let first_target = &locators[0].row_identity.target;
+    let connect_req = connect_request_from_profile_with_ssh(
+        &profile,
+        cred,
+        ssh_credential,
+        Some(first_target.database.clone()),
+        first_target.schema.clone(),
+        SessionPurpose::Browse,
+    );
+    let sess = facade.open_session(connect_req).await?;
+
+    let _ = facade.store().update_task_progress(
+        task_id,
+        TaskProgress {
+            rows_processed: 0,
+            total_rows_estimate: Some(rows.len() as u64),
+            bytes_written: 0,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            phase_label: format!("正在回读 {} 个超长字段原始值", locators.len()),
+            output_path: None,
+        },
+    );
+
+    let mut reload_err: Option<EngineError> = None;
+    for loc in locators {
+        let row_idx = loc.row_index as usize;
+        let col_idx = loc.column_ordinal as usize;
+        if row_idx >= rows.len() || col_idx >= rows[row_idx].values.len() {
+            continue;
+        }
+        match facade
+            .fetch_cell_full_value(
+                sess.session_id,
+                loc.row_identity.clone(),
+                loc.column_name.clone(),
+            )
+            .await
+        {
+            Ok(full_val) => {
+                rows[row_idx].values[col_idx] = full_val;
+            }
+            Err(err) => {
+                reload_err = Some(EngineError::new(
+                    ErrorCategory::Conflict,
+                    ExecutionPhase::Stream,
+                    KnownEffect::None,
+                    false,
+                    format!(
+                        "回读选区超长字段 `{}` 失败（记录可能已被其他会话删除或修改）：{}",
+                        loc.column_name, err.ui_detail
+                    ),
+                    "请刷新表数据后重新选择并导出。",
+                ));
+                break;
+            }
+        }
+    }
+
+    let _ = facade.close_session(sess.session_id).await;
+    if let Some(err) = reload_err {
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_in_memory_tabular_rows(
+    facade: &CoreEngineFacade,
+    task_id: &str,
+    columns: &[ColumnMeta],
+    rows: &[TypedRow],
+    selected_columns: Option<&[String]>,
+    format: &ExportFormat,
+    cancel_flag: &AtomicBool,
+    started: Instant,
+    writer: &mut CountingBufWriter<File>,
+) -> Result<(u64, bool), EngineError> {
+    let indices = build_projected_column_indices(columns, selected_columns)?;
+    let proj_cols = project_columns(columns, &indices);
+    let mut encoder = StreamRowEncoder::new(format, &proj_cols);
+    encoder.write_start(writer)?;
+    let mut count = 0_u64;
+    for row in rows {
+        if cancel_flag.load(Ordering::SeqCst) {
+            return Ok((count, true));
+        }
+        let proj = project_row(row, &indices);
+        encoder.write_row(writer, &proj)?;
+        count += 1;
+        if count.is_multiple_of(4096) {
+            let _ = facade.store().update_task_progress(
+                task_id,
+                TaskProgress {
+                    rows_processed: count,
+                    total_rows_estimate: Some(rows.len() as u64),
+                    bytes_written: writer.bytes_written(),
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    phase_label: format!("正在写出第 {count} 行"),
+                    output_path: None,
+                },
+            );
+        }
+    }
+    encoder.write_end(writer)?;
+    Ok((count, false))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_query_into_sql_writer(
     facade: &CoreEngineFacade,
     task_id: &str,
     profile: &tableray_domain::ConnectionProfile,
     database: String,
     schema: Option<String>,
     sql: String,
-    format: &ExportFormat,
+    selected_columns: Option<&[String]>,
+    opts: &SqlExportOptions,
+    source_summary: &str,
     credential: EphemeralCredential,
     ssh_credential: Option<EphemeralCredential>,
     cancel_flag: Arc<AtomicBool>,
     started: Instant,
     mut writer: CountingBufWriter<File>,
 ) -> Result<(u64, u64, bool), EngineError> {
+    let emitter = Arc::clone(facade.sql_dump_emitter(profile.dialect)?);
     let connect_req = connect_request_from_profile_with_ssh(
         profile,
         credential,
         ssh_credential,
-        Some(database),
-        schema,
+        Some(database.clone()),
+        schema.clone(),
         SessionPurpose::Browse,
     );
     let sess = facade.open_session(connect_req).await?;
-
-    // Full streaming export: unbounded rows, full cells (no Unloaded truncation), strict 2-batch backpressure.
     let limits = BatchLimits {
         max_rows: facade.config().batch_max_rows,
         max_bytes: facade.config().batch_max_bytes,
@@ -411,10 +855,40 @@ async fn stream_sql_into_writer(
         }
     };
 
-    let mut encoder: Option<StreamRowEncoder> = None;
+    let target = ObjectIdentity {
+        connection_id: profile.connection_id.clone(),
+        config_revision: profile.config_revision,
+        account_context: String::new(),
+        database,
+        schema,
+        object_type: ObjectType::Table,
+        object_name: opts
+            .override_target_table_name
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "query_result".to_owned()),
+    };
+
+    let mut encoder: Option<(
+        crate::transfer::sql_codec::SqlDataRowEncoder<'_>,
+        Vec<usize>,
+    )> = None;
     let mut rows_written = 0_u64;
     let mut cancelled = false;
     let mut write_err: Option<EngineError> = None;
+
+    let header_ctx = tableray_domain::SqlDumpHeaderContext {
+        dialect_label: match profile.dialect {
+            Dialect::MySql84 => "MySQL 8.4".to_owned(),
+            Dialect::Postgres17 => "PostgreSQL 17".to_owned(),
+        },
+        source_summary: source_summary.to_owned(),
+        generated_at_utc: String::from("live"),
+        consistent_snapshot: false,
+        uncovered_items: Vec::new(),
+    };
+    write_io(writer.write_all(emitter.emit_file_header(&header_ctx, opts).as_bytes()))?;
+    write_io(writer.write_all(emitter.emit_session_prologue(opts).as_bytes()))?;
 
     while let Some(batch) = match facade.read_next_live_batch(run.run_id).await {
         Ok(b) => b,
@@ -429,20 +903,31 @@ async fn stream_sql_into_writer(
             let _ = facade.cancel_run(run.run_id).await;
             break;
         }
-
         if encoder.is_none() && !batch.columns.is_empty() {
-            let mut enc = StreamRowEncoder::new(format, &batch.columns);
-            if let Err(err) = enc.write_start(&mut writer) {
-                write_err = Some(err);
-                let _ = facade.cancel_run(run.run_id).await;
-                break;
+            match build_projected_column_indices(&batch.columns, selected_columns).and_then(
+                |indices| {
+                    let proj_cols = project_columns(&batch.columns, &indices);
+                    crate::transfer::sql_codec::SqlDataRowEncoder::new(
+                        emitter.as_ref(),
+                        &target,
+                        &proj_cols,
+                        opts,
+                    )
+                    .map(|enc| (enc, indices))
+                },
+            ) {
+                Ok(pair) => encoder = Some(pair),
+                Err(err) => {
+                    write_err = Some(err);
+                    let _ = facade.cancel_run(run.run_id).await;
+                    break;
+                }
             }
-            encoder = Some(enc);
         }
-
-        if let Some(enc) = encoder.as_mut() {
+        if let Some((enc, indices)) = encoder.as_mut() {
             for row in &batch.rows {
-                if let Err(err) = enc.write_row(&mut writer, row) {
+                let proj = project_row(row, indices);
+                if let Err(err) = enc.write_row(&mut writer, &proj) {
                     write_err = Some(err);
                     break;
                 }
@@ -455,7 +940,8 @@ async fn stream_sql_into_writer(
                             total_rows_estimate: None,
                             bytes_written: writer.bytes_written(),
                             elapsed_ms: started.elapsed().as_millis() as u64,
-                            phase_label: format!("流式导出中：已写 {rows_written} 行"),
+                            phase_label: format!("SQL 流式导出中：已写 {rows_written} 行"),
+                            output_path: None,
                         },
                     );
                 }
@@ -468,7 +954,6 @@ async fn stream_sql_into_writer(
         drop(batch);
     }
 
-    // Drain terminal event so session cleans up deterministically.
     let mut last_seq = 0_u64;
     let mut terminal_state = RunState::Completed;
     loop {
@@ -510,13 +995,212 @@ async fn stream_sql_into_writer(
                 ExecutionPhase::Stream,
                 KnownEffect::None,
                 true,
+                "全量 SQL 导出在读取阶段中断，已清理临时文件并保留既有目标文件。",
+                "请检查网络连接后重新导出。",
+            )
+        }));
+    }
+
+    if let Some((mut enc, _)) = encoder {
+        enc.finish(&mut writer)?;
+    }
+    write_io(writer.write_all(emitter.emit_session_epilogue(opts).as_bytes()))?;
+    let bytes = writer.finish_and_sync()?;
+    Ok((rows_written, bytes, false))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stream_sql_into_writer(
+    facade: &CoreEngineFacade,
+    task_id: &str,
+    profile: &tableray_domain::ConnectionProfile,
+    database: String,
+    schema: Option<String>,
+    sql: String,
+    selected_columns: Option<&[String]>,
+    consistent_snapshot: bool,
+    format: &ExportFormat,
+    credential: EphemeralCredential,
+    ssh_credential: Option<EphemeralCredential>,
+    cancel_flag: Arc<AtomicBool>,
+    started: Instant,
+    mut writer: CountingBufWriter<File>,
+) -> Result<(u64, u64, bool), EngineError> {
+    let connect_req = connect_request_from_profile_with_ssh(
+        profile,
+        credential,
+        ssh_credential,
+        Some(database),
+        schema,
+        SessionPurpose::Browse,
+    );
+    let sess = facade.open_session(connect_req).await?;
+
+    let mut in_snapshot_tx = false;
+    if consistent_snapshot && let Ok(emitter) = facade.sql_dump_emitter(profile.dialect) {
+        for stmt in emitter.consistent_snapshot_begin_sql() {
+            if let Err(err) = facade
+                .execute_sql_multi(
+                    sess.session_id,
+                    profile.dialect,
+                    stmt,
+                    ExecScope::AllStatements,
+                    Some(1),
+                )
+                .await
+            {
+                let _ = facade.close_session(sess.session_id).await;
+                return Err(err);
+            }
+        }
+        in_snapshot_tx = true;
+    }
+
+    // Full streaming export: unbounded rows, full cells (no Unloaded truncation), strict 2-batch backpressure.
+    let limits = BatchLimits {
+        max_rows: facade.config().batch_max_rows,
+        max_bytes: facade.config().batch_max_bytes,
+        max_total_rows: None,
+        preview_threshold_bytes: usize::MAX,
+    };
+
+    let run = match facade.start_query_with_limits(sess.session_id, sql, limits) {
+        Ok(r) => r,
+        Err(err) => {
+            let _ = facade.close_session(sess.session_id).await;
+            return Err(err);
+        }
+    };
+
+    let mut encoder: Option<(StreamRowEncoder, Vec<usize>)> = None;
+    let mut rows_written = 0_u64;
+    let mut cancelled = false;
+    let mut write_err: Option<EngineError> = None;
+
+    while let Some(batch) = match facade.read_next_live_batch(run.run_id).await {
+        Ok(b) => b,
+        Err(err) => {
+            facade.close_result(run.run_id);
+            let _ = facade.close_session(sess.session_id).await;
+            return Err(err);
+        }
+    } {
+        if cancel_flag.load(Ordering::SeqCst) {
+            cancelled = true;
+            let _ = facade.cancel_run(run.run_id).await;
+            break;
+        }
+
+        if encoder.is_none() && !batch.columns.is_empty() {
+            match build_projected_column_indices(&batch.columns, selected_columns) {
+                Ok(indices) => {
+                    let proj_cols = project_columns(&batch.columns, &indices);
+                    let mut enc = StreamRowEncoder::new(format, &proj_cols);
+                    if let Err(err) = enc.write_start(&mut writer) {
+                        write_err = Some(err);
+                        let _ = facade.cancel_run(run.run_id).await;
+                        break;
+                    }
+                    encoder = Some((enc, indices));
+                }
+                Err(err) => {
+                    write_err = Some(err);
+                    let _ = facade.cancel_run(run.run_id).await;
+                    break;
+                }
+            }
+        }
+
+        if let Some((enc, indices)) = encoder.as_mut() {
+            for row in &batch.rows {
+                let proj = project_row(row, indices);
+                if let Err(err) = enc.write_row(&mut writer, &proj) {
+                    write_err = Some(err);
+                    break;
+                }
+                rows_written += 1;
+                if rows_written.is_multiple_of(4096) {
+                    let _ = facade.store().update_task_progress(
+                        task_id,
+                        TaskProgress {
+                            rows_processed: rows_written,
+                            total_rows_estimate: None,
+                            bytes_written: writer.bytes_written(),
+                            elapsed_ms: started.elapsed().as_millis() as u64,
+                            phase_label: format!("流式导出中：已写 {rows_written} 行"),
+                            output_path: None,
+                        },
+                    );
+                }
+            }
+            if write_err.is_some() {
+                let _ = facade.cancel_run(run.run_id).await;
+                break;
+            }
+        }
+        drop(batch);
+    }
+
+    // Drain terminal event so session cleans up deterministically.
+    let mut last_seq = 0_u64;
+    let mut terminal_state = RunState::Completed;
+    loop {
+        let events = facade.next_live_events(run.run_id, last_seq).await?;
+        let mut saw_term = false;
+        for ev in &events {
+            last_seq = last_seq.max(ev.seq);
+            if matches!(
+                ev.state,
+                RunState::Completed
+                    | RunState::Truncated
+                    | RunState::Failed
+                    | RunState::Cancelled
+                    | RunState::UnknownAfterDisconnect
+            ) {
+                terminal_state = ev.state;
+                saw_term = true;
+            }
+        }
+        if saw_term || events.is_empty() {
+            break;
+        }
+    }
+
+    let run_err = facade.live_run_error(run.run_id);
+    facade.close_result(run.run_id);
+    if in_snapshot_tx && let Ok(emitter) = facade.sql_dump_emitter(profile.dialect) {
+        let _ = facade
+            .execute_sql_multi(
+                sess.session_id,
+                profile.dialect,
+                emitter.consistent_snapshot_end_sql(),
+                ExecScope::AllStatements,
+                Some(1),
+            )
+            .await;
+    }
+    let _ = facade.close_session(sess.session_id).await;
+
+    if let Some(err) = write_err {
+        return Err(err);
+    }
+    if cancelled || terminal_state == RunState::Cancelled {
+        return Ok((rows_written, 0, true));
+    }
+    if terminal_state == RunState::Failed || terminal_state == RunState::UnknownAfterDisconnect {
+        return Err(run_err.unwrap_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Network,
+                ExecutionPhase::Stream,
+                KnownEffect::None,
+                true,
                 "全量流式导出在读取阶段中断，已清理临时文件并保留既有目标文件。",
                 "请检查网络连接后重新导出。",
             )
         }));
     }
 
-    if let Some(mut enc) = encoder {
+    if let Some((mut enc, _)) = encoder {
         enc.write_end(&mut writer)?;
     }
     let bytes = writer.finish_and_sync()?;
@@ -546,22 +1230,31 @@ impl StreamRowEncoder {
     pub fn write_start<W: Write>(&mut self, out: &mut W) -> Result<(), EngineError> {
         match &self.format {
             ExportFormat::Csv {
-                include_header: true,
+                include_header,
                 delimiter,
+                quote_char,
+                line_ending,
+                encoding,
                 ..
             } => {
-                for (i, col) in self.columns.iter().enumerate() {
-                    if i > 0 {
-                        write_io(out.write_all(&[*delimiter]))?;
-                    }
-                    write_io(write_csv_escaped_str(out, &col.name, *delimiter))?;
+                if *encoding == TextFileEncoding::Utf8Bom {
+                    write_io(out.write_all(&[0xEF, 0xBB, 0xBF]))?;
                 }
-                write_io(out.write_all(b"\r\n"))?;
+                if *include_header {
+                    for (i, col) in self.columns.iter().enumerate() {
+                        if i > 0 {
+                            write_io(out.write_all(&[*delimiter]))?;
+                        }
+                        write_io(write_csv_escaped_str(
+                            out,
+                            &col.name,
+                            *delimiter,
+                            *quote_char,
+                        ))?;
+                    }
+                    write_io(out.write_all(line_ending.as_bytes()))?;
+                }
             }
-            ExportFormat::Csv {
-                include_header: false,
-                ..
-            } => {}
             ExportFormat::Json {
                 style: JsonExportStyle::JsonArray,
                 ..
@@ -571,7 +1264,8 @@ impl StreamRowEncoder {
             ExportFormat::Json {
                 style: JsonExportStyle::Ndjson,
                 ..
-            } => {}
+            }
+            | ExportFormat::SqlScript { .. } => {}
         }
         Ok(())
     }
@@ -582,19 +1276,32 @@ impl StreamRowEncoder {
                 mode,
                 null_sentinel,
                 delimiter,
+                quote_char,
+                line_ending,
+                binary_encoding,
                 ..
             } => {
                 for (i, cell) in row.values.iter().enumerate() {
                     if i > 0 {
                         write_io(out.write_all(&[*delimiter]))?;
                     }
-                    write_io(write_csv_cell(out, cell, *mode, null_sentinel, *delimiter))?;
+                    write_io(write_csv_cell(
+                        out,
+                        cell,
+                        *mode,
+                        null_sentinel,
+                        *delimiter,
+                        *quote_char,
+                        *binary_encoding,
+                    ))?;
                 }
-                write_io(out.write_all(b"\r\n"))?;
+                write_io(out.write_all(line_ending.as_bytes()))?;
             }
             ExportFormat::Json {
                 style,
+                pretty_print,
                 preserve_big_numbers_as_string,
+                binary_encoding,
             } => {
                 if *style == JsonExportStyle::JsonArray {
                     if self.row_index > 0 {
@@ -602,16 +1309,20 @@ impl StreamRowEncoder {
                     }
                     write_io(out.write_all(b"  "))?;
                 }
+                let pretty = *style == JsonExportStyle::JsonArray && *pretty_print;
                 write_io(write_json_row(
                     out,
                     &self.json_keys,
                     row,
+                    pretty,
                     *preserve_big_numbers_as_string,
+                    *binary_encoding,
                 ))?;
                 if *style == JsonExportStyle::Ndjson {
                     write_io(out.write_all(b"\n"))?;
                 }
             }
+            ExportFormat::SqlScript { .. } => {}
         }
         self.row_index += 1;
         Ok(())
@@ -652,22 +1363,32 @@ fn write_csv_cell<W: Write>(
     mode: CsvExportMode,
     null_sentinel: &CsvNullSentinel,
     delimiter: u8,
+    quote_char: u8,
+    binary_encoding: BinaryEncoding,
 ) -> std::io::Result<()> {
     match value {
         TypedValue::Null | TypedValue::DbDefault => match null_sentinel {
             CsvNullSentinel::EmptyUnquoted => Ok(()),
-            CsvNullSentinel::Custom { token } => write_csv_escaped_str(out, token, delimiter),
+            CsvNullSentinel::Custom { token } => {
+                write_csv_escaped_str(out, token, delimiter, quote_char)
+            }
         },
-        TypedValue::EmptyString => out.write_all(b"\"\""),
+        TypedValue::EmptyString => {
+            if quote_char == 0 {
+                Ok(())
+            } else {
+                out.write_all(&[quote_char, quote_char])
+            }
+        }
         // Pure database numbers keep numeric representation even in SpreadsheetSafe mode.
         TypedValue::Int64(v) => write!(out, "{v}"),
         TypedValue::UInt64(v) => write!(out, "{v}"),
-        TypedValue::Decimal { raw, .. } => write_csv_escaped_str(out, raw, delimiter),
-        TypedValue::Temporal { raw, .. } => write_csv_escaped_str(out, raw, delimiter),
-        TypedValue::Text(s) => write_csv_text_cell(out, s, mode, delimiter),
+        TypedValue::Decimal { raw, .. } => write_csv_escaped_str(out, raw, delimiter, quote_char),
+        TypedValue::Temporal { raw, .. } => write_csv_escaped_str(out, raw, delimiter, quote_char),
+        TypedValue::Text(s) => write_csv_text_cell(out, s, mode, delimiter, quote_char),
         TypedValue::Unloaded { preview, .. } => {
             if let Some(p) = preview {
-                write_csv_text_cell(out, p, mode, delimiter)
+                write_csv_text_cell(out, p, mode, delimiter, quote_char)
             } else {
                 Ok(())
             }
@@ -676,11 +1397,8 @@ fn write_csv_cell<W: Write>(
         | TypedValue::Unknown {
             raw_bytes: bytes, ..
         } => {
-            out.write_all(b"0x")?;
-            for b in bytes {
-                write!(out, "{b:02x}")?;
-            }
-            Ok(())
+            let encoded = format_binary_bytes(bytes, binary_encoding);
+            write_csv_escaped_str(out, &encoded, delimiter, quote_char)
         }
     }
 }
@@ -690,14 +1408,15 @@ fn write_csv_text_cell<W: Write>(
     s: &str,
     mode: CsvExportMode,
     delimiter: u8,
+    quote_char: u8,
 ) -> std::io::Result<()> {
     if mode == CsvExportMode::SpreadsheetSafe && needs_spreadsheet_formula_escape(s) {
         let mut prefixed = String::with_capacity(s.len() + 1);
         prefixed.push('\'');
         prefixed.push_str(s);
-        return write_csv_escaped_str(out, &prefixed, delimiter);
+        return write_csv_escaped_str(out, &prefixed, delimiter, quote_char);
     }
-    write_csv_escaped_str(out, s, delimiter)
+    write_csv_escaped_str(out, s, delimiter, quote_char)
 }
 
 fn needs_spreadsheet_formula_escape(s: &str) -> bool {
@@ -708,36 +1427,70 @@ fn needs_spreadsheet_formula_escape(s: &str) -> bool {
     )
 }
 
-fn write_csv_escaped_str<W: Write>(out: &mut W, s: &str, delimiter: u8) -> std::io::Result<()> {
+fn write_csv_escaped_str<W: Write>(
+    out: &mut W,
+    s: &str,
+    delimiter: u8,
+    quote_char: u8,
+) -> std::io::Result<()> {
+    if quote_char == 0 {
+        return out.write_all(s.as_bytes());
+    }
     let needs_quote = s
         .as_bytes()
         .iter()
-        .any(|&b| b == delimiter || matches!(b, b'"' | b'\n' | b'\r'));
+        .any(|&b| b == delimiter || b == quote_char || matches!(b, b'\n' | b'\r'));
     if !needs_quote {
         return out.write_all(s.as_bytes());
     }
-    out.write_all(b"\"")?;
+    out.write_all(&[quote_char])?;
     for &byte in s.as_bytes() {
-        if byte == b'"' {
-            out.write_all(b"\"\"")?;
+        if byte == quote_char {
+            out.write_all(&[quote_char, quote_char])?;
         } else {
             out.write_all(&[byte])?;
         }
     }
-    out.write_all(b"\"")
+    out.write_all(&[quote_char])
 }
 
 fn write_json_row<W: Write>(
     out: &mut W,
     keys: &[String],
     row: &TypedRow,
+    pretty: bool,
     preserve_big_numbers_as_string: bool,
+    binary_encoding: BinaryEncoding,
 ) -> std::io::Result<()> {
-    out.write_all(b"{")?;
+    if !pretty {
+        out.write_all(b"{")?;
+        for (idx, cell) in row.values.iter().enumerate() {
+            if idx > 0 {
+                out.write_all(b",")?;
+            }
+            let fallback;
+            let key = if let Some(k) = keys.get(idx) {
+                k.as_str()
+            } else {
+                fallback = format!("col_{idx}");
+                fallback.as_str()
+            };
+            serde_json::to_writer(&mut *out, key).map_err(std::io::Error::other)?;
+            out.write_all(b":")?;
+            write_json_value(out, cell, preserve_big_numbers_as_string, binary_encoding)?;
+        }
+        return out.write_all(b"}");
+    }
+
+    if row.values.is_empty() {
+        return out.write_all(b"{}");
+    }
+    out.write_all(b"{\n")?;
     for (idx, cell) in row.values.iter().enumerate() {
         if idx > 0 {
-            out.write_all(b",")?;
+            out.write_all(b",\n")?;
         }
+        out.write_all(b"    ")?;
         let fallback;
         let key = if let Some(k) = keys.get(idx) {
             k.as_str()
@@ -746,16 +1499,17 @@ fn write_json_row<W: Write>(
             fallback.as_str()
         };
         serde_json::to_writer(&mut *out, key).map_err(std::io::Error::other)?;
-        out.write_all(b":")?;
-        write_json_value(out, cell, preserve_big_numbers_as_string)?;
+        out.write_all(b": ")?;
+        write_json_value(out, cell, preserve_big_numbers_as_string, binary_encoding)?;
     }
-    out.write_all(b"}")
+    out.write_all(b"\n  }")
 }
 
 fn write_json_value<W: Write>(
     out: &mut W,
     value: &TypedValue,
     preserve_big_numbers_as_string: bool,
+    binary_encoding: BinaryEncoding,
 ) -> std::io::Result<()> {
     match value {
         TypedValue::Null | TypedValue::DbDefault => out.write_all(b"null"),
@@ -792,14 +1546,107 @@ fn write_json_value<W: Write>(
         | TypedValue::Unknown {
             raw_bytes: bytes, ..
         } => {
+            let encoded = format_binary_bytes(bytes, binary_encoding);
+            serde_json::to_writer(out, &encoded).map_err(std::io::Error::other)
+        }
+    }
+}
+
+pub(crate) fn format_binary_bytes(bytes: &[u8], encoding: BinaryEncoding) -> String {
+    match encoding {
+        BinaryEncoding::HexPrefixed => {
             let mut hex = String::with_capacity(2 + bytes.len() * 2);
             hex.push_str("0x");
             for b in bytes {
                 use std::fmt::Write as _;
                 let _ = write!(&mut hex, "{b:02x}");
             }
-            serde_json::to_writer(out, &hex).map_err(std::io::Error::other)
+            hex
         }
+        BinaryEncoding::Base64 => encode_base64(bytes),
+    }
+}
+
+/// Pure RFC 4648 Base64 encoder (zero extra dependencies).
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+pub(crate) fn build_projected_column_indices(
+    columns: &[ColumnMeta],
+    selected_columns: Option<&[String]>,
+) -> Result<Vec<usize>, EngineError> {
+    let Some(selected) = selected_columns else {
+        return Ok((0..columns.len()).collect());
+    };
+    if selected.is_empty() {
+        return Err(EngineError::new(
+            ErrorCategory::Constraint,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            "列子集不能为空，请至少勾选一列进行导出。",
+            "请在导出选项中至少保留一个列。",
+        ));
+    }
+    let mut indices = Vec::with_capacity(selected.len());
+    for name in selected {
+        let idx = columns
+            .iter()
+            .position(|c| c.name == *name)
+            .ok_or_else(|| {
+                EngineError::new(
+                    ErrorCategory::Constraint,
+                    ExecutionPhase::Prepare,
+                    KnownEffect::None,
+                    false,
+                    format!("导出列子集中找不到列 `{name}`。"),
+                    "请刷新表结构后重新选择导出列。",
+                )
+            })?;
+        indices.push(idx);
+    }
+    Ok(indices)
+}
+
+pub(crate) fn project_columns(columns: &[ColumnMeta], indices: &[usize]) -> Vec<ColumnMeta> {
+    indices
+        .iter()
+        .enumerate()
+        .map(|(new_ord, &orig_idx)| {
+            let mut meta = columns[orig_idx].clone();
+            meta.ordinal = new_ord as u32;
+            meta
+        })
+        .collect()
+}
+
+pub(crate) fn project_row(row: &TypedRow, indices: &[usize]) -> TypedRow {
+    TypedRow {
+        values: indices
+            .iter()
+            .map(|&idx| row.values.get(idx).cloned().unwrap_or(TypedValue::Null))
+            .collect(),
     }
 }
 
@@ -818,9 +1665,10 @@ fn deduplicate_column_names(columns: &[ColumnMeta]) -> Vec<String> {
     out
 }
 
-fn build_unpaginated_browse_sql(
+pub(crate) fn build_unpaginated_browse_sql(
     dialect: Dialect,
     spec: &BrowseSpec,
+    selected_columns: Option<&[String]>,
 ) -> Result<String, EngineError> {
     validate_sql_identifier(&spec.target.database, "database")?;
     validate_sql_identifier(&spec.target.object_name, "table")?;
@@ -861,7 +1709,28 @@ fn build_unpaginated_browse_sql(
         }
     };
 
-    let mut sql = format!("SELECT * FROM {table_ref}");
+    let projection = if let Some(cols) = selected_columns {
+        if cols.is_empty() {
+            return Err(EngineError::new(
+                ErrorCategory::Constraint,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                "导出列子集不能为空。",
+                "请至少勾选一列。",
+            ));
+        }
+        let mut quoted = Vec::with_capacity(cols.len());
+        for col in cols {
+            validate_sql_identifier(col, "column")?;
+            quoted.push(q(col));
+        }
+        quoted.join(", ")
+    } else {
+        "*".to_owned()
+    };
+
+    let mut sql = format!("SELECT {projection} FROM {table_ref}");
     if !spec.filters.is_empty() {
         let mut clauses = Vec::with_capacity(spec.filters.len());
         for f in &spec.filters {
@@ -930,6 +1799,11 @@ fn describe_export_scope(spec: &ExportSpec) -> (ConnectionId, String) {
     let fmt_label = match &spec.format {
         ExportFormat::Csv {
             mode: CsvExportMode::Rfc4180Lossless,
+            delimiter,
+            ..
+        } if *delimiter == b'\t' => "TSV (RFC 4180)",
+        ExportFormat::Csv {
+            mode: CsvExportMode::Rfc4180Lossless,
             ..
         } => "CSV (RFC 4180)",
         ExportFormat::Csv {
@@ -944,11 +1818,22 @@ fn describe_export_scope(spec: &ExportSpec) -> (ConnectionId, String) {
             style: JsonExportStyle::Ndjson,
             ..
         } => "NDJSON",
+        ExportFormat::SqlScript { options } => match options.content {
+            SqlDumpContent::StructureOnly => "SQL（仅结构）",
+            SqlDumpContent::DataOnly => "SQL（仅数据）",
+            SqlDumpContent::StructureAndData => "SQL（结构与数据）",
+        },
     };
 
     match &spec.scope {
-        ExportScope::Selection { rows, .. } => (
-            ConnectionId("local_export".to_owned()),
+        ExportScope::Selection {
+            connection_id,
+            rows,
+            ..
+        } => (
+            connection_id
+                .clone()
+                .unwrap_or_else(|| ConnectionId("local_export".to_owned())),
             format!(
                 "导出选区 {} 行 → {fmt_label} ({})",
                 rows.len(),
@@ -991,10 +1876,22 @@ fn describe_export_scope(spec: &ExportSpec) -> (ConnectionId, String) {
             connection_id.clone(),
             format!("已确认 SQL 全量流式导出 {database} → {fmt_label}"),
         ),
+        ExportScope::MultiTable {
+            connection_id,
+            tables,
+            ..
+        } => (
+            connection_id.clone(),
+            format!(
+                "多表批量导出（{} 张表）→ {fmt_label} ({})",
+                tables.len(),
+                spec.target_label
+            ),
+        ),
     }
 }
 
-fn load_checked_profile(
+pub(crate) fn load_checked_profile(
     facade: &CoreEngineFacade,
     connection_id: &ConnectionId,
     expected_rev: u64,
@@ -1025,13 +1922,13 @@ fn load_checked_profile(
     Ok(profile)
 }
 
-fn missing_cred_err() -> EngineError {
+pub(crate) fn missing_cred_err() -> EngineError {
     EngineError::new(
         ErrorCategory::Auth,
         ExecutionPhase::Connect,
         KnownEffect::None,
         false,
-        "全量流式导出需要连接凭据。",
+        "全量流式导出或超长字段回读需要连接凭据。",
         "请确认 Keychain 已解锁并重试。",
     )
 }
@@ -1052,6 +1949,7 @@ fn record_export_failure(
             bytes_written: 0,
             elapsed_ms: started.elapsed().as_millis() as u64,
             phase_label: "导出失败（临时文件已清理）".to_owned(),
+            output_path: None,
         },
     );
     let _ = facade.store().record_execution_receipt(
@@ -1087,7 +1985,7 @@ fn create_private_temp_file(path: &Path) -> Result<File, EngineError> {
     })
 }
 
-fn write_io(res: std::io::Result<()>) -> Result<(), EngineError> {
+pub(crate) fn write_io(res: std::io::Result<()>) -> Result<(), EngineError> {
     res.map_err(|e| {
         EngineError::new(
             ErrorCategory::Internal,
@@ -1100,26 +1998,26 @@ fn write_io(res: std::io::Result<()>) -> Result<(), EngineError> {
     })
 }
 
-struct CountingBufWriter<W: Write> {
+pub(crate) struct CountingBufWriter<W: Write> {
     inner: BufWriter<W>,
     bytes: u64,
 }
 
 impl<W: Write> CountingBufWriter<W> {
-    fn new(w: W) -> Self {
+    pub(crate) fn new(w: W) -> Self {
         Self {
             inner: BufWriter::with_capacity(64 * 1024, w),
             bytes: 0,
         }
     }
 
-    const fn bytes_written(&self) -> u64 {
+    pub(crate) const fn bytes_written(&self) -> u64 {
         self.bytes
     }
 }
 
 impl CountingBufWriter<File> {
-    fn finish_and_sync(mut self) -> Result<u64, EngineError> {
+    pub(crate) fn finish_and_sync(mut self) -> Result<u64, EngineError> {
         write_io(self.inner.flush())?;
         let file = self.inner.into_inner().map_err(|e| {
             EngineError::new(
@@ -1151,6 +2049,8 @@ impl<W: Write> Write for CountingBufWriter<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CoreEngineConfig;
+    use tableray_domain::LineEnding;
 
     struct FailingDiskWriter {
         remaining: usize,
@@ -1176,6 +2076,10 @@ mod tests {
 
     #[test]
     fn csv_spreadsheet_safe_escapes_formulas_without_corrupting_negative_numbers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let engine =
+            CoreEngineFacade::initialize(CoreEngineConfig::with_data_dir(dir.path()), vec![])
+                .expect("init");
         let fmt = ExportFormat::Csv {
             mode: CsvExportMode::SpreadsheetSafe,
             null_sentinel: CsvNullSentinel::Custom {
@@ -1183,8 +2087,12 @@ mod tests {
             },
             include_header: true,
             delimiter: b',',
+            quote_char: b'"',
+            line_ending: LineEnding::Crlf,
+            encoding: TextFileEncoding::Utf8,
+            binary_encoding: BinaryEncoding::HexPrefixed,
         };
-        let preview = preview_export_sample(&fmt);
+        let preview = preview_export_sample(&engine, &fmt);
         assert!(preview.preview_text.contains("\\N"));
         assert!(preview.preview_text.contains("\"\""));
         // Negative decimal must stay numeric (-42.50), NOT '-42.50!
@@ -1198,7 +2106,54 @@ mod tests {
     }
 
     #[test]
-    fn json_preserves_big_integers_and_decimals_and_deduplicates_duplicate_columns() {
+    fn csv_utf8_bom_custom_delimiter_lf_and_base64_binary() {
+        let cols = vec![
+            ColumnMeta {
+                ordinal: 0,
+                name: "k".to_owned(),
+                dialect_type: "text".to_owned(),
+                nullable: false,
+            },
+            ColumnMeta {
+                ordinal: 1,
+                name: "raw".to_owned(),
+                dialect_type: "blob".to_owned(),
+                nullable: true,
+            },
+        ];
+        let rows = vec![TypedRow {
+            values: vec![
+                TypedValue::Text("中文".to_owned()),
+                TypedValue::Blob {
+                    bytes: b"hello".to_vec(),
+                    total_len: 5,
+                },
+            ],
+        }];
+        let mut buf = Vec::new();
+        encode_rows_to_writer(
+            &mut buf,
+            &cols,
+            &rows,
+            &ExportFormat::Csv {
+                mode: CsvExportMode::Rfc4180Lossless,
+                null_sentinel: CsvNullSentinel::EmptyUnquoted,
+                include_header: true,
+                delimiter: b'\t',
+                quote_char: b'"',
+                line_ending: LineEnding::Lf,
+                encoding: TextFileEncoding::Utf8Bom,
+                binary_encoding: BinaryEncoding::Base64,
+            },
+        )
+        .expect("encode tsv bom");
+        assert!(buf.starts_with(&[0xEF, 0xBB, 0xBF]));
+        let text = std::str::from_utf8(&buf[3..]).expect("utf8");
+        assert_eq!(text, "k\traw\n中文\taGVsbG8=\n");
+    }
+
+    #[test]
+    fn json_preserves_big_integers_and_decimals_and_supports_pretty_print() {
         let cols = vec![
             ColumnMeta {
                 ordinal: 0,
@@ -1229,7 +2184,9 @@ mod tests {
             &rows,
             &ExportFormat::Json {
                 style: JsonExportStyle::Ndjson,
+                pretty_print: false,
                 preserve_big_numbers_as_string: true,
+                binary_encoding: BinaryEncoding::HexPrefixed,
             },
         )
         .expect("encode ndjson");
@@ -1238,6 +2195,22 @@ mod tests {
             text.trim(),
             "{\"v\":\"18446744073709551615\",\"v_2\":\"12.3400\"}"
         );
+
+        let mut pretty_buf = Vec::new();
+        encode_rows_to_writer(
+            &mut pretty_buf,
+            &cols,
+            &rows,
+            &ExportFormat::Json {
+                style: JsonExportStyle::JsonArray,
+                pretty_print: true,
+                preserve_big_numbers_as_string: true,
+                binary_encoding: BinaryEncoding::HexPrefixed,
+            },
+        )
+        .expect("encode pretty json");
+        let pretty_text = String::from_utf8(pretty_buf).expect("utf8");
+        assert!(pretty_text.contains("    \"v\": \"18446744073709551615\",\n"));
     }
 
     #[test]
@@ -1266,6 +2239,10 @@ mod tests {
                 null_sentinel: CsvNullSentinel::EmptyUnquoted,
                 include_header: true,
                 delimiter: b',',
+                quote_char: b'"',
+                line_ending: LineEnding::Crlf,
+                encoding: TextFileEncoding::Utf8,
+                binary_encoding: BinaryEncoding::HexPrefixed,
             },
         );
         assert!(res.is_err());
@@ -1273,5 +2250,14 @@ mod tests {
             fs::read(&target).expect("read existing"),
             b"ORIGINAL_SAFE_CONTENT\n"
         );
+    }
+
+    #[test]
+    fn base64_encoder_matches_rfc4648_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
     }
 }

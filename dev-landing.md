@@ -317,7 +317,7 @@ flowchart TB
 
 | Crate | 边界类型 | 职责 | 对应蓝图 |
 |---|---|---|---|
-| `tableray-domain` | `OPEN` | 纯无 I/O 领域模型：`ObjectIdentity`（含可选 `schema`）、`SafetyProfile`、`CapabilityMatrix`、`TypedValue`、`SchemaSnapshot`（通用骨架 + 强类型方言扩展枚举）、`SchemaDiff`、`ChangePlan`、`VerificationItem`、`EngineError` 及 `DatabaseDriver` / `DialectNormalizer` / `DialectSqlEmitter` / `TunnelProvider` SPI trait | `蓝图 §4–§8, §11, 附录 B` |
+| `tableray-domain` | `OPEN` | 纯无 I/O 领域模型：`ObjectIdentity`（含可选 `schema`）、`SafetyProfile`、`CapabilityMatrix`、`TypedValue`、`SchemaSnapshot`（通用骨架 + 强类型方言扩展枚举）、`SchemaDiff`、`ChangePlan`、`VerificationItem`、`EngineError` 及 `DatabaseDriver` / `DialectNormalizer` / `DialectSqlEmitter` / `DialectSqlDumpEmitter` / `TunnelProvider` SPI trait | `蓝图 §4–§8, §11, 附录 B` |
 | `tableray-transport` | `CLOSED` | 窄职责基础设施层：双驱动共用 `rustls` 四档 `ServerCertVerifier` 与 OpenSSH 隧道租约管理（`BatchMode` / `SSH_ASKPASS`、主机密钥校验与进程组清理） | `蓝图 §4.2, §12.4` |
 | `tableray-runtime` | `CLOSED` | 全部核心业务编排：连接修订管理、会话与代次调度、背压分块缓冲、防竞态取消状态机、整行锁定复核（`ADR-0001`）、确定性差异与迁移脚本编排、CSV/JSON 流式交换、统一任务与待核实项持久化（`ADR-0002`） | `蓝图 §4–§10, §12` |
 | `tableray-mysql` | `CLOSED` | 实现 `tableray-domain` 的 MySQL 8.4 驱动与方言 SPI：`mysql_async` 封装、`information_schema` 快照采集、MySQL 8.4 规范化器与 SQL 生成器、`KILL QUERY` 控制与 `transaction_read_only` 下发 | `蓝图 §4.2, §5.3, §7.2` |
@@ -486,7 +486,7 @@ apps/macos/Packages/TableRayApp/
 
 ### 8.6 流式导出原子落盘与 CSV 分批导入
 
-- **导出**：双引擎结果流均经有界通道（`in_flight = 2`）流式编码直写目标目录内的 `.tableray-export-<ulid>.tmp`（`0600`），写完 `sync_all()` 后原子 `rename` 覆盖目标路径；取消或磁盘满时 `remove_file` 清理临时文件，已有目标文件零损毁。默认 RFC 4180 原始无损，可选勾选电子表格公式前缀转义。
+- **导出（[ADR-0013](docs/adr/0013-dialect-sql-dump-and-export-codecs.md)）**：双引擎结果流均经有界通道（`in_flight = 2`）流式编码直写目标目录内的 `.tableray-export-<ulid>.tmp`（`0600`），写完 `sync_all()` 后原子 `rename` 覆盖目标路径；取消或磁盘满时 `remove_file` 清理临时文件，已有目标文件零损毁。CSV/文本支持 RFC 4180 原始无损与电子表格安全转义、自定义分隔符、`UTF-8 BOM`、`CRLF/LF` 与二进制 `Hex/Base64`；JSON 支持数组/NDJSON、Pretty Print 与大数字符串保真；SQL 脚本导出经 `DialectSqlDumpEmitter` SPI 覆盖 MySQL 8.4 与 PostgreSQL 17 单表/多表仅结构/仅数据/结构与数据转储、只读可重复读一致性快照与未覆盖对象诚实清单；选区导出存在 `Unloaded` 长值时先经 `Browse` 会话按 `RowIdentity` 回读全值；网格 `Copy As`（SQL `INSERT`/`UPDATE`、TSV、CSV、JSON、Markdown）统一由引擎层序列化。
 - **导入**：阶段一全量流式预检 CSV 列数/非空/类型并汇总问题行；阶段二按每批 500 行参数化写入独立事务提交（`InsertOnly` 用标准 `INSERT`，`InsertIgnore` 在 MySQL 用 `INSERT IGNORE`、在 PostgreSQL 用 `INSERT ... ON CONFLICT DO NOTHING`），强制禁止服务端本地文件读取（MySQL `LOAD DATA LOCAL` / PostgreSQL 服务端 `COPY ... FROM` 路径）；任一批服务端报错即回滚该批、停止后续批次，并将失败批与剩余未读行导出为续传 CSV。
 
 ### 8.7 共用 TLS 四档、OpenSSH 隧道、凭据零残留与 `ReadOnlyGuard`

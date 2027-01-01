@@ -275,15 +275,21 @@ public struct WorkspaceDatabasePickerMenu: View {
     public let databases: [AppDatabaseEntry]
     public let activeDatabase: String?
     public let onSelectDatabase: (String) -> Void
+    public let onExportDatabaseMultiTable: (() -> Void)?
+    public let onQuickDumpDatabaseSql: ((AppSqlDumpContent) -> Void)?
 
     public init(
         databases: [AppDatabaseEntry],
         activeDatabase: String?,
-        onSelectDatabase: @escaping (String) -> Void
+        onSelectDatabase: @escaping (String) -> Void,
+        onExportDatabaseMultiTable: (() -> Void)? = nil,
+        onQuickDumpDatabaseSql: ((AppSqlDumpContent) -> Void)? = nil
     ) {
         self.databases = databases
         self.activeDatabase = activeDatabase
         self.onSelectDatabase = onSelectDatabase
+        self.onExportDatabaseMultiTable = onExportDatabaseMultiTable
+        self.onQuickDumpDatabaseSql = onQuickDumpDatabaseSql
     }
 
     public var body: some View {
@@ -306,6 +312,23 @@ public struct WorkspaceDatabasePickerMenu: View {
                     }
                 }
             }
+
+            if let activeDatabase, !activeDatabase.isEmpty, hasExportActions {
+                Divider()
+                if let onExportDatabaseMultiTable {
+                    Button("批量导出「\(activeDatabase)」多表 SQL…", action: onExportDatabaseMultiTable)
+                }
+                if let onQuickDumpDatabaseSql {
+                    Menu("转储「\(activeDatabase)」SQL 文件") {
+                        Button("结构与数据 (.sql)…") {
+                            onQuickDumpDatabaseSql(.structureAndData)
+                        }
+                        Button("仅结构 (.sql)…") {
+                            onQuickDumpDatabaseSql(.structureOnly)
+                        }
+                    }
+                }
+            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "cylinder.split.1x2")
@@ -317,7 +340,11 @@ public struct WorkspaceDatabasePickerMenu: View {
                 }
             }
         }
-        .help("切换当前焦点数据库")
+        .help("切换当前焦点数据库或导出当前库 SQL")
+    }
+
+    private var hasExportActions: Bool {
+        onExportDatabaseMultiTable != nil || onQuickDumpDatabaseSql != nil
     }
 
     private func dbMenuButton(_ dbEntry: AppDatabaseEntry) -> some View {

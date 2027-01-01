@@ -48,8 +48,10 @@ pub use edit::{
 };
 pub use error::{EngineError, ErrorCategory, ExecutionPhase, KnownEffect};
 pub use export::{
-    CsvExportMode, CsvNullSentinel, ExportFormat, ExportOutcome, ExportPreviewSample, ExportScope,
-    ExportSpec, JsonExportStyle, UnloadedCellLocator,
+    BinaryEncoding, CopyAsFormat, CopyAsRequest, CsvExportMode, CsvNullSentinel, ExportFormat,
+    ExportOutcome, ExportPreviewSample, ExportScope, ExportSpec, JsonExportStyle, LineEnding,
+    SqlDumpContent, SqlDumpHeaderContext, SqlExportOptions, SqlInsertStyle, TableExportItem,
+    TextFileEncoding, UnloadedCellLocator,
 };
 pub use identity::{
     CapabilityLevel, ConnectionId, Dialect, EphemeralCredential, ObjectIdentity, ObjectType,
@@ -81,9 +83,9 @@ pub use session::{
 };
 pub use spi::{
     BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome,
-    DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DriverCancelHandle, DriverSession,
-    NamedTypedValue, RowIdentity, SessionConnectRequest, SshTunnelSpec, StreamFinishSummary,
-    TunnelEndpoint, TunnelProvider, validate_sql_identifier,
+    DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DialectSqlDumpEmitter, DriverCancelHandle,
+    DriverSession, NamedTypedValue, RowIdentity, SessionConnectRequest, SshTunnelSpec,
+    StreamFinishSummary, TunnelEndpoint, TunnelProvider, validate_sql_identifier,
 };
 pub use sql_lexer::{
     ExecScope, SqlLocation, SqlStatementSpan, location_at_byte, split_sql_statements,

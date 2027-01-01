@@ -82,6 +82,8 @@ pub struct TaskProgress {
     pub bytes_written: u64,
     pub elapsed_ms: u64,
     pub phase_label: String,
+    #[serde(default)]
+    pub output_path: Option<String>,
 }
 
 /// Persisted `task_jobs` record exposed to Task Center UI and headless diagnostics.

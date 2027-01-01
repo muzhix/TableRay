@@ -7,6 +7,9 @@ public enum CommandID: String, Sendable, CaseIterable, Identifiable {
     case refreshTable
     case copySelectedCell
     case saveLocalOnly
+    case exportData
+    case exportDatabaseSql
+    case openTaskCenter
     case schemaCompare
     case dismissLayer
 
@@ -17,6 +20,7 @@ public enum CommandID: String, Sendable, CaseIterable, Identifiable {
 public struct CommandFocusContext: Sendable, Equatable {
     public let isEditingText: Bool
     public let hasActiveObject: Bool
+    public let hasActiveDatabase: Bool
     public let hasSelectedCell: Bool
     public let isRunInFlight: Bool
     public let isQuickOpenPresented: Bool
@@ -26,6 +30,7 @@ public struct CommandFocusContext: Sendable, Equatable {
     public init(
         isEditingText: Bool = false,
         hasActiveObject: Bool = false,
+        hasActiveDatabase: Bool = false,
         hasSelectedCell: Bool = false,
         isRunInFlight: Bool = false,
         isQuickOpenPresented: Bool = false,
@@ -34,6 +39,7 @@ public struct CommandFocusContext: Sendable, Equatable {
     ) {
         self.isEditingText = isEditingText
         self.hasActiveObject = hasActiveObject
+        self.hasActiveDatabase = hasActiveDatabase
         self.hasSelectedCell = hasSelectedCell
         self.isRunInFlight = isRunInFlight
         self.isQuickOpenPresented = isQuickOpenPresented
@@ -110,12 +116,23 @@ public enum CommandRegistry {
                 isEnabled: context.hasSelectedCell,
                 disabledReason: context.hasSelectedCell ? nil : "请先选中单元格。"
             )
-        case .saveLocalOnly:
-            resolveSaveLocalOnly(context: context)
-        case .schemaCompare:
-            resolveSchemaCompare()
+        case .saveLocalOnly, .exportData, .exportDatabaseSql, .openTaskCenter, .schemaCompare:
+            resolveTransferOrFileCommand(commandId, context: context)
         case .dismissLayer:
             resolveDismissLayer(context: context)
+        }
+    }
+
+    private static func resolveTransferOrFileCommand(
+        _ commandId: CommandID,
+        context: CommandFocusContext
+    ) -> CommandDescriptor {
+        switch commandId {
+        case .saveLocalOnly: resolveSaveLocalOnly(context: context)
+        case .exportData: resolveExportData(context: context)
+        case .exportDatabaseSql: resolveExportDatabaseSql(context: context)
+        case .openTaskCenter: resolveOpenTaskCenter()
+        default: resolveSchemaCompare()
         }
     }
 
@@ -128,6 +145,39 @@ public enum CommandRegistry {
             disabledReason: context.hasSavableLocalFile
                 ? nil
                 : "⌘S 仅保存本地 SQL 文件或草稿，绝不向数据库提交写入。",
+            mutatesDatabase: false
+        )
+    }
+
+    private static func resolveExportData(context: CommandFocusContext) -> CommandDescriptor {
+        CommandDescriptor(
+            id: .exportData,
+            title: "导出数据 / SQL 脚本…",
+            shortcutDisplay: "⌘⇧E",
+            isEnabled: context.hasActiveObject,
+            disabledReason: context.hasActiveObject ? nil : "请先打开一个表或查询结果标签。",
+            mutatesDatabase: false
+        )
+    }
+
+    private static func resolveExportDatabaseSql(context: CommandFocusContext) -> CommandDescriptor {
+        CommandDescriptor(
+            id: .exportDatabaseSql,
+            title: "批量导出当前库多表 SQL…",
+            shortcutDisplay: "",
+            isEnabled: context.hasActiveDatabase,
+            disabledReason: context.hasActiveDatabase ? nil : "请先选择或连接到目标数据库。",
+            mutatesDatabase: false
+        )
+    }
+
+    private static func resolveOpenTaskCenter() -> CommandDescriptor {
+        CommandDescriptor(
+            id: .openTaskCenter,
+            title: "打开任务中心与待核实项",
+            shortcutDisplay: "⌘⇧J",
+            isEnabled: true,
+            disabledReason: nil,
             mutatesDatabase: false
         )
     }

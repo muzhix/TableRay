@@ -145,8 +145,16 @@ public extension EngineClient {
     }
 
     func previewExportSample(format: AppExportFormat) -> AppExportPreviewSample {
-        let out = handle.previewExportSample(format: EngineM3BridgeMapper.toFfiExportFormat(format))
+        let out = handle.previewExportSample(format: EngineExportBridgeMapper.toFfiExportFormat(format))
         return AppExportPreviewSample(previewText: out.previewText, warnings: out.warnings)
+    }
+
+    func formatRowsCopyAs(request: AppCopyAsRequest) throws -> String {
+        do {
+            return try handle.formatRowsCopyAs(req: EngineExportBridgeMapper.toFfiCopyAsRequest(request))
+        } catch {
+            throw EngineBridgeMapper.mapError(error)
+        }
     }
 
     func startExport(
@@ -157,7 +165,7 @@ public extension EngineClient {
     ) async throws -> AppExportOutcome {
         do {
             let out = try await handle.startExport(
-                spec: EngineM3BridgeMapper.toFfiExportSpec(spec),
+                spec: EngineExportBridgeMapper.toFfiExportSpec(spec),
                 targetPath: targetPath,
                 password: password,
                 sshPassword: sshPassword
@@ -167,7 +175,8 @@ public extension EngineClient {
                 rowsWritten: out.rowsWritten,
                 bytesWritten: out.bytesWritten,
                 outputPath: out.outputPath,
-                cancelled: out.cancelled
+                cancelled: out.cancelled,
+                uncoveredSummary: out.uncoveredSummary
             )
         } catch {
             throw EngineBridgeMapper.mapError(error)

@@ -152,7 +152,8 @@ enum EngineM3BridgeMapper {
                 totalRowsEstimate: job.progress.totalRowsEstimate,
                 bytesWritten: job.progress.bytesWritten,
                 elapsedMs: job.progress.elapsedMs,
-                phaseLabel: job.progress.phaseLabel
+                phaseLabel: job.progress.phaseLabel,
+                outputPath: job.progress.outputPath
             ),
             startedAt: job.startedAt,
             finishedAt: job.finishedAt
@@ -188,69 +189,6 @@ enum EngineM3BridgeMapper {
             rowDetails: res.rowDetails.enumerated().map { idx, detail in
                 fromFfiProbeDetail(detail, index: idx)
             }
-        )
-    }
-
-    static func toFfiExportFormat(_ fmt: AppExportFormat) -> FfiExportFormat {
-        switch fmt {
-        case let .csv(mode, nullSentinel, includeHeader, delimiter):
-            let ffiMode: FfiCsvExportMode = mode == .rfc4180Lossless ? .rfc4180Lossless : .spreadsheetSafe
-            let ffiNull: FfiCsvNullSentinel = switch nullSentinel {
-            case .emptyUnquoted: .emptyUnquoted
-            case let .custom(token): .custom(token: token)
-            }
-            return .csv(
-                mode: ffiMode,
-                nullSentinel: ffiNull,
-                includeHeader: includeHeader,
-                delimiter: delimiter
-            )
-        case let .json(style, preserveBig):
-            let ffiStyle: FfiJsonExportStyle = style == .jsonArray ? .jsonArray : .ndjson
-            return .json(style: ffiStyle, preserveBigNumbersAsString: preserveBig)
-        }
-    }
-
-    static func toFfiExportSpec(_ spec: AppExportSpec) -> FfiExportSpec {
-        let ffiScope: FfiExportScope = switch spec.scope {
-        case let .selection(columns, rows, locators):
-            .selection(
-                columns: columns.map(toFfiColumnMeta),
-                rows: rows.map(toFfiRow),
-                unloadedLocators: locators.map {
-                    FfiUnloadedCellLocator(
-                        rowIndex: $0.rowIndex,
-                        columnOrdinal: $0.columnOrdinal,
-                        columnName: $0.columnName,
-                        rowIdentity: EngineBridgeMapper.toFfiRowIdentity($0.rowIdentity)
-                    )
-                }
-            )
-        case let .loadedBuffer(columns, rows, isTruncated):
-            .loadedBuffer(
-                columns: columns.map(toFfiColumnMeta),
-                rows: rows.map(toFfiRow),
-                isTruncated: isTruncated
-            )
-        case let .fullTableBrowse(connId, rev, browseSpec):
-            .fullTableBrowse(
-                connectionId: connId,
-                configRevision: rev,
-                browseSpec: EngineM2BridgeMapper.toFfiBrowseSpec(browseSpec)
-            )
-        case let .fullConfirmedQuery(connId, rev, database, schema, sql):
-            .fullConfirmedQuery(
-                connectionId: connId,
-                configRevision: rev,
-                database: database,
-                schema: schema,
-                confirmedSql: sql
-            )
-        }
-        return FfiExportSpec(
-            scope: ffiScope,
-            format: toFfiExportFormat(spec.format),
-            targetLabel: spec.targetLabel
         )
     }
 }

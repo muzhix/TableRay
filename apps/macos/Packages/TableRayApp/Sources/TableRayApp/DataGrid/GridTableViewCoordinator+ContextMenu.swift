@@ -26,7 +26,7 @@ extension GridTableViewRepresentable.Coordinator: NSMenuDelegate {
 
     private func populateExistingRowMenu(_ menu: NSMenu, canEdit: Bool) {
         menu.addItem(makeMenuItem("精确复制单元格原值 (⌘C)", action: #selector(contextCopyCell)))
-        menu.addItem(makeMenuItem("复制整行为 JSON", action: #selector(contextCopyRowJson)))
+        menu.addItem(makeCopyAsSubmenuItem())
         menu.addItem(.separator())
         if canEdit {
             menu.addItem(makeMenuItem("原位编辑单元格 (↵)", action: #selector(contextInlineEditCell)))
@@ -78,8 +78,74 @@ extension GridTableViewRepresentable.Coordinator: NSMenuDelegate {
         copyCell(gridRow: row, kind: kind, ordinal: ordinal)
     }
 
+    private func makeCopyAsSubmenuItem() -> NSMenuItem {
+        let rows = targetExistingRowIndices()
+        let title = rows.count > 1 ? "复制为（已选 \(rows.count) 行）" : "复制为"
+        let rootItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: title)
+        sub.autoenablesItems = false
+        sub.addItem(makeMenuItem("SQL INSERT 语句（批量）", action: #selector(contextCopySqlInsertExtended)))
+        sub.addItem(makeMenuItem("SQL INSERT 语句（逐行）", action: #selector(contextCopySqlInsertSingle)))
+
+        let updateTitle = parent.canCopyAsSqlUpdate ? "SQL UPDATE 语句" : "SQL UPDATE 语句（需完整主键）"
+        let updateItem = makeMenuItem(updateTitle, action: #selector(contextCopySqlUpdate))
+        updateItem.isEnabled = parent.canCopyAsSqlUpdate
+        sub.addItem(updateItem)
+
+        sub.addItem(.separator())
+        sub.addItem(makeMenuItem("TSV（列名与数据）", action: #selector(contextCopyTsvHeaderAndData)))
+        sub.addItem(makeMenuItem("TSV（仅数据）", action: #selector(contextCopyTsvDataOnly)))
+        sub.addItem(makeMenuItem("TSV（仅列名）", action: #selector(contextCopyTsvHeaderOnly)))
+        sub.addItem(makeMenuItem("CSV（含列名）", action: #selector(contextCopyCsv)))
+
+        sub.addItem(.separator())
+        sub.addItem(makeMenuItem("JSON（格式化）", action: #selector(contextCopyRowJson)))
+        sub.addItem(makeMenuItem("Markdown 表格", action: #selector(contextCopyMarkdown)))
+        rootItem.submenu = sub
+        return rootItem
+    }
+
+    private func targetExistingRowIndices() -> [Int] {
+        guard let (clickedRow, _) = targetRowAndOrdinal() else { return [] }
+        if let tableView, tableView.selectedRowIndexes.contains(clickedRow), tableView.selectedRowIndexes.count > 1 {
+            return tableView.selectedRowIndexes
+                .compactMap { row -> Int? in
+                    if case let .existing(idx) = rowKind(for: row) { return idx }
+                    return nil
+                }
+                .sorted()
+        }
+        if case let .existing(idx) = rowKind(for: clickedRow) {
+            return [idx]
+        }
+        return []
+    }
+
+    private func dispatchCopyRowsAs(_ format: AppCopyAsFormat) {
+        let indices = targetExistingRowIndices()
+        guard !indices.isEmpty else { return }
+        if let onCopyRowsAs = parent.onCopyRowsAs {
+            onCopyRowsAs(indices, format)
+            return
+        }
+        if case .json = format, let first = indices.first {
+            let json = GridColumnLayoutHelper.rowAsPrettyJson(
+                columns: parent.columns,
+                row: parent.rows[first]
+            )
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(json, forType: .string)
+        }
+    }
+
     @objc func contextCopyRowJson() {
-        guard let (row, _) = targetRowAndOrdinal(), case let .existing(rowIdx) = rowKind(for: row) else { return }
+        let indices = targetExistingRowIndices()
+        guard !indices.isEmpty else { return }
+        if let onCopyRowsAs = parent.onCopyRowsAs {
+            onCopyRowsAs(indices, .json(pretty: true, preserveBigNumbersAsString: true))
+            return
+        }
+        guard let rowIdx = indices.first else { return }
         if let onCopyRowAsJson = parent.onCopyRowAsJson {
             onCopyRowAsJson(rowIdx)
         } else {
@@ -90,6 +156,39 @@ extension GridTableViewRepresentable.Coordinator: NSMenuDelegate {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(json, forType: .string)
         }
+    }
+
+    @objc func contextCopySqlInsertExtended() {
+        dispatchCopyRowsAs(.sqlInsert(includeColumnNames: true, extended: true))
+    }
+
+    @objc func contextCopySqlInsertSingle() {
+        dispatchCopyRowsAs(.sqlInsert(includeColumnNames: true, extended: false))
+    }
+
+    @objc func contextCopySqlUpdate() {
+        guard parent.canCopyAsSqlUpdate else { return }
+        dispatchCopyRowsAs(.sqlUpdate)
+    }
+
+    @objc func contextCopyTsvHeaderAndData() {
+        dispatchCopyRowsAs(.tsv(includeHeader: true, headerOnly: false))
+    }
+
+    @objc func contextCopyTsvDataOnly() {
+        dispatchCopyRowsAs(.tsv(includeHeader: false, headerOnly: false))
+    }
+
+    @objc func contextCopyTsvHeaderOnly() {
+        dispatchCopyRowsAs(.tsv(includeHeader: true, headerOnly: true))
+    }
+
+    @objc func contextCopyCsv() {
+        dispatchCopyRowsAs(.csv(includeHeader: true, mode: .rfc4180Lossless))
+    }
+
+    @objc func contextCopyMarkdown() {
+        dispatchCopyRowsAs(.markdownTable)
     }
 
     @objc func contextInspectRow() {

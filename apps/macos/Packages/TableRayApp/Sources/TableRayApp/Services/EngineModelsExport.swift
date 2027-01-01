@@ -1,10 +1,132 @@
 import Foundation
 
-// MARK: - M3 Export Specification & Outcome Models
+// MARK: - Export & Copy-As Specification Models (`blueprint.md §8`, `ADR-0013`)
+
+public enum AppTextFileEncoding: String, CaseIterable, Identifiable, Sendable, Equatable {
+    case utf8
+    case utf8Bom
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .utf8: "UTF-8"
+        case .utf8Bom: "UTF-8 with BOM（兼容 Excel 中文）"
+        }
+    }
+}
+
+public enum AppLineEnding: String, CaseIterable, Identifiable, Sendable, Equatable {
+    case crlf
+    case unixLf
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .crlf: "CRLF (\\r\\n · RFC 4180)"
+        case .unixLf: "LF (\\n · Unix / macOS)"
+        }
+    }
+}
+
+public enum AppBinaryEncoding: String, CaseIterable, Identifiable, Sendable, Equatable {
+    case hexPrefixed
+    case base64
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .hexPrefixed: "十六进制 (0x...)"
+        case .base64: "Base64"
+        }
+    }
+}
+
+public enum AppSqlDumpContent: String, CaseIterable, Identifiable, Sendable, Equatable {
+    case structureOnly
+    case dataOnly
+    case structureAndData
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .structureOnly: "仅结构 (DDL)"
+        case .dataOnly: "仅数据 (INSERT)"
+        case .structureAndData: "结构与数据 (DDL + INSERT)"
+        }
+    }
+}
+
+public enum AppSqlInsertStyle: Sendable, Equatable {
+    case singleRow
+    case extended(maxRowsPerStmt: UInt32, maxBytesPerStmt: UInt32)
+    case insertIgnore(maxRowsPerStmt: UInt32, maxBytesPerStmt: UInt32)
+}
+
+public struct AppSqlExportOptions: Sendable, Equatable {
+    public var dialect: AppDialect
+    public var content: AppSqlDumpContent
+    public var insertStyle: AppSqlInsertStyle
+    public var includeColumnNames: Bool
+    public var includeDropTable: Bool
+    public var dropCascade: Bool
+    public var wrapInTransaction: Bool
+    public var disableForeignKeyChecks: Bool
+    public var syncAutoIncrementOrSequence: Bool
+    public var includeIndexesAndConstraints: Bool
+    public var overrideTargetTableName: String?
+    public var lineEnding: AppLineEnding
+
+    public init(
+        dialect: AppDialect,
+        content: AppSqlDumpContent = .structureAndData,
+        insertStyle: AppSqlInsertStyle = .extended(maxRowsPerStmt: 500, maxBytesPerStmt: 1_048_576),
+        includeColumnNames: Bool = true,
+        includeDropTable: Bool = false,
+        dropCascade: Bool = false,
+        wrapInTransaction: Bool = true,
+        disableForeignKeyChecks: Bool? = nil,
+        syncAutoIncrementOrSequence: Bool = true,
+        includeIndexesAndConstraints: Bool = true,
+        overrideTargetTableName: String? = nil,
+        lineEnding: AppLineEnding = .unixLf
+    ) {
+        self.dialect = dialect
+        self.content = content
+        self.insertStyle = insertStyle
+        self.includeColumnNames = includeColumnNames
+        self.includeDropTable = includeDropTable
+        self.dropCascade = dropCascade
+        self.wrapInTransaction = wrapInTransaction
+        self.disableForeignKeyChecks = disableForeignKeyChecks ?? (dialect == .mysql84)
+        self.syncAutoIncrementOrSequence = syncAutoIncrementOrSequence
+        self.includeIndexesAndConstraints = includeIndexesAndConstraints
+        self.overrideTargetTableName = overrideTargetTableName
+        self.lineEnding = lineEnding
+    }
+}
 
 public enum AppExportFormat: Sendable, Equatable {
-    case csv(mode: AppCsvExportMode, nullSentinel: AppCsvNullSentinel, includeHeader: Bool, delimiter: UInt8)
-    case json(style: AppJsonExportStyle, preserveBigNumbersAsString: Bool)
+    case csv(
+        mode: AppCsvExportMode,
+        nullSentinel: AppCsvNullSentinel,
+        includeHeader: Bool,
+        delimiter: UInt8,
+        quoteChar: UInt8 = UInt8(ascii: "\""),
+        lineEnding: AppLineEnding = .crlf,
+        encoding: AppTextFileEncoding = .utf8,
+        binaryEncoding: AppBinaryEncoding = .hexPrefixed
+    )
+    case json(
+        style: AppJsonExportStyle,
+        prettyPrint: Bool = false,
+        preserveBigNumbersAsString: Bool,
+        binaryEncoding: AppBinaryEncoding = .hexPrefixed
+    )
+    case sqlScript(options: AppSqlExportOptions)
 }
 
 public struct AppUnloadedCellLocator: Sendable, Equatable {
@@ -12,18 +134,79 @@ public struct AppUnloadedCellLocator: Sendable, Equatable {
     public let columnOrdinal: UInt32
     public let columnName: String
     public let rowIdentity: AppRowIdentity
+
+    public init(
+        rowIndex: UInt32,
+        columnOrdinal: UInt32,
+        columnName: String,
+        rowIdentity: AppRowIdentity
+    ) {
+        self.rowIndex = rowIndex
+        self.columnOrdinal = columnOrdinal
+        self.columnName = columnName
+        self.rowIdentity = rowIdentity
+    }
+}
+
+public struct AppTableExportItem: Sendable, Equatable, Identifiable {
+    public let target: AppObjectIdentity
+    public let selectedColumns: [String]?
+    public let browseSpec: AppBrowseSpec?
+
+    public var id: String {
+        target.schema.map { "\(target.database).\($0).\(target.objectName)" }
+            ?? "\(target.database).\(target.objectName)"
+    }
+
+    public init(
+        target: AppObjectIdentity,
+        selectedColumns: [String]? = nil,
+        browseSpec: AppBrowseSpec? = nil
+    ) {
+        self.target = target
+        self.selectedColumns = selectedColumns
+        self.browseSpec = browseSpec
+    }
 }
 
 public enum AppExportScope: Sendable, Equatable {
-    case selection(columns: [AppColumnMeta], rows: [AppTypedRow], unloadedLocators: [AppUnloadedCellLocator])
-    case loadedBuffer(columns: [AppColumnMeta], rows: [AppTypedRow], isTruncated: Bool)
-    case fullTableBrowse(connectionId: String, configRevision: UInt64, browseSpec: AppBrowseSpec)
+    case selection(
+        connectionId: String? = nil,
+        configRevision: UInt64? = nil,
+        sourceIdentity: AppObjectIdentity? = nil,
+        columns: [AppColumnMeta],
+        rows: [AppTypedRow],
+        unloadedLocators: [AppUnloadedCellLocator],
+        selectedColumns: [String]? = nil
+    )
+    case loadedBuffer(
+        sourceIdentity: AppObjectIdentity? = nil,
+        columns: [AppColumnMeta],
+        rows: [AppTypedRow],
+        isTruncated: Bool,
+        selectedColumns: [String]? = nil
+    )
+    case fullTableBrowse(
+        connectionId: String,
+        configRevision: UInt64,
+        browseSpec: AppBrowseSpec,
+        selectedColumns: [String]? = nil,
+        consistentSnapshot: Bool = false
+    )
     case fullConfirmedQuery(
         connectionId: String,
         configRevision: UInt64,
         database: String,
         schema: String?,
-        confirmedSql: String
+        confirmedSql: String,
+        selectedColumns: [String]? = nil
+    )
+    case multiTable(
+        connectionId: String,
+        configRevision: UInt64,
+        tables: [AppTableExportItem],
+        consistentSnapshot: Bool = true,
+        continueOnTableError: Bool = false
     )
 }
 
@@ -50,4 +233,39 @@ public struct AppExportOutcome: Sendable, Equatable {
     public let bytesWritten: UInt64
     public let outputPath: String
     public let cancelled: Bool
+    public let uncoveredSummary: [String]
+}
+
+public enum AppCopyAsFormat: Sendable, Equatable {
+    case tsv(includeHeader: Bool, headerOnly: Bool)
+    case csv(includeHeader: Bool, mode: AppCsvExportMode)
+    case json(pretty: Bool, preserveBigNumbersAsString: Bool)
+    case sqlInsert(includeColumnNames: Bool, extended: Bool)
+    case sqlUpdate
+    case markdownTable
+}
+
+public struct AppCopyAsRequest: Sendable, Equatable {
+    public let dialect: AppDialect
+    public let target: AppObjectIdentity?
+    public let columns: [AppColumnMeta]
+    public let rows: [AppTypedRow]
+    public let primaryKeyColumns: [String]
+    public let format: AppCopyAsFormat
+
+    public init(
+        dialect: AppDialect,
+        target: AppObjectIdentity?,
+        columns: [AppColumnMeta],
+        rows: [AppTypedRow],
+        primaryKeyColumns: [String],
+        format: AppCopyAsFormat
+    ) {
+        self.dialect = dialect
+        self.target = target
+        self.columns = columns
+        self.rows = rows
+        self.primaryKeyColumns = primaryKeyColumns
+        self.format = format
+    }
 }

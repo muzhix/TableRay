@@ -142,20 +142,23 @@ struct WorkspaceM3TransferSheetsModifier: ViewModifier {
         ExportSheetView(
             engine: controller.engine,
             targetLabel: exportCtx.targetLabel,
+            dialect: exportCtx.dialect,
             environmentTag: controller.profile.environmentTag,
             safetyProfile: controller.profile.safetyProfile,
+            availableColumns: exportCtx.loadedColumns,
             selectionRowCount: exportCtx.selectionRows.count,
+            unloadedCellCount: exportCtx.selectionUnloadedLocators.count,
             loadedRowCount: exportCtx.loadedRows.count,
             isLoadedTruncated: exportCtx.isLoadedTruncated,
             fullQueryDisplaySql: exportCtx.fullConfirmedSql,
             supportsFullExport: exportCtx.fullBrowseSpec != nil || exportCtx.fullConfirmedSql != nil,
+            multiTables: exportCtx.multiTables,
+            initialFormatIsSql: exportCtx.initialFormatIsSql,
             onCancel: { controller.activeExportPresentation = nil },
-            onStartExport: { scopeChoice, format, url in
+            onStartExport: { request in
                 controller.startExportJob(
                     presentation: exportCtx,
-                    scopeChoice: scopeChoice,
-                    format: format,
-                    destinationURL: url
+                    request: request
                 )
             }
         )
@@ -175,6 +178,9 @@ struct WorkspaceM3TransferSheetsModifier: ViewModifier {
             },
             onCancelTask: { controller.cancelBackgroundTask(taskId: $0) },
             onLoadReceipts: { controller.loadReceipts(for: $0) },
+            onOpenSqlFile: { path in
+                Task { await controller.openExportedSqlFileInTab(path: path) }
+            },
             onClose: { controller.isTaskCenterPresented = false }
         )
     }

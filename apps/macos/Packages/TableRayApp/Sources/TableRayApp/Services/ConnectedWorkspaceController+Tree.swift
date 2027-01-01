@@ -40,7 +40,12 @@ public extension ConnectedWorkspaceController {
             await expandDatabaseNode(node, database: dbEntry.name, sessionId: metaId)
         case let .schema(database, schemaEntry):
             await expandSchemaNode(node, database: database, schema: schemaEntry.name, sessionId: metaId)
-        case .section, .object, .placeholder:
+        case let .section(_, _, containerDatabase):
+            if let database = containerDatabase {
+                await loadFocusedDatabaseTree(database: database, sessionId: metaId)
+                return
+            }
+        case .object, .placeholder:
             break
         }
         treeRoots = Array(treeRoots)
@@ -136,7 +141,7 @@ private extension ConnectedWorkspaceController {
         var sections: [ObjectTreeNode] = [
             ObjectTreeNode(
                 id: "sec:tables:\(database)",
-                kind: .section(title: "表 (\(tables.count))", autoExpand: true),
+                kind: .section(title: "表 (\(tables.count))", autoExpand: true, containerDatabase: database),
                 children: makeObjectNodes(tables),
                 isLoaded: true
             ),
@@ -145,7 +150,7 @@ private extension ConnectedWorkspaceController {
             sections.append(
                 ObjectTreeNode(
                     id: "sec:views:\(database)",
-                    kind: .section(title: "视图 (\(views.count))", autoExpand: true),
+                    kind: .section(title: "视图 (\(views.count))", autoExpand: true, containerDatabase: database),
                     children: makeObjectNodes(views),
                     isLoaded: true
                 )

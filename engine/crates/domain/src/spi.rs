@@ -5,13 +5,14 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BrowsePageResult, BrowseSpec, CapabilityMatrix, CompareEndpointDisplay,
+    BrowsePageResult, BrowseSpec, CapabilityMatrix, ColumnMeta, CompareEndpointDisplay,
     CompareEndpointIdentity, ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES, DatabaseEntry,
     DatabaseSchemaSnapshot, Dialect, DriverDescriptor, EngineError, EphemeralCredential,
     ErrorCategory, ExecutionPhase, ImportConflictStrategy, KnownEffect, MultiResultExecutionReport,
     ObjectIdentity, ObjectSummary, SafetyProfile, SchemaNamespaceEntry, SessionGeneration,
-    SessionPurpose, SnapshotScopeKind, SqlStatementSpan, SshPolicy, TableEditCapability,
-    TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedValue,
+    SessionPurpose, SnapshotScopeKind, SqlDumpHeaderContext, SqlExportOptions, SqlStatementSpan,
+    SshPolicy, TableEditCapability, TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState,
+    TypedBatch, TypedValue, UncoveredSchemaItem,
 };
 
 /// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
@@ -355,6 +356,71 @@ pub trait DatabaseDriver: Send + Sync {
         req: SessionConnectRequest,
         session_gen: SessionGeneration,
     ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>>;
+}
+
+/// Pure, I/O-free dialect SQL dump & Copy-As emitter SPI (`ADR-0013`).
+///
+/// Implemented by `tableray-mysql` and `tableray-postgres`, injected into `CoreEngineFacade`
+/// by `tableray-ffi` and `tableray-acceptance` so `tableray-runtime` stays driver-free.
+pub trait DialectSqlDumpEmitter: Send + Sync {
+    fn dialect(&self) -> Dialect;
+
+    /// File header comment documenting dialect, source scope, timestamp, snapshot mode, and uncovered objects.
+    fn emit_file_header(&self, ctx: &SqlDumpHeaderContext, opts: &SqlExportOptions) -> String;
+
+    /// Session prologue (e.g., MySQL `SET NAMES` / `FOREIGN_KEY_CHECKS=0`; PG `standard_conforming_strings`).
+    fn emit_session_prologue(&self, opts: &SqlExportOptions) -> String;
+
+    /// Single-table DDL statements plus any `UncoveredSchemaItem`s not represented in the dump.
+    fn emit_table_ddl(
+        &self,
+        snapshot: &TableSchemaSnapshot,
+        opts: &SqlExportOptions,
+    ) -> Result<(String, Vec<UncoveredSchemaItem>), EngineError>;
+
+    /// Exact dialect SQL literal derived strictly from `TypedValue` and column metadata.
+    fn format_typed_value_literal(
+        &self,
+        value: &TypedValue,
+        column: &ColumnMeta,
+    ) -> Result<String, EngineError>;
+
+    /// Prefix of an `INSERT` statement (up to and including `VALUES `).
+    fn emit_insert_prefix(
+        &self,
+        target: &ObjectIdentity,
+        columns: &[ColumnMeta],
+        opts: &SqlExportOptions,
+    ) -> Result<String, EngineError>;
+
+    /// Suffix terminating an `INSERT` statement (e.g., `;` or ` ON CONFLICT DO NOTHING;`).
+    fn emit_insert_suffix(&self, opts: &SqlExportOptions) -> &'static str;
+
+    /// Post-data statements for a single table (e.g., PostgreSQL `SELECT setval(...)`).
+    fn emit_table_post_data(
+        &self,
+        snapshot: &TableSchemaSnapshot,
+        opts: &SqlExportOptions,
+    ) -> String;
+
+    /// Session epilogue (e.g., restore `FOREIGN_KEY_CHECKS` and `COMMIT;`).
+    fn emit_session_epilogue(&self, opts: &SqlExportOptions) -> String;
+
+    /// Generates a single-row `UPDATE` statement for grid `Copy As -> SQL UPDATE` using PK values.
+    fn emit_copy_update_statement(
+        &self,
+        target: &ObjectIdentity,
+        pk_columns: &[ColumnMeta],
+        pk_values: &[TypedValue],
+        columns: &[ColumnMeta],
+        values: &[TypedValue],
+    ) -> Result<String, EngineError>;
+
+    /// Statements executed on a dedicated `Browse` session to enter a read-only consistent snapshot.
+    fn consistent_snapshot_begin_sql(&self) -> &'static [&'static str];
+
+    /// Statement executed on the `Browse` session to close the consistent snapshot transaction.
+    fn consistent_snapshot_end_sql(&self) -> &'static str;
 }
 
 /// Validates a SQL identifier before dialect quoting (rejects empty names and NUL bytes).

@@ -247,6 +247,23 @@ public struct AppTaskProgress: Sendable, Equatable {
     public let bytesWritten: UInt64
     public let elapsedMs: UInt64
     public let phaseLabel: String
+    public let outputPath: String?
+
+    public init(
+        rowsProcessed: UInt64,
+        totalRowsEstimate: UInt64?,
+        bytesWritten: UInt64,
+        elapsedMs: UInt64,
+        phaseLabel: String,
+        outputPath: String? = nil
+    ) {
+        self.rowsProcessed = rowsProcessed
+        self.totalRowsEstimate = totalRowsEstimate
+        self.bytesWritten = bytesWritten
+        self.elapsedMs = elapsedMs
+        self.phaseLabel = phaseLabel
+        self.outputPath = outputPath
+    }
 }
 
 public struct AppTaskJobRecord: Sendable, Equatable, Identifiable {

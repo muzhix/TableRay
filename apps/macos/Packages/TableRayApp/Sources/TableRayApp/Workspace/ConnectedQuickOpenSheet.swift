@@ -74,12 +74,47 @@ public struct ConnectedQuickOpenSheet: View {
                 .openSqlTab(tabId: "sql:\(tab.id.uuidString)", title: tab.title, database: tab.databaseName)
             }
         )
+        let hasActiveDb = !(controller.activeDatabaseName ?? controller.profile.defaultDatabase ?? "").isEmpty
+        let dbExportDesc = CommandRegistry.resolve(
+            .exportDatabaseSql,
+            context: CommandFocusContext(hasActiveDatabase: hasActiveDb)
+        )
         items.append(contentsOf: [
             .command(
                 id: "schema-compare",
                 title: CommandRegistry.resolve(.schemaCompare, context: CommandFocusContext()).title,
                 subtitle: "快捷键 ⌘⇧D · 打开独立跨环境结构比较窗口（仅生成导出 SQL）",
                 symbol: "arrow.left.arrow.right.square"
+            ),
+            .command(
+                id: "export-data",
+                title: CommandRegistry.resolve(.exportData, context: CommandFocusContext(hasActiveObject: true)).title,
+                subtitle: "快捷键 ⌘⇧E · 流式原子导出 CSV / JSON / SQL 脚本",
+                symbol: "square.and.arrow.up"
+            ),
+            .command(
+                id: "export-database-sql",
+                title: dbExportDesc.title,
+                subtitle: activeDbExportSubtitle(action: "自定义勾选多表，导出仅结构 / 仅数据 / 结构与数据 .sql"),
+                symbol: "square.and.arrow.up.on.square"
+            ),
+            .command(
+                id: "dump-database-structure-and-data",
+                title: "转储当前库 SQL（结构与数据）…",
+                subtitle: activeDbExportSubtitle(action: "快捷导出整库全部表 DDL + 数据，只读一致性快照不锁表"),
+                symbol: "externaldrive.badge.checkmark"
+            ),
+            .command(
+                id: "dump-database-structure-only",
+                title: "转储当前库 SQL（仅结构）…",
+                subtitle: activeDbExportSubtitle(action: "快捷导出整库全部表建表 DDL、索引与约束"),
+                symbol: "doc.badge.gearshape"
+            ),
+            .command(
+                id: "task-center",
+                title: CommandRegistry.resolve(.openTaskCenter, context: CommandFocusContext()).title,
+                subtitle: "快捷键 ⌘⇧J · 查看导出进度、执行回执与待核实项",
+                symbol: "list.bullet.rectangle.portrait"
             ),
             .command(
                 id: "create-table",
@@ -199,8 +234,10 @@ public struct ConnectedQuickOpenSheet: View {
             selectedId = current.first?.id
         }
     }
+}
 
-    private func moveSelection(delta: Int, in items: [ConnectedQuickOpenItem]) {
+private extension ConnectedQuickOpenSheet {
+    func moveSelection(delta: Int, in items: [ConnectedQuickOpenItem]) {
         guard !items.isEmpty else { return }
         if let currentId = selectedId, let idx = items.firstIndex(where: { $0.id == currentId }) {
             let nextIdx = max(0, min(items.count - 1, idx + delta))
@@ -210,12 +247,12 @@ public struct ConnectedQuickOpenSheet: View {
         }
     }
 
-    private func activateSelected(in items: [ConnectedQuickOpenItem]) {
+    func activateSelected(in items: [ConnectedQuickOpenItem]) {
         guard let target = items.first(where: { $0.id == selectedId }) ?? items.first else { return }
         activate(target)
     }
 
-    private func activate(_ item: ConnectedQuickOpenItem) {
+    func activate(_ item: ConnectedQuickOpenItem) {
         controller.isQuickOpenPresented = false
         switch item {
         case let .object(summary):
@@ -227,14 +264,13 @@ public struct ConnectedQuickOpenSheet: View {
         }
     }
 
-    private func activateCommand(id: String) {
-        if activateAppearanceCommand(id: id) {
+    func activateCommand(id: String) {
+        if activateAppearanceCommand(id: id) || activateTransferCommand(id: id) {
             return
         }
         switch id {
         case "schema-compare": launchSchemaCompare()
         case "create-table": controller.openCreateTableSheet()
-        case "import-csv": launchImportCsvForActiveTable()
         case "new-sql": Task { await controller.openNewSqlTab() }
         case "open-sql-file": Task { await controller.openLocalSqlFile() }
         case "refresh": Task { await controller.refreshActiveTab() }
@@ -244,7 +280,35 @@ public struct ConnectedQuickOpenSheet: View {
         }
     }
 
-    private func launchSchemaCompare() {
+    func activateTransferCommand(id: String) -> Bool {
+        switch id {
+        case "export-data":
+            controller.openExportSheetForActiveTab()
+        case "export-database-sql":
+            Task { await controller.openMultiTableExportSheetForActiveDatabase() }
+        case "dump-database-structure-and-data":
+            Task { await controller.quickDumpActiveDatabaseSql(content: .structureAndData) }
+        case "dump-database-structure-only":
+            Task { await controller.quickDumpActiveDatabaseSql(content: .structureOnly) }
+        case "task-center":
+            controller.refreshTasksAndAttention()
+            controller.isTaskCenterPresented = true
+        case "import-csv":
+            launchImportCsvForActiveTable()
+        default:
+            return false
+        }
+        return true
+    }
+
+    func activeDbExportSubtitle(action: String) -> String {
+        if let database = controller.activeDatabaseName ?? controller.profile.defaultDatabase, !database.isEmpty {
+            return "当前库：\(database) · \(action)"
+        }
+        return action
+    }
+
+    func launchSchemaCompare() {
         let activeTarget: AppObjectIdentity? = if case let .table(tableTab) = controller.activeTab {
             tableTab.target
         } else {
@@ -258,13 +322,13 @@ public struct ConnectedQuickOpenSheet: View {
         )
     }
 
-    private func launchImportCsvForActiveTable() {
+    func launchImportCsvForActiveTable() {
         if case let .table(tableTab) = controller.activeTab {
             Task { await controller.openImportWizardSheet(for: tableTab.target) }
         }
     }
 
-    private func activateAppearanceCommand(id: String) -> Bool {
+    func activateAppearanceCommand(id: String) -> Bool {
         switch id {
         case "open-settings":
             AppRuntime.shared.openSettingsWindow()

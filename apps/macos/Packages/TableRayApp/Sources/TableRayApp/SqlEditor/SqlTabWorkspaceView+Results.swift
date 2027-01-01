@@ -250,7 +250,14 @@ extension SqlTabWorkspaceView {
                         }
                     },
                     onSpacePressed: { controller.isInspectorOpen.toggle() },
-                    onEscapePressed: { controller.isInspectorOpen = false }
+                    onEscapePressed: { controller.isInspectorOpen = false },
+                    onSelectionIndexesChanged: { indexes in
+                        controller.tabRegistry.updateSqlTab(id: tabId) { $0.selectedResultRowIndexes = indexes }
+                    },
+                    onCopyRowsAs: { rowIndices, format in
+                        controller.copySqlResultRowsAs(tabId: tabId, rowIndices: rowIndices, format: format)
+                    },
+                    canCopyAsSqlUpdate: false
                 )
             }
         } else {

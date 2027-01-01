@@ -132,6 +132,12 @@ public struct ConnectedWorkspaceView: View {
                 activeDatabase: controller.activeDatabaseName,
                 onSelectDatabase: { dbName in
                     Task { await controller.selectActiveDatabase(dbName) }
+                },
+                onExportDatabaseMultiTable: {
+                    Task { await controller.openMultiTableExportSheetForActiveDatabase() }
+                },
+                onQuickDumpDatabaseSql: { content in
+                    Task { await controller.quickDumpActiveDatabaseSql(content: content) }
                 }
             )
 
@@ -182,7 +188,8 @@ public struct ConnectedWorkspaceView: View {
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                 }
-                .help("流式导出 CSV / JSON")
+                .help("导出当前数据 / SQL 脚本 (⌘⇧E)")
+                .keyboardShortcut("e", modifiers: [.command, .shift])
             }
 
             Button {
@@ -196,7 +203,8 @@ public struct ConnectedWorkspaceView: View {
                             : SemanticTokens.primaryText
                     )
             }
-            .help("打开统一任务中心与待核实项")
+            .help("打开统一任务中心与待核实项 (⌘⇧J)")
+            .keyboardShortcut("j", modifiers: [.command, .shift])
 
             Button {
                 Task { await controller.refreshActiveTab() }

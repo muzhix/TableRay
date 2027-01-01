@@ -1,16 +1,18 @@
 use tableray_domain::{
-    AttentionSummary, ColumnEditInfo, ColumnEditMode, ColumnMeta, ConflictKind, ConflictRecord,
-    ConnectionId, CsvExportMode, CsvNullSentinel, EditDraftSubmission, ErrorCategory,
-    ExecutionReceiptRecord, ExportFormat, ExportOutcome, ExportPreviewSample, ExportScope,
-    ExportSpec, JsonExportStyle, ObjectIdentity, RowApplyOutcome, RowChangePlan, RowDeleteDraft,
-    RowIdentity, RowInsertDraft, RowPlanStep, RowUpdateDraft, TableEditCapability, TaskJobRecord,
-    TaskKind, TaskProgress, TaskStatus, TypedRow, UnloadedCellLocator, VerificationExpectedRowOp,
-    VerificationProbeResult, VerificationProbeVerdict, VerificationRowProbeDetail,
-    VerificationRowProbeStatus, WriteApproval,
+    AttentionSummary, BinaryEncoding, ColumnEditInfo, ColumnEditMode, ColumnMeta, ConflictKind,
+    ConflictRecord, ConnectionId, CopyAsFormat, CopyAsRequest, CsvExportMode, CsvNullSentinel,
+    EditDraftSubmission, ErrorCategory, ExecutionReceiptRecord, ExportFormat, ExportOutcome,
+    ExportPreviewSample, ExportScope, ExportSpec, JsonExportStyle, LineEnding, ObjectIdentity,
+    RowApplyOutcome, RowChangePlan, RowDeleteDraft, RowIdentity, RowInsertDraft, RowPlanStep,
+    RowUpdateDraft, SqlDumpContent, SqlExportOptions, SqlInsertStyle, TableEditCapability,
+    TableExportItem, TaskJobRecord, TaskKind, TaskProgress, TaskStatus, TextFileEncoding, TypedRow,
+    UnloadedCellLocator, VerificationExpectedRowOp, VerificationProbeResult,
+    VerificationProbeVerdict, VerificationRowProbeDetail, VerificationRowProbeStatus,
+    WriteApproval,
 };
 
 use crate::{
-    FfiBrowseSpec, FfiColumnMeta, FfiError, FfiErrorCategory, FfiNamedTypedValue,
+    FfiBrowseSpec, FfiColumnMeta, FfiDialect, FfiError, FfiErrorCategory, FfiNamedTypedValue,
     FfiObjectIdentity, FfiRowIdentity, FfiTypedRow, FfiTypedValue,
 };
 
@@ -176,6 +178,7 @@ pub struct FfiTaskProgress {
     pub bytes_written: u64,
     pub elapsed_ms: u64,
     pub phase_label: String,
+    pub output_path: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -268,9 +271,63 @@ pub enum FfiCsvNullSentinel {
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiTextFileEncoding {
+    Utf8,
+    Utf8Bom,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiLineEnding {
+    Crlf,
+    Lf,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiBinaryEncoding {
+    HexPrefixed,
+    Base64,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
 pub enum FfiJsonExportStyle {
     JsonArray,
     Ndjson,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiSqlDumpContent {
+    StructureOnly,
+    DataOnly,
+    StructureAndData,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiSqlInsertStyle {
+    SingleRow,
+    Extended {
+        max_rows_per_stmt: u32,
+        max_bytes_per_stmt: u32,
+    },
+    InsertIgnore {
+        max_rows_per_stmt: u32,
+        max_bytes_per_stmt: u32,
+    },
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiSqlExportOptions {
+    pub dialect: FfiDialect,
+    pub content: FfiSqlDumpContent,
+    pub insert_style: FfiSqlInsertStyle,
+    pub include_column_names: bool,
+    pub include_drop_table: bool,
+    pub drop_cascade: bool,
+    pub wrap_in_transaction: bool,
+    pub disable_foreign_key_checks: bool,
+    pub sync_auto_increment_or_sequence: bool,
+    pub include_indexes_and_constraints: bool,
+    pub override_target_table_name: Option<String>,
+    pub line_ending: FfiLineEnding,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -280,10 +337,19 @@ pub enum FfiExportFormat {
         null_sentinel: FfiCsvNullSentinel,
         include_header: bool,
         delimiter: u8,
+        quote_char: u8,
+        line_ending: FfiLineEnding,
+        encoding: FfiTextFileEncoding,
+        binary_encoding: FfiBinaryEncoding,
     },
     Json {
         style: FfiJsonExportStyle,
+        pretty_print: bool,
         preserve_big_numbers_as_string: bool,
+        binary_encoding: FfiBinaryEncoding,
+    },
+    SqlScript {
+        options: FfiSqlExportOptions,
     },
 }
 
@@ -295,22 +361,37 @@ pub struct FfiUnloadedCellLocator {
     pub row_identity: FfiRowIdentity,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiTableExportItem {
+    pub target: FfiObjectIdentity,
+    pub selected_columns: Option<Vec<String>>,
+    pub browse_spec: Option<FfiBrowseSpec>,
+}
+
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum FfiExportScope {
     Selection {
+        connection_id: Option<String>,
+        config_revision: Option<u64>,
+        source_identity: Option<FfiObjectIdentity>,
         columns: Vec<FfiColumnMeta>,
         rows: Vec<FfiTypedRow>,
         unloaded_locators: Vec<FfiUnloadedCellLocator>,
+        selected_columns: Option<Vec<String>>,
     },
     LoadedBuffer {
+        source_identity: Option<FfiObjectIdentity>,
         columns: Vec<FfiColumnMeta>,
         rows: Vec<FfiTypedRow>,
         is_truncated: bool,
+        selected_columns: Option<Vec<String>>,
     },
     FullTableBrowse {
         connection_id: String,
         config_revision: u64,
         browse_spec: FfiBrowseSpec,
+        selected_columns: Option<Vec<String>>,
+        consistent_snapshot: bool,
     },
     FullConfirmedQuery {
         connection_id: String,
@@ -318,6 +399,14 @@ pub enum FfiExportScope {
         database: String,
         schema: Option<String>,
         confirmed_sql: String,
+        selected_columns: Option<Vec<String>>,
+    },
+    MultiTable {
+        connection_id: String,
+        config_revision: u64,
+        tables: Vec<FfiTableExportItem>,
+        consistent_snapshot: bool,
+        continue_on_table_error: bool,
     },
 }
 
@@ -341,6 +430,39 @@ pub struct FfiExportOutcome {
     pub bytes_written: u64,
     pub output_path: String,
     pub cancelled: bool,
+    pub uncovered_summary: Vec<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiCopyAsFormat {
+    Tsv {
+        include_header: bool,
+        header_only: bool,
+    },
+    Csv {
+        include_header: bool,
+        mode: FfiCsvExportMode,
+    },
+    Json {
+        pretty: bool,
+        preserve_big_numbers_as_string: bool,
+    },
+    SqlInsert {
+        include_column_names: bool,
+        extended: bool,
+    },
+    SqlUpdate,
+    MarkdownTable,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiCopyAsRequest {
+    pub dialect: FfiDialect,
+    pub target: Option<FfiObjectIdentity>,
+    pub columns: Vec<FfiColumnMeta>,
+    pub rows: Vec<FfiTypedRow>,
+    pub primary_key_columns: Vec<String>,
+    pub format: FfiCopyAsFormat,
 }
 
 // --- Conversions ---
@@ -635,6 +757,7 @@ impl From<TaskProgress> for FfiTaskProgress {
             bytes_written: v.bytes_written,
             elapsed_ms: v.elapsed_ms,
             phase_label: v.phase_label,
+            output_path: v.output_path,
         }
     }
 }
@@ -773,11 +896,89 @@ impl From<FfiCsvNullSentinel> for CsvNullSentinel {
     }
 }
 
+impl From<FfiTextFileEncoding> for TextFileEncoding {
+    fn from(v: FfiTextFileEncoding) -> Self {
+        match v {
+            FfiTextFileEncoding::Utf8 => Self::Utf8,
+            FfiTextFileEncoding::Utf8Bom => Self::Utf8Bom,
+        }
+    }
+}
+
+impl From<FfiLineEnding> for LineEnding {
+    fn from(v: FfiLineEnding) -> Self {
+        match v {
+            FfiLineEnding::Crlf => Self::Crlf,
+            FfiLineEnding::Lf => Self::Lf,
+        }
+    }
+}
+
+impl From<FfiBinaryEncoding> for BinaryEncoding {
+    fn from(v: FfiBinaryEncoding) -> Self {
+        match v {
+            FfiBinaryEncoding::HexPrefixed => Self::HexPrefixed,
+            FfiBinaryEncoding::Base64 => Self::Base64,
+        }
+    }
+}
+
 impl From<FfiJsonExportStyle> for JsonExportStyle {
     fn from(v: FfiJsonExportStyle) -> Self {
         match v {
             FfiJsonExportStyle::JsonArray => Self::JsonArray,
             FfiJsonExportStyle::Ndjson => Self::Ndjson,
+        }
+    }
+}
+
+impl From<FfiSqlDumpContent> for SqlDumpContent {
+    fn from(v: FfiSqlDumpContent) -> Self {
+        match v {
+            FfiSqlDumpContent::StructureOnly => Self::StructureOnly,
+            FfiSqlDumpContent::DataOnly => Self::DataOnly,
+            FfiSqlDumpContent::StructureAndData => Self::StructureAndData,
+        }
+    }
+}
+
+impl From<FfiSqlInsertStyle> for SqlInsertStyle {
+    fn from(v: FfiSqlInsertStyle) -> Self {
+        match v {
+            FfiSqlInsertStyle::SingleRow => Self::SingleRow,
+            FfiSqlInsertStyle::Extended {
+                max_rows_per_stmt,
+                max_bytes_per_stmt,
+            } => Self::Extended {
+                max_rows_per_stmt,
+                max_bytes_per_stmt,
+            },
+            FfiSqlInsertStyle::InsertIgnore {
+                max_rows_per_stmt,
+                max_bytes_per_stmt,
+            } => Self::InsertIgnore {
+                max_rows_per_stmt,
+                max_bytes_per_stmt,
+            },
+        }
+    }
+}
+
+impl From<FfiSqlExportOptions> for SqlExportOptions {
+    fn from(v: FfiSqlExportOptions) -> Self {
+        Self {
+            dialect: v.dialect.into(),
+            content: v.content.into(),
+            insert_style: v.insert_style.into(),
+            include_column_names: v.include_column_names,
+            include_drop_table: v.include_drop_table,
+            drop_cascade: v.drop_cascade,
+            wrap_in_transaction: v.wrap_in_transaction,
+            disable_foreign_key_checks: v.disable_foreign_key_checks,
+            sync_auto_increment_or_sequence: v.sync_auto_increment_or_sequence,
+            include_indexes_and_constraints: v.include_indexes_and_constraints,
+            override_target_table_name: v.override_target_table_name,
+            line_ending: v.line_ending.into(),
         }
     }
 }
@@ -790,18 +991,33 @@ impl From<FfiExportFormat> for ExportFormat {
                 null_sentinel,
                 include_header,
                 delimiter,
+                quote_char,
+                line_ending,
+                encoding,
+                binary_encoding,
             } => Self::Csv {
                 mode: mode.into(),
                 null_sentinel: null_sentinel.into(),
                 include_header,
                 delimiter,
+                quote_char,
+                line_ending: line_ending.into(),
+                encoding: encoding.into(),
+                binary_encoding: binary_encoding.into(),
             },
             FfiExportFormat::Json {
                 style,
+                pretty_print,
                 preserve_big_numbers_as_string,
+                binary_encoding,
             } => Self::Json {
                 style: style.into(),
+                pretty_print,
                 preserve_big_numbers_as_string,
+                binary_encoding: binary_encoding.into(),
+            },
+            FfiExportFormat::SqlScript { options } => Self::SqlScript {
+                options: options.into(),
             },
         }
     }
@@ -837,35 +1053,61 @@ impl From<FfiUnloadedCellLocator> for UnloadedCellLocator {
     }
 }
 
+impl From<FfiTableExportItem> for TableExportItem {
+    fn from(v: FfiTableExportItem) -> Self {
+        Self {
+            target: v.target.into(),
+            selected_columns: v.selected_columns,
+            browse_spec: v.browse_spec.map(Into::into),
+        }
+    }
+}
+
 impl From<FfiExportScope> for ExportScope {
     fn from(v: FfiExportScope) -> Self {
         match v {
             FfiExportScope::Selection {
+                connection_id,
+                config_revision,
+                source_identity,
                 columns,
                 rows,
                 unloaded_locators,
+                selected_columns,
             } => Self::Selection {
+                connection_id: connection_id.map(ConnectionId),
+                config_revision,
+                source_identity: source_identity.map(Into::into),
                 columns: columns.into_iter().map(Into::into).collect(),
                 rows: rows.into_iter().map(Into::into).collect(),
                 unloaded_locators: unloaded_locators.into_iter().map(Into::into).collect(),
+                selected_columns,
             },
             FfiExportScope::LoadedBuffer {
+                source_identity,
                 columns,
                 rows,
                 is_truncated,
+                selected_columns,
             } => Self::LoadedBuffer {
+                source_identity: source_identity.map(Into::into),
                 columns: columns.into_iter().map(Into::into).collect(),
                 rows: rows.into_iter().map(Into::into).collect(),
                 is_truncated,
+                selected_columns,
             },
             FfiExportScope::FullTableBrowse {
                 connection_id,
                 config_revision,
                 browse_spec,
+                selected_columns,
+                consistent_snapshot,
             } => Self::FullTableBrowse {
                 connection_id: ConnectionId(connection_id),
                 config_revision,
                 browse_spec: browse_spec.into(),
+                selected_columns,
+                consistent_snapshot,
             },
             FfiExportScope::FullConfirmedQuery {
                 connection_id,
@@ -873,12 +1115,27 @@ impl From<FfiExportScope> for ExportScope {
                 database,
                 schema,
                 confirmed_sql,
+                selected_columns,
             } => Self::FullConfirmedQuery {
                 connection_id: ConnectionId(connection_id),
                 config_revision,
                 database,
                 schema,
                 confirmed_sql,
+                selected_columns,
+            },
+            FfiExportScope::MultiTable {
+                connection_id,
+                config_revision,
+                tables,
+                consistent_snapshot,
+                continue_on_table_error,
+            } => Self::MultiTable {
+                connection_id: ConnectionId(connection_id),
+                config_revision,
+                tables: tables.into_iter().map(Into::into).collect(),
+                consistent_snapshot,
+                continue_on_table_error,
             },
         }
     }
@@ -911,6 +1168,57 @@ impl From<ExportOutcome> for FfiExportOutcome {
             bytes_written: v.bytes_written,
             output_path: v.output_path,
             cancelled: v.cancelled,
+            uncovered_summary: v.uncovered_summary,
+        }
+    }
+}
+
+impl From<FfiCopyAsFormat> for CopyAsFormat {
+    fn from(v: FfiCopyAsFormat) -> Self {
+        match v {
+            FfiCopyAsFormat::Tsv {
+                include_header,
+                header_only,
+            } => Self::Tsv {
+                include_header,
+                header_only,
+            },
+            FfiCopyAsFormat::Csv {
+                include_header,
+                mode,
+            } => Self::Csv {
+                include_header,
+                mode: mode.into(),
+            },
+            FfiCopyAsFormat::Json {
+                pretty,
+                preserve_big_numbers_as_string,
+            } => Self::Json {
+                pretty,
+                preserve_big_numbers_as_string,
+            },
+            FfiCopyAsFormat::SqlInsert {
+                include_column_names,
+                extended,
+            } => Self::SqlInsert {
+                include_column_names,
+                extended,
+            },
+            FfiCopyAsFormat::SqlUpdate => Self::SqlUpdate,
+            FfiCopyAsFormat::MarkdownTable => Self::MarkdownTable,
+        }
+    }
+}
+
+impl From<FfiCopyAsRequest> for CopyAsRequest {
+    fn from(v: FfiCopyAsRequest) -> Self {
+        Self {
+            dialect: v.dialect.into(),
+            target: v.target.map(Into::into),
+            columns: v.columns.into_iter().map(Into::into).collect(),
+            rows: v.rows.into_iter().map(Into::into).collect(),
+            primary_key_columns: v.primary_key_columns,
+            format: v.format.into(),
         }
     }
 }

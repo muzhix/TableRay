@@ -31,6 +31,10 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
     public let onEditTableProperties: ((AppObjectSummary) -> Void)?
     public let onCreateTable: ((String, String?) -> Void)?
     public let onImportCsv: ((AppObjectSummary) -> Void)?
+    public let onExportTable: ((AppObjectSummary) -> Void)?
+    public let onQuickDumpTableSql: ((AppObjectSummary, AppSqlDumpContent) -> Void)?
+    public let onExportContainerMultiTable: ((String, String?) -> Void)?
+    public let onQuickDumpContainerSql: ((String, String?, AppSqlDumpContent) -> Void)?
     public let onCompareWithOtherEnv: ((String, String?, String?) -> Void)?
     public let onNewSqlForContext: (String, String?) -> Void
     public let onRefreshNode: (ObjectTreeNode) -> Void
@@ -44,6 +48,10 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
         onEditTableProperties: ((AppObjectSummary) -> Void)? = nil,
         onCreateTable: ((String, String?) -> Void)? = nil,
         onImportCsv: ((AppObjectSummary) -> Void)? = nil,
+        onExportTable: ((AppObjectSummary) -> Void)? = nil,
+        onQuickDumpTableSql: ((AppObjectSummary, AppSqlDumpContent) -> Void)? = nil,
+        onExportContainerMultiTable: ((String, String?) -> Void)? = nil,
+        onQuickDumpContainerSql: ((String, String?, AppSqlDumpContent) -> Void)? = nil,
         onCompareWithOtherEnv: ((String, String?, String?) -> Void)? = nil,
         onNewSqlForContext: @escaping (String, String?) -> Void,
         onRefreshNode: @escaping (ObjectTreeNode) -> Void
@@ -56,6 +64,10 @@ public struct ObjectBrowserOutlineView: NSViewRepresentable {
         self.onEditTableProperties = onEditTableProperties
         self.onCreateTable = onCreateTable
         self.onImportCsv = onImportCsv
+        self.onExportTable = onExportTable
+        self.onQuickDumpTableSql = onQuickDumpTableSql
+        self.onExportContainerMultiTable = onExportContainerMultiTable
+        self.onQuickDumpContainerSql = onQuickDumpContainerSql
         self.onCompareWithOtherEnv = onCompareWithOtherEnv
         self.onNewSqlForContext = onNewSqlForContext
         self.onRefreshNode = onRefreshNode

@@ -1,7 +1,9 @@
+import AppKit
 import SwiftUI
 
 /// Unified Task Center sheet showing pinned `VerificationItem`s at top, active running tasks
-/// with cancel controls, and historical `TaskJob`s with expandable `ExecutionReceipt` timelines (`blueprint.md §8`).
+/// with live polling & cancel controls, and historical `TaskJob`s with Finder reveal and
+/// expandable `ExecutionReceipt` timelines (`blueprint.md §8`, `ADR-0013`).
 public struct TaskCenterView: View {
     public let openVerifications: [AppVerificationItem]
     public let tasks: [AppTaskJobRecord]
@@ -10,6 +12,7 @@ public struct TaskCenterView: View {
     public let onInspectVerification: (AppVerificationItem) -> Void
     public let onCancelTask: (String) -> Void
     public let onLoadReceipts: (String) -> Void
+    public let onOpenSqlFile: ((String) -> Void)?
     public let onClose: () -> Void
 
     @State private var expandedTaskIds: Set<String> = []
@@ -22,6 +25,7 @@ public struct TaskCenterView: View {
         onInspectVerification: @escaping (AppVerificationItem) -> Void,
         onCancelTask: @escaping (String) -> Void,
         onLoadReceipts: @escaping (String) -> Void,
+        onOpenSqlFile: ((String) -> Void)? = nil,
         onClose: @escaping () -> Void
     ) {
         self.openVerifications = openVerifications
@@ -31,7 +35,12 @@ public struct TaskCenterView: View {
         self.onInspectVerification = onInspectVerification
         self.onCancelTask = onCancelTask
         self.onLoadReceipts = onLoadReceipts
+        self.onOpenSqlFile = onOpenSqlFile
         self.onClose = onClose
+    }
+
+    private var hasRunningTasks: Bool {
+        tasks.contains { $0.status == .running }
     }
 
     public var body: some View {
@@ -40,8 +49,14 @@ public struct TaskCenterView: View {
             subtitle: "集中追踪受控写入、流式导出、CSV 导入、脚本执行回执与待核实门控（重启自动保留未决项，绝不自动重放）",
             systemImage: "list.bullet.rectangle.portrait",
             headerTrailing: {
-                Button("刷新", action: onRefresh)
-                    .controlSize(.small)
+                HStack(spacing: 8) {
+                    if hasRunningTasks {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Button("刷新", action: onRefresh)
+                        .controlSize(.small)
+                }
             },
             content: {
                 if !openVerifications.isEmpty {
@@ -54,7 +69,15 @@ public struct TaskCenterView: View {
                     .keyboardShortcut(.cancelAction)
             }
         )
-        .frame(width: 720, height: 520)
+        .frame(width: 740, height: 540)
+        .task(id: hasRunningTasks) {
+            guard hasRunningTasks else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { break }
+                onRefresh()
+            }
+        }
     }
 
     private var verificationsSection: some View {
@@ -106,7 +129,7 @@ public struct TaskCenterView: View {
 
     private func taskCard(_ job: AppTaskJobRecord) -> some View {
         let isExpanded = expandedTaskIds.contains(job.taskId)
-        let metrics = "\(job.progress.phaseLabel) · 已处理 \(job.progress.rowsProcessed) 行 · \(job.progress.elapsedMs) ms"
+        let metrics = formatTaskMetrics(job.progress)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: SemanticTokens.spacingSM) {
                 statusBadge(job.status)
@@ -123,6 +146,7 @@ public struct TaskCenterView: View {
                     Button("取消", role: .destructive) { onCancelTask(job.taskId) }
                         .controlSize(.small)
                 }
+                exportOutputActions(for: job)
                 Button(isExpanded ? "收起回执" : "查看回执") {
                     toggleReceipts(for: job.taskId, isExpanded: isExpanded)
                 }
@@ -133,11 +157,41 @@ public struct TaskCenterView: View {
             }
         }
         .padding(10)
-        .background(SemanticTokens.controlBackground, in: RoundedRectangle(cornerRadius: 8))
+        .background(SemanticTokens.elevatedCardSurface, in: RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(SemanticTokens.separator.opacity(0.6), lineWidth: 0.75)
+                .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 1)
         )
+    }
+
+    private func formatTaskMetrics(_ progress: AppTaskProgress) -> String {
+        let bytesDesc = progress.bytesWritten > 0
+            ? " · \(ByteCountFormatter.string(fromByteCount: Int64(progress.bytesWritten), countStyle: .file))"
+            : ""
+        return "\(progress.phaseLabel) · 已处理 \(progress.rowsProcessed) 行\(bytesDesc) · \(progress.elapsedMs) ms"
+    }
+
+    @ViewBuilder
+    private func exportOutputActions(for job: AppTaskJobRecord) -> some View {
+        if job.taskKind == .export, job.status == .succeeded, let outputPath = job.progress.outputPath {
+            if !outputPath.isEmpty {
+                if outputPath.lowercased().hasSuffix(".sql"), let onOpenSqlFile {
+                    Button("在 SQL 标签打开") { onOpenSqlFile(outputPath) }
+                        .controlSize(.small)
+                }
+                Button("在 Finder 中显示") { revealInFinder(path: outputPath) }
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    private func revealInFinder(path: String) {
+        let url = URL(fileURLWithPath: path)
+        if FileManager.default.fileExists(atPath: path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.open(url.deletingLastPathComponent())
+        }
     }
 
     private func toggleReceipts(for taskId: String, isExpanded: Bool) {
@@ -162,7 +216,7 @@ public struct TaskCenterView: View {
                     Text(verbatim: "#\(rec.stepIndex) [\(rec.phase)] \(rec.affectedSummary)")
                         .font(.caption.monospaced())
                     if let guide = rec.verificationGuide, !guide.isEmpty {
-                        Text("建议：\(guide)")
+                        Text("说明：\(guide)")
                             .font(.caption)
                             .foregroundStyle(SemanticTokens.secondaryText)
                     }
@@ -176,7 +230,7 @@ public struct TaskCenterView: View {
 
     private func statusBadge(_ status: AppTaskStatus) -> some View {
         let color: Color = switch status {
-        case .running: SemanticTokens.environmentDev
+        case .running: SemanticTokens.interactiveAccent
         case .succeeded: SemanticTokens.successAccent
         case .failed: SemanticTokens.dangerAccent
         case .cancelled: SemanticTokens.secondaryText

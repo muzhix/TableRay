@@ -314,11 +314,16 @@ impl CoreEngineHandle {
             tableray_mysql::sql_emitter(),
             tableray_postgres::sql_emitter(),
         ];
-        let facade = CoreEngineFacade::initialize_with_adapters(
+        let dump_emitters = vec![
+            tableray_mysql::sql_dump_emitter(),
+            tableray_postgres::sql_dump_emitter(),
+        ];
+        let facade = CoreEngineFacade::initialize_with_all_adapters(
             CoreEngineConfig::with_data_dir(data_dir),
             drivers,
             normalizers,
             emitters,
+            dump_emitters,
         )
         .map_err(FfiError::from)?;
         Ok(Arc::new(Self { facade }))
@@ -935,6 +940,12 @@ impl CoreEngineHandle {
         self.facade.preview_export_sample(&format.into()).into()
     }
 
+    pub fn format_rows_copy_as(&self, req: FfiCopyAsRequest) -> Result<String, FfiError> {
+        self.facade
+            .format_rows_copy_as(&req.into())
+            .map_err(FfiError::from)
+    }
+
     pub async fn start_export(
         &self,
         spec: FfiExportSpec,
@@ -1272,11 +1283,16 @@ pub fn assemble_engine(data_dir: String) -> Result<CoreEngineFacade, EngineError
         tableray_mysql::sql_emitter(),
         tableray_postgres::sql_emitter(),
     ];
-    CoreEngineFacade::initialize_with_adapters(
+    let dump_emitters = vec![
+        tableray_mysql::sql_dump_emitter(),
+        tableray_postgres::sql_dump_emitter(),
+    ];
+    CoreEngineFacade::initialize_with_all_adapters(
         CoreEngineConfig::with_data_dir(data_dir),
         drivers,
         normalizers,
         emitters,
+        dump_emitters,
     )
 }
 
@@ -1644,5 +1660,174 @@ impl From<RunEvent> for FfiRunEvent {
             rows_read: ev.rows_read,
             message: ev.message,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tableray_domain::{
+        CopyAsFormat, CopyAsRequest, ExportFormat, ExportScope, ExportSpec, SqlDumpContent,
+        SqlExportOptions, SqlInsertStyle, UnloadedCellLocator,
+    };
+
+    fn make_temp_dir(label: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "tableray-ffi-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn assembled_engine_previews_mysql_and_pg_sql_dumps_and_formats_copy_as() {
+        let dir = make_temp_dir("preview");
+        let engine = assemble_engine(dir.display().to_string()).expect("assemble");
+
+        let mysql_preview = engine.preview_export_sample(&ExportFormat::SqlScript {
+            options: SqlExportOptions {
+                include_drop_table: true,
+                ..SqlExportOptions::quick_dump(Dialect::MySql84, SqlDumpContent::StructureAndData)
+            },
+        });
+        assert!(mysql_preview.preview_text.contains("SET NAMES utf8mb4;"));
+        assert!(
+            mysql_preview
+                .preview_text
+                .contains("DROP TABLE IF EXISTS `orders`;")
+        );
+        assert!(
+            mysql_preview
+                .preview_text
+                .contains("INSERT INTO `orders` (`id`, `note`, `amount`) VALUES ")
+        );
+
+        let pg_preview = engine.preview_export_sample(&ExportFormat::SqlScript {
+            options: SqlExportOptions {
+                include_drop_table: true,
+                drop_cascade: true,
+                insert_style: SqlInsertStyle::InsertIgnore {
+                    max_rows_per_stmt: 100,
+                    max_bytes_per_stmt: 65536,
+                },
+                ..SqlExportOptions::quick_dump(
+                    Dialect::Postgres17,
+                    SqlDumpContent::StructureAndData,
+                )
+            },
+        });
+        assert!(
+            pg_preview
+                .preview_text
+                .contains("DROP TABLE IF EXISTS \"public\".\"orders\" CASCADE;")
+        );
+        assert!(pg_preview.preview_text.contains("ON CONFLICT DO NOTHING;"));
+        assert!(pg_preview.warnings.iter().any(|w| w.contains("CASCADE")));
+
+        let target = ObjectIdentity {
+            connection_id: ConnectionId("conn_1".to_owned()),
+            config_revision: 1,
+            account_context: "postgres@localhost".to_owned(),
+            database: "sales".to_owned(),
+            schema: Some("public".to_owned()),
+            object_type: ObjectType::Table,
+            object_name: "orders".to_owned(),
+        };
+        let cols = vec![
+            ColumnMeta {
+                ordinal: 0,
+                name: "id".to_owned(),
+                dialect_type: "bigint".to_owned(),
+                nullable: false,
+            },
+            ColumnMeta {
+                ordinal: 1,
+                name: "note".to_owned(),
+                dialect_type: "text".to_owned(),
+                nullable: true,
+            },
+        ];
+        let rows = vec![TypedRow {
+            values: vec![
+                TypedValue::Int64(99),
+                TypedValue::Text("line1\nline2".to_owned()),
+            ],
+        }];
+        let upd = engine
+            .format_rows_copy_as(&CopyAsRequest {
+                dialect: Dialect::Postgres17,
+                target: Some(target),
+                columns: cols,
+                rows,
+                primary_key_columns: vec!["id".to_owned()],
+                format: CopyAsFormat::SqlUpdate,
+            })
+            .expect("pg copy update");
+        assert_eq!(
+            upd,
+            "UPDATE \"public\".\"orders\" SET \"note\" = 'line1\nline2' WHERE \"id\" = 99;"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn selection_export_with_unloaded_locator_refuses_silent_truncation_without_connection() {
+        let dir = make_temp_dir("unloaded");
+        let engine = assemble_engine(dir.display().to_string()).expect("assemble");
+        let out_path = dir.join("sel.sql");
+        let target = ObjectIdentity {
+            connection_id: ConnectionId("conn_1".to_owned()),
+            config_revision: 1,
+            account_context: "root@localhost".to_owned(),
+            database: "sales".to_owned(),
+            schema: None,
+            object_type: ObjectType::Table,
+            object_name: "orders".to_owned(),
+        };
+        let spec = ExportSpec {
+            scope: ExportScope::Selection {
+                connection_id: None,
+                config_revision: None,
+                source_identity: Some(target.clone()),
+                columns: vec![ColumnMeta {
+                    ordinal: 0,
+                    name: "big_json".to_owned(),
+                    dialect_type: "json".to_owned(),
+                    nullable: true,
+                }],
+                rows: vec![TypedRow {
+                    values: vec![TypedValue::Unloaded {
+                        byte_len: 12000,
+                        preview: Some("{\"trunc".to_owned()),
+                    }],
+                }],
+                unloaded_locators: vec![UnloadedCellLocator {
+                    row_index: 0,
+                    column_ordinal: 0,
+                    column_name: "big_json".to_owned(),
+                    row_identity: RowIdentity {
+                        target,
+                        pk_values: vec![NamedTypedValue {
+                            column_name: "id".to_owned(),
+                            value: TypedValue::Int64(1),
+                        }],
+                    },
+                }],
+                selected_columns: None,
+            },
+            format: ExportFormat::SqlScript {
+                options: SqlExportOptions::quick_dump(Dialect::MySql84, SqlDumpContent::DataOnly),
+            },
+            target_label: "sales.orders".to_owned(),
+        };
+
+        let res = engine.start_export(spec, &out_path, None).await;
+        assert!(res.is_err());
+        assert!(!out_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

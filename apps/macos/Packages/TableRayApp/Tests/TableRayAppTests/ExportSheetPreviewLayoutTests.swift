@@ -106,18 +106,18 @@ struct ExportSheetPreviewLayoutTests {
             fullQueryDisplaySql: nil,
             supportsFullExport: true,
             onCancel: {},
-            onStartExport: { _, _, _ in }
+            onStartExport: { _ in }
         )
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 620, height: 575),
+            contentRect: NSRect(x: 0, y: 0, width: 660, height: 616),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         window.appearance = NSAppearance(named: .aqua)
         let hostingView = NSHostingView(rootView: view)
-        hostingView.frame = NSRect(x: 0, y: 0, width: 620, height: 575)
+        hostingView.frame = NSRect(x: 0, y: 0, width: 660, height: 616)
         window.contentView = hostingView
         window.layoutIfNeeded()
         hostingView.layoutSubtreeIfNeeded()
@@ -126,6 +126,69 @@ struct ExportSheetPreviewLayoutTests {
         hostingView.layoutSubtreeIfNeeded()
 
         // Verify the outer sheet scroll view does not overflow vertically in default CSV mode.
+        let scrollViews = Self.findAll(ofType: NSScrollView.self, in: hostingView)
+        let outerScroll = try #require(scrollViews.max(by: { $0.frame.height < $1.frame.height }))
+        let docHeight = outerScroll.documentView?.frame.height ?? 0
+        let clipHeight = outerScroll.contentView.bounds.height
+        #expect(docHeight <= clipHeight + 2)
+    }
+
+    @MainActor
+    @Test("ExportSheetView renders multi-table SQL sheet without vertical clipping")
+    func multiTableExportSheetFitsWithoutClipping() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tableray-export-multi-sheet-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let client = try EngineClient(dataDir: tempDir)
+        let tables = ["audit_logs", "customers", "orders"].map { name in
+            AppObjectIdentity(
+                connectionId: "conn_my",
+                configRevision: 1,
+                accountContext: "root@127.0.0.1",
+                database: "t05_dev",
+                schema: nil,
+                objectType: .table,
+                objectName: name
+            )
+        }
+        let view = ExportSheetView(
+            engine: client,
+            targetLabel: "t05_dev",
+            dialect: .mysql84,
+            environmentTag: .dev,
+            safetyProfile: .standard,
+            selectionRowCount: 0,
+            loadedRowCount: 0,
+            isLoadedTruncated: false,
+            fullQueryDisplaySql: nil,
+            supportsFullExport: false,
+            multiTables: tables,
+            initialFormatIsSql: true,
+            onCancel: {},
+            onStartExport: { _ in }
+        )
+        try assertSheetFitsVertically(view, width: 660, height: 680)
+    }
+
+    @MainActor
+    private func assertSheetFitsVertically(_ view: ExportSheetView, width: CGFloat, height: CGFloat) throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .aqua)
+        let hostingView = NSHostingView(rootView: view)
+        hostingView.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        window.contentView = hostingView
+        window.layoutIfNeeded()
+        hostingView.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        window.layoutIfNeeded()
+        hostingView.layoutSubtreeIfNeeded()
+
         let scrollViews = Self.findAll(ofType: NSScrollView.self, in: hostingView)
         let outerScroll = try #require(scrollViews.max(by: { $0.frame.height < $1.frame.height }))
         let docHeight = outerScroll.documentView?.frame.height ?? 0

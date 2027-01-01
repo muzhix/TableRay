@@ -4,6 +4,7 @@
 
 pub(crate) mod apply;
 pub(crate) mod decode;
+pub(crate) mod dump;
 pub(crate) mod metadata;
 pub(crate) mod normalizer;
 pub(crate) mod schema;
@@ -12,9 +13,11 @@ pub(crate) mod session;
 use std::sync::Arc;
 
 use tableray_domain::{
-    DatabaseDriver, Dialect, DialectNormalizer, DialectSqlEmitter, DriverDescriptor,
+    DatabaseDriver, Dialect, DialectNormalizer, DialectSqlDumpEmitter, DialectSqlEmitter,
+    DriverDescriptor,
 };
 
+pub use dump::MySqlSqlDumpEmitter;
 pub use normalizer::{MySqlMigrationEmitter, MySqlNormalizer};
 pub use session::{
     MySqlConnectParams, MySqlDriver, MySqlMultiResult, MySqlResultSet, MySqlSession,
@@ -42,4 +45,9 @@ pub fn normalizer() -> Arc<dyn DialectNormalizer> {
 #[must_use]
 pub fn sql_emitter() -> Arc<dyn DialectSqlEmitter> {
     Arc::new(MySqlMigrationEmitter)
+}
+
+#[must_use]
+pub fn sql_dump_emitter() -> Arc<dyn DialectSqlDumpEmitter> {
+    Arc::new(MySqlSqlDumpEmitter)
 }

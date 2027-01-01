@@ -24,8 +24,11 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
     public let onEscapePressed: () -> Void
     public let onColumnHeaderClick: ((String) -> Void)?
     public let onColumnWidthChanged: ((String, CGFloat) -> Void)?
+    public let onSelectionIndexesChanged: ((Set<Int>) -> Void)?
     public let onCopyCell: ((Int, Int) -> Void)?
     public let onCopyRowAsJson: ((Int) -> Void)?
+    public let onCopyRowsAs: (([Int], AppCopyAsFormat) -> Void)?
+    public let canCopyAsSqlUpdate: Bool
     public let onFilterByCellValue: ((String, AppTypedValue) -> Void)?
     public let onEditCell: ((Int, Int) -> Void)?
     public let onCommitInlineValue: ((Int, Int, AppTypedValue?) -> Void)?
@@ -61,8 +64,11 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         onEscapePressed: @escaping () -> Void,
         onColumnHeaderClick: ((String) -> Void)? = nil,
         onColumnWidthChanged: ((String, CGFloat) -> Void)? = nil,
+        onSelectionIndexesChanged: ((Set<Int>) -> Void)? = nil,
         onCopyCell: ((Int, Int) -> Void)? = nil,
         onCopyRowAsJson: ((Int) -> Void)? = nil,
+        onCopyRowsAs: (([Int], AppCopyAsFormat) -> Void)? = nil,
+        canCopyAsSqlUpdate: Bool = false,
         onFilterByCellValue: ((String, AppTypedValue) -> Void)? = nil,
         onEditCell: ((Int, Int) -> Void)? = nil,
         onCommitInlineValue: ((Int, Int, AppTypedValue?) -> Void)? = nil,
@@ -97,8 +103,11 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         self.onEscapePressed = onEscapePressed
         self.onColumnHeaderClick = onColumnHeaderClick
         self.onColumnWidthChanged = onColumnWidthChanged
+        self.onSelectionIndexesChanged = onSelectionIndexesChanged
         self.onCopyCell = onCopyCell
         self.onCopyRowAsJson = onCopyRowAsJson
+        self.onCopyRowsAs = onCopyRowsAs
+        self.canCopyAsSqlUpdate = canCopyAsSqlUpdate
         self.onFilterByCellValue = onFilterByCellValue
         self.onEditCell = onEditCell
         self.onCommitInlineValue = onCommitInlineValue
@@ -132,6 +141,7 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
         tableView.rowHeight = rowHeight
         tableView.usesAutomaticRowHeights = false
         tableView.usesAlternatingRowBackgroundColors = true
+        tableView.allowsMultipleSelection = true
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.gridColor = SemanticTokens.gridLineNSColor
@@ -175,7 +185,10 @@ public struct GridTableViewRepresentable: NSViewRepresentable {
             context.coordinator.reloadVisibleCellsPreservingInlineEditor()
         }
 
-        if let rowIdx = selectedRowIndex, rowIdx >= 0, rowIdx < totalRows, tableView.selectedRow != rowIdx {
+        let needsRowSelection = selectedRowIndex.map { idx in
+            idx >= 0 && idx < totalRows && !tableView.selectedRowIndexes.contains(idx)
+        } ?? false
+        if needsRowSelection, let rowIdx = selectedRowIndex {
             context.coordinator.isProgrammaticSelection = true
             tableView.selectRowIndexes(IndexSet(integer: rowIdx), byExtendingSelection: false)
             context.coordinator.isProgrammaticSelection = false
