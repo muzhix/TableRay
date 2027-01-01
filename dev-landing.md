@@ -477,12 +477,12 @@ apps/macos/Packages/TableRayApp/
 - 门控检查点内聚在 `tableray-runtime` 统一入口：`apply_row_changes` / `apply_ddl_plan` / `start_import` 在执行前查询 `verification_items`——命中 `Object(target)` 直接返回拦截错误；命中 `Database(conn, db)` 要求入参携带本次显式 `acknowledged_db_verifications` 令牌，否则返回需二次确认错误。
 - `probe_verification(verification_id)` 使用只读 `Metadata`/`Browse` 会话按 `expected_summary_json` 回读当前数据库状态，生成直观的“预期 vs 实际”比对结果供用户确认消警。
 
-### 8.5 双引擎强类型结构快照与确定性比较
+### 8.5 双引擎强类型结构快照与确定性比较（[ADR-0012](docs/adr/0012-schema-compare-spi-and-plan-only-boundary.md)）
 
-- **统一骨架 + 强类型方言扩展枚举**：`tableray-domain` 中的 `TableSpec` / `ColumnSpec` / `IndexSpec` 持有通用结构字段，方言特有属性通过强类型枚举（`DialectTableMeta::MySql(...) | Postgres(...)`、`DialectColumnMeta::MySql(...) | Postgres(...)`）建模，禁止退化为弱类型 `HashMap<String, String>`；通用差异树、候选改名与确定性排序由 `tableray-runtime` 统一编排，规范化等价判断与迁移 SQL 生成通过 `DialectNormalizer` / `DialectSqlEmitter` SPI 委托给各驱动 crate。
-- **MySQL 8.4**：批量查询 `information_schema.TABLES`、`COLUMNS`、`STATISTICS`、`KEY_COLUMN_USAGE`、`TABLE_CONSTRAINTS`、`CHECK_CONSTRAINTS`、`TRIGGERS` 及 `SHOW CREATE TABLE`；保留完整 `COLUMN_TYPE` 与索引列顺序/前缀长度/可见性；剥离 `AUTO_INCREMENT` 当前值、折叠表默认排序规则与整数显示宽度；外键、触发器、分区与表达式索引入 `uncovered_items`。
-- **PostgreSQL 17（兼顾 PG 16+ `pg_catalog`）**：联合查询 `pg_catalog`（`pg_namespace`、`pg_class`、`pg_attribute`、`pg_attrdef`、`pg_index`、`pg_am`、`pg_constraint`、`pg_trigger`、`pg_description`）与 `format_type()` / `pg_get_indexdef()` 精确还原列类型、精度、可空、默认值、Identity/Generated、外键、注释与完整索引属性；剥离序列当前值（`last_value`）、折叠等价类型别名与 `search_path` 限定；外键、触发器、RLS 策略、分区、部分/表达式索引、扩展与函数入 `uncovered_items`。
-- 两引擎均保证离线快照输入与在线采集产出字节级一致；跨异构方言输入在 `diff_snapshots` 入口即明确拒绝。
+- **统一骨架 + 强类型方言扩展枚举**：`tableray-domain` 中的 `TableSchemaSnapshot` / `ColumnSchemaSpec` / `IndexSchemaSpec` 与整库容器 `DatabaseSchemaSnapshot` 持有通用结构字段，方言特有属性通过强类型枚举（`DialectTableMeta::MySql(...) | Postgres(...)`、`DialectColumnMeta::MySql(...) | Postgres(...)`）建模，禁止退化为弱类型 `HashMap<String, String>`；T04（单表原位 `SingleTableDdlPlan`）与 T05（跨环境 `SchemaDiff → MigrationPlan`）共享快照模型与方言 SQL 原语；T05 的通用差异树、候选改名与确定性排序由 `tableray-runtime` 统一编排，规范化等价判断与迁移 SQL 生成通过 `DialectNormalizer` / `DialectSqlEmitter` SPI 委托给各驱动 crate。
+- **MySQL 8.4**：批量固定 7 条查询采集 `information_schema`（`SCHEMATA`/`TABLES`/`COLUMNS`/`STATISTICS`/`KEY_COLUMN_USAGE`+`REFERENTIAL_CONSTRAINTS`/`TABLE_CONSTRAINTS`+`CHECK_CONSTRAINTS`/`TRIGGERS`），零 N+1 往返；保留完整 `COLUMN_TYPE` 与索引列顺序/前缀长度/可见性；剥离 `AUTO_INCREMENT` 当前值与列序差异、折叠表默认排序规则与整数显示宽度；已有表 PK 变更、`CHECK` 约束、生成列、`FULLTEXT`/`SPATIAL` 索引、外键、触发器、分区与表达式索引入 `UnsupportedOrUncovered`。
+- **PostgreSQL 17**：批量固定 8 条查询联合 `pg_catalog` 与 `format_type()` / `pg_get_indexdef()` 精确还原列类型、精度、可空、默认值、Identity/Generated、外键、注释与完整索引属性；剥离序列当前值（`last_value`）与列序差异、折叠等价类型别名与 `search_path` 限定；已有表 PK 变更、`CHECK` 约束、生成列、外键、触发器、RLS 策略、分区、部分/表达式索引、扩展与函数入 `UnsupportedOrUncovered`。
+- 两引擎均通过 `PlanBindingMode::OfflineSnapshots` 保证离线黄金快照经桌面端与无界面入口产出字节级一致；跨异构方言及跨主次版本（非 MySQL `8.4.x ↔ 8.4.x` 或 PG `17.x ↔ 17.x`）在 `diff_snapshots` 入口即明确拒绝；任一端为 `Protected` / `ReadOnlyGuard` 时快照与迁移计划不自动落盘 SQLite。
 
 ### 8.6 流式导出原子落盘与 CSV 分批导入
 
