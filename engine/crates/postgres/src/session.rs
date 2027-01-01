@@ -611,6 +611,18 @@ impl DriverSession for PostgresSession {
         )
     }
 
+    fn capture_database_schema_snapshot<'a>(
+        &'a mut self,
+        endpoint: &'a tableray_domain::CompareEndpointIdentity,
+        display: &'a tableray_domain::CompareEndpointDisplay,
+        scope: &'a tableray_domain::SnapshotScopeKind,
+    ) -> BoxFuture<'a, Result<tableray_domain::DatabaseSchemaSnapshot, EngineError>> {
+        Box::pin(async move {
+            crate::schema::capture_database_schema_snapshot(&self.client, endpoint, display, scope)
+                .await
+        })
+    }
+
     fn execute_ddl_step<'a>(&'a mut self, sql: &'a str) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async move { crate::schema::execute_ddl_step(&self.client, sql).await })
     }
