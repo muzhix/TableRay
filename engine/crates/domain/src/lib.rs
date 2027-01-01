@@ -32,9 +32,9 @@ pub use compare::{
     PrecheckSeverity, RenameCandidate, RenameDecision, SchemaCompareOptions, SchemaDiff,
     SchemaDiffAction, SchemaDiffItem, SchemaPermissionGap, SnapshotScopeKind, UncoveredDiffEntry,
     compare_endpoints_forbid_local_persistence, compute_database_schema_digest,
-    format_column_default_clause, is_numeric_or_bool_type, is_safely_single_quoted,
-    parse_dialect_major_minor, quote_mysql_ident, quote_pg_ident, quote_sql_string,
-    validate_compare_compatibility, validate_dialect_token,
+    format_column_default_clause, is_numeric_or_bool_type, is_safely_single_quoted, new_plan_id,
+    new_snapshot_id, parse_dialect_major_minor, quote_mysql_ident, quote_pg_ident,
+    quote_sql_string, validate_compare_compatibility, validate_dialect_token,
 };
 pub use connection::{
     ConnectionProfile, EnvironmentTag, ProfileDraft, SanitizedProfileBundle,

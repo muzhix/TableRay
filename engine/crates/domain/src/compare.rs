@@ -922,6 +922,18 @@ pub fn compute_database_schema_digest(
     format!("{h1:016x}{h2:016x}")
 }
 
+/// Generates a new ULID-based snapshot identifier (`snap_...`).
+#[must_use]
+pub fn new_snapshot_id() -> String {
+    format!("snap_{}", ulid::Ulid::new())
+}
+
+/// Generates a new ULID-based migration plan identifier (`plan_...`).
+#[must_use]
+pub fn new_plan_id() -> String {
+    format!("plan_{}", ulid::Ulid::new())
+}
+
 /// Returns true if either comparison endpoint carries a `Protected` or `ReadOnlyGuard` profile,
 /// in which case snapshots and migration plans MUST NOT be persisted to local SQLite (`plan-m5.md §3.4.3`).
 #[must_use]
