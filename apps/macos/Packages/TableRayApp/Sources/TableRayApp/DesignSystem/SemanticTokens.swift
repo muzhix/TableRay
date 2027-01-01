@@ -293,3 +293,47 @@ public enum SemanticTokens {
         highContrastDark: 0.92
     )
 }
+
+public extension SemanticTokens {
+    // MARK: - M5 Schema Compare Diff Row Tints (DESIGN.md §3.1)
+
+    static let diffAddedSurface = semanticTintColor(
+        .systemGreen,
+        light: 0.10,
+        dark: 0.16,
+        highContrastLight: 0.22,
+        highContrastDark: 0.26
+    )
+
+    static let diffModifiedSurface = semanticTintColor(
+        .systemBlue,
+        light: 0.09,
+        dark: 0.16,
+        highContrastLight: 0.22,
+        highContrastDark: 0.26
+    )
+
+    static let diffRemovedSurface = semanticTintColor(
+        .systemRed,
+        light: 0.10,
+        dark: 0.18,
+        highContrastLight: 0.24,
+        highContrastDark: 0.28
+    )
+
+    static let diffRenameSurface = semanticTintColor(
+        .systemOrange,
+        light: 0.12,
+        dark: 0.19,
+        highContrastLight: 0.24,
+        highContrastDark: 0.30
+    )
+
+    static let diffUncoveredSurface = semanticTintColor(
+        .systemGray,
+        light: 0.10,
+        dark: 0.16,
+        highContrastLight: 0.22,
+        highContrastDark: 0.26
+    )
+}

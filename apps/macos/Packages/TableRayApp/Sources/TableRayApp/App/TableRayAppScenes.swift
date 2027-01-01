@@ -56,6 +56,12 @@ public enum TableRayAppScenes {
         .defaultSize(width: 1280, height: 800)
         .windowToolbarStyle(.unified(showsTitle: false))
 
+        WindowGroup("结构比较", id: TableRaySceneID.schemaCompare, for: SchemaCompareLaunchPayload.self) { $payload in
+            SchemaCompareSceneHost(payload: payload)
+        }
+        .defaultSize(width: 1320, height: 840)
+        .windowToolbarStyle(.unified(showsTitle: false))
+
         Window("About TableRay", id: TableRaySceneID.about) {
             AboutWindowView()
         }
@@ -85,6 +91,18 @@ private struct TableRayWindowCommands: Commands {
             }
             .keyboardShortcut("w", modifiers: [.command, .shift])
             .disabled(AppRuntime.shared.openWorkspaces.isEmpty)
+        }
+
+        CommandMenu("工具") {
+            let descriptor = CommandRegistry.resolve(.schemaCompare, context: CommandFocusContext())
+            Button(descriptor.title) {
+                AppRuntime.shared.openSchemaCompareHandler = { payload in
+                    openWindow(id: TableRaySceneID.schemaCompare, value: payload)
+                }
+                AppRuntime.shared.openSchemaCompare()
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .disabled(!descriptor.isEnabled)
         }
     }
 }
@@ -135,6 +153,9 @@ private struct ConnectionCenterSceneHost: View {
         }
         runtime.openWorkspaceWindowHandler = { payload in
             openWindow(id: TableRaySceneID.workspace, value: payload)
+        }
+        runtime.openSchemaCompareHandler = { payload in
+            openWindow(id: TableRaySceneID.schemaCompare, value: payload)
         }
         runtime.openSettingsHandler = {
             openSettings()
@@ -205,6 +226,51 @@ private struct WorkspaceSceneHost: View {
             }
             runtime.openWorkspaceWindowHandler = { nextPayload in
                 openWindow(id: TableRaySceneID.workspace, value: nextPayload)
+            }
+            runtime.openSchemaCompareHandler = { comparePayload in
+                openWindow(id: TableRaySceneID.schemaCompare, value: comparePayload)
+            }
+            runtime.openSettingsHandler = {
+                openSettings()
+            }
+        }
+    }
+}
+
+private struct SchemaCompareSceneHost: View {
+    let payload: SchemaCompareLaunchPayload?
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    @State private var runtime = AppRuntime.shared
+
+    var body: some View {
+        Group {
+            if let engineClient = runtime.engineClient {
+                SchemaCompareWindowContainer(
+                    engine: engineClient,
+                    keychain: runtime.keychainStore,
+                    runtime: runtime,
+                    launchPayload: payload ?? SchemaCompareLaunchPayload()
+                )
+            } else {
+                VStack(spacing: SemanticTokens.spacingSM) {
+                    ProgressView("正在初始化 TableRay 核心引擎…")
+                    if let initError = runtime.initError {
+                        Text(initError)
+                            .font(.caption)
+                            .foregroundStyle(SemanticTokens.dangerAccent)
+                    }
+                }
+                .frame(minWidth: 1024, minHeight: 680)
+            }
+        }
+        .onAppear {
+            runtime.bootstrapEngineIfNeeded()
+            runtime.openConnectionCenterHandler = {
+                openWindow(id: TableRaySceneID.connectionCenter)
+            }
+            runtime.openSchemaCompareHandler = { comparePayload in
+                openWindow(id: TableRaySceneID.schemaCompare, value: comparePayload)
             }
             runtime.openSettingsHandler = {
                 openSettings()

@@ -7,6 +7,7 @@ public enum CommandID: String, Sendable, CaseIterable, Identifiable {
     case refreshTable
     case copySelectedCell
     case saveLocalOnly
+    case schemaCompare
     case dismissLayer
 
     public var id: String { rawValue }
@@ -110,19 +111,36 @@ public enum CommandRegistry {
                 disabledReason: context.hasSelectedCell ? nil : "请先选中单元格。"
             )
         case .saveLocalOnly:
-            CommandDescriptor(
-                id: .saveLocalOnly,
-                title: "保存本地文件",
-                shortcutDisplay: "⌘S",
-                isEnabled: context.hasSavableLocalFile,
-                disabledReason: context.hasSavableLocalFile
-                    ? nil
-                    : "⌘S 仅保存本地 SQL 文件或草稿，绝不向数据库提交写入。",
-                mutatesDatabase: false
-            )
+            resolveSaveLocalOnly(context: context)
+        case .schemaCompare:
+            resolveSchemaCompare()
         case .dismissLayer:
             resolveDismissLayer(context: context)
         }
+    }
+
+    private static func resolveSaveLocalOnly(context: CommandFocusContext) -> CommandDescriptor {
+        CommandDescriptor(
+            id: .saveLocalOnly,
+            title: "保存本地文件",
+            shortcutDisplay: "⌘S",
+            isEnabled: context.hasSavableLocalFile,
+            disabledReason: context.hasSavableLocalFile
+                ? nil
+                : "⌘S 仅保存本地 SQL 文件或草稿，绝不向数据库提交写入。",
+            mutatesDatabase: false
+        )
+    }
+
+    private static func resolveSchemaCompare() -> CommandDescriptor {
+        CommandDescriptor(
+            id: .schemaCompare,
+            title: "跨环境结构比较…",
+            shortcutDisplay: "⌘⇧D",
+            isEnabled: true,
+            disabledReason: nil,
+            mutatesDatabase: false
+        )
     }
 
     private static func resolveToggleInspector(context: CommandFocusContext) -> CommandDescriptor {

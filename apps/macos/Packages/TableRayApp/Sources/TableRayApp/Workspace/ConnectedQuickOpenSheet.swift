@@ -76,6 +76,12 @@ public struct ConnectedQuickOpenSheet: View {
         )
         items.append(contentsOf: [
             .command(
+                id: "schema-compare",
+                title: CommandRegistry.resolve(.schemaCompare, context: CommandFocusContext()).title,
+                subtitle: "快捷键 ⌘⇧D · 打开独立跨环境结构比较窗口（仅生成导出 SQL）",
+                symbol: "arrow.left.arrow.right.square"
+            ),
+            .command(
                 id: "create-table",
                 title: "新建表…",
                 subtitle: "在当前库/Schema 创建简单表",
@@ -226,17 +232,35 @@ public struct ConnectedQuickOpenSheet: View {
             return
         }
         switch id {
+        case "schema-compare": launchSchemaCompare()
         case "create-table": controller.openCreateTableSheet()
-        case "import-csv":
-            if case let .table(tableTab) = controller.activeTab {
-                Task { await controller.openImportWizardSheet(for: tableTab.target) }
-            }
+        case "import-csv": launchImportCsvForActiveTable()
         case "new-sql": Task { await controller.openNewSqlTab() }
         case "open-sql-file": Task { await controller.openLocalSqlFile() }
         case "refresh": Task { await controller.refreshActiveTab() }
         case "inspector": controller.isInspectorOpen.toggle()
         case "conn-center": onShowConnectionCenter()
         default: break
+        }
+    }
+
+    private func launchSchemaCompare() {
+        let activeTarget: AppObjectIdentity? = if case let .table(tableTab) = controller.activeTab {
+            tableTab.target
+        } else {
+            nil
+        }
+        AppRuntime.shared.openSchemaCompare(
+            sourceConnectionId: controller.profile.connectionId,
+            database: activeTarget?.database ?? controller.activeDatabaseName,
+            schema: activeTarget?.schema,
+            tableName: activeTarget?.objectName
+        )
+    }
+
+    private func launchImportCsvForActiveTable() {
+        if case let .table(tableTab) = controller.activeTab {
+            Task { await controller.openImportWizardSheet(for: tableTab.target) }
         }
     }
 

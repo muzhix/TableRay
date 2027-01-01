@@ -7,6 +7,7 @@ import SwiftUI
 public enum TableRaySceneID {
     public static let connectionCenter = "connection-center"
     public static let workspace = "workspace"
+    public static let schemaCompare = "schema-compare"
     public static let about = "about"
 }
 
@@ -70,6 +71,8 @@ public final class AppRuntime {
     public var openConnectionCenterHandler: (() -> Void)?
     @ObservationIgnored
     public var openWorkspaceWindowHandler: ((WorkspaceWindowLaunchPayload) -> Void)?
+    @ObservationIgnored
+    public var openSchemaCompareHandler: ((SchemaCompareLaunchPayload) -> Void)?
     @ObservationIgnored
     public var openSettingsHandler: (() -> Void)?
     @ObservationIgnored

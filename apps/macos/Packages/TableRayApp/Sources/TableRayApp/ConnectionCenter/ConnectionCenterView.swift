@@ -133,6 +133,19 @@ public struct ConnectionCenterView: View {
 private extension ConnectionCenterView {
     @ToolbarContentBuilder
     var launcherToolbarItems: some ToolbarContent {
+        ToolbarItem(placement: .automatic) {
+            Button {
+                runtime.openSchemaCompare(
+                    sourceConnectionId: selectedProfile?.connectionId,
+                    database: selectedProfile?.defaultDatabase
+                )
+            } label: {
+                Label("结构比较", systemImage: "arrow.left.arrow.right.square")
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .help("打开跨环境结构比较窗口 (⌘⇧D)")
+            .accessibilityIdentifier("connectionCenter.schemaCompareButton")
+        }
         ToolbarItem(placement: .primaryAction) {
             Button(action: beginNewDraft) {
                 Label("新建连接", systemImage: "plus")
@@ -271,6 +284,13 @@ private extension ConnectionCenterView {
 
     @ViewBuilder
     func profileContextMenu(for profile: AppConnectionProfile, isOpen: Bool) -> some View {
+        profileWorkspaceMenuItems(for: profile, isOpen: isOpen)
+        Divider()
+        profileManagementMenuItems(for: profile)
+    }
+
+    @ViewBuilder
+    private func profileWorkspaceMenuItems(for profile: AppConnectionProfile, isOpen: Bool) -> some View {
         Button {
             selectedProfileId = profile.connectionId
             openProfile(profile, forceNewWindow: false)
@@ -295,7 +315,10 @@ private extension ConnectionCenterView {
         } label: {
             Label("在新窗口中打开", systemImage: "plus.rectangle.on.rectangle")
         }
-        Divider()
+    }
+
+    @ViewBuilder
+    private func profileManagementMenuItems(for profile: AppConnectionProfile) -> some View {
         Button {
             selectedProfileId = profile.connectionId
             beginEdit(profile)
@@ -309,6 +332,14 @@ private extension ConnectionCenterView {
             Label("测试连接", systemImage: "antenna.radiowaves.left.and.right")
         }
         Button { beginDuplicate(profile) } label: { Label("复制配置", systemImage: "doc.on.doc") }
+        Button {
+            runtime.openSchemaCompare(
+                sourceConnectionId: profile.connectionId,
+                database: profile.defaultDatabase
+            )
+        } label: {
+            Label("与其他环境比较结构…", systemImage: "arrow.left.arrow.right.square")
+        }
         Button {
             exportSanitizedProfiles(selectedIds: [profile.connectionId])
         } label: {
@@ -354,41 +385,5 @@ private extension ConnectionCenterView {
         .frame(width: 0, height: 0)
         .opacity(0)
         .accessibilityHidden(true)
-    }
-}
-
-extension ConnectionCenterView {
-    func exportSanitizedProfiles() {
-        exportSanitizedProfiles(selectedIds: [])
-    }
-
-    func exportSanitizedProfiles(selectedIds: [String]) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "tableray-connections-sanitized.json"
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                let json = try engine.exportProfilesSanitized(selectedIds: selectedIds)
-                try json.write(to: url, atomically: true, encoding: .utf8)
-                setFeedback("已导出无密码连接清单（已剥离全部凭据）", tone: .success)
-            } catch {
-                setFeedback(error.localizedDescription, tone: .error)
-            }
-        }
-    }
-
-    func importSanitizedProfiles() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                let json = try String(contentsOf: url, encoding: .utf8)
-                let imported = try engine.importProfilesSanitized(jsonPayload: json)
-                reloadProfiles()
-                setFeedback("已导入 \(imported.count) 个连接配置（请按需编辑补录 Keychain 密码）", tone: .success)
-            } catch {
-                setFeedback(error.localizedDescription, tone: .error)
-            }
-        }
     }
 }

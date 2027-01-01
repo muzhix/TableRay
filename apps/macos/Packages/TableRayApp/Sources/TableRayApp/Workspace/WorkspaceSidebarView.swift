@@ -108,6 +108,14 @@ public struct WorkspaceSidebarView: View {
                 onImportCsv: { summary in
                     Task { await controller.openImportWizardSheet(for: summary.identity) }
                 },
+                onCompareWithOtherEnv: { database, schema, tableName in
+                    AppRuntime.shared.openSchemaCompare(
+                        sourceConnectionId: controller.profile.connectionId,
+                        database: database,
+                        schema: schema,
+                        tableName: tableName
+                    )
+                },
                 onNewSqlForContext: { database, schema in
                     Task { await controller.openNewSqlTab(database: database, schema: schema) }
                 },
