@@ -1014,11 +1014,8 @@ pub(crate) fn normalize_mysql_type(raw: &str) -> (String, NormalizedTypeFamily, 
         }
     } else if let Some(sp) = collapsed.find(' ') {
         // Handle multi-word alias `double precision`
-        if collapsed.starts_with("double precision") {
-            (
-                "double precision",
-                collapsed["double precision".len()..].trim(),
-            )
+        if let Some(rest) = collapsed.strip_prefix("double precision") {
+            ("double precision", rest.trim())
         } else {
             (&collapsed[..sp], collapsed[sp..].trim())
         }

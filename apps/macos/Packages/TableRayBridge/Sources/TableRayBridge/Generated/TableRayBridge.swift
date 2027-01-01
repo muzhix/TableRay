@@ -580,6 +580,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func cancelTask(taskId: String)  -> Bool
     
+    func captureDatabaseSchemaSnapshot(connectionId: String, database: String, schema: String?, scope: FfiSnapshotScopeKind, passwordOrToken: String, sshPassword: String?) async throws  -> FfiDatabaseSchemaSnapshot
+    
     func captureTableSchema(sessionId: UInt64, target: FfiObjectIdentity) async throws  -> FfiTableSchemaSnapshot
     
     func clearQueryHistory(connectionId: String) throws  -> UInt64
@@ -606,6 +608,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func describeTableKeys(sessionId: UInt64, target: FfiObjectIdentity) async throws  -> FfiTableKeyInfo
     
+    func diffSchemaSnapshots(desiredSnapshotJson: String, targetSnapshotJson: String, filterMetadataOnly: Bool) throws  -> FfiSchemaDiff
+    
     func engineInfo()  -> FfiEngineInfo
     
     func executeScriptRun(sessionId: UInt64, connectionId: String, dialect: FfiDialect, fullSql: String, rowCap: UInt64?) async throws  -> FfiScriptRunReport
@@ -613,6 +617,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     func executeSqlMulti(sessionId: UInt64, dialect: FfiDialect, fullSql: String, scope: FfiExecScope, rowCap: UInt64?) async throws  -> FfiMultiResultExecutionReport
     
     func exportImportRemainingCsv(taskId: String, outputPath: String) throws  -> FfiRemainingCsvExportOutcome
+    
+    func exportMigrationBundle(planJson: String, outputPath: String, bundleMode: FfiMigrationBundleMode) throws  -> FfiMigrationBundleReceipt
     
     func exportProfilesSanitized(selectedIds: [String]) throws  -> String
     
@@ -649,6 +655,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func liveRunError(runId: UInt64)  -> FfiError?
     
+    func loadSchemaSnapshotFromJson(snapshotJson: String) throws  -> FfiDatabaseSchemaSnapshot
+    
     func loadWorkspaceLayout(connectionId: String) throws  -> FfiWorkspaceLayoutRecord?
     
     /**
@@ -661,6 +669,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     func ping()  -> String
     
     func prepareCreateTablePlan(draft: FfiCreateTableDraft) throws  -> FfiSingleTableDdlPlan
+    
+    func prepareMigrationPlan(desiredSnapshotJson: String, targetSnapshotJson: String, request: FfiMigrationPlanRequest) throws  -> FfiMigrationPlan
     
     func prepareRowChanges(sessionId: UInt64, submission: FfiEditDraftSubmission) async throws  -> FfiRowChangePlan
     
@@ -864,6 +874,23 @@ open func cancelTask(taskId: String) -> Bool {
 })
 }
     
+open func captureDatabaseSchemaSnapshot(connectionId: String, database: String, schema: String?, scope: FfiSnapshotScopeKind, passwordOrToken: String, sshPassword: String?)async throws  -> FfiDatabaseSchemaSnapshot {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tableray_ffi_fn_method_coreenginehandle_capture_database_schema_snapshot(
+                    self.uniffiClonePointer(),
+                    FfiConverterString.lower(connectionId),FfiConverterString.lower(database),FfiConverterOptionString.lower(schema),FfiConverterTypeFfiSnapshotScopeKind.lower(scope),FfiConverterString.lower(passwordOrToken),FfiConverterOptionString.lower(sshPassword)
+                )
+            },
+            pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_tableray_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_tableray_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeFfiDatabaseSchemaSnapshot.lift,
+            errorHandler: FfiConverterTypeFfiError.lift
+        )
+}
+    
 open func captureTableSchema(sessionId: UInt64, target: FfiObjectIdentity)async throws  -> FfiTableSchemaSnapshot {
     return
         try  await uniffiRustCallAsync(
@@ -1011,6 +1038,16 @@ open func describeTableKeys(sessionId: UInt64, target: FfiObjectIdentity)async t
         )
 }
     
+open func diffSchemaSnapshots(desiredSnapshotJson: String, targetSnapshotJson: String, filterMetadataOnly: Bool)throws  -> FfiSchemaDiff {
+    return try  FfiConverterTypeFfiSchemaDiff.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_diff_schema_snapshots(self.uniffiClonePointer(),
+        FfiConverterString.lower(desiredSnapshotJson),
+        FfiConverterString.lower(targetSnapshotJson),
+        FfiConverterBool.lower(filterMetadataOnly),$0
+    )
+})
+}
+    
 open func engineInfo() -> FfiEngineInfo {
     return try!  FfiConverterTypeFfiEngineInfo.lift(try! rustCall() {
     uniffi_tableray_ffi_fn_method_coreenginehandle_engine_info(self.uniffiClonePointer(),$0
@@ -1057,6 +1094,16 @@ open func exportImportRemainingCsv(taskId: String, outputPath: String)throws  ->
     uniffi_tableray_ffi_fn_method_coreenginehandle_export_import_remaining_csv(self.uniffiClonePointer(),
         FfiConverterString.lower(taskId),
         FfiConverterString.lower(outputPath),$0
+    )
+})
+}
+    
+open func exportMigrationBundle(planJson: String, outputPath: String, bundleMode: FfiMigrationBundleMode)throws  -> FfiMigrationBundleReceipt {
+    return try  FfiConverterTypeFfiMigrationBundleReceipt.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_export_migration_bundle(self.uniffiClonePointer(),
+        FfiConverterString.lower(planJson),
+        FfiConverterString.lower(outputPath),
+        FfiConverterTypeFfiMigrationBundleMode.lower(bundleMode),$0
     )
 })
 }
@@ -1240,6 +1287,14 @@ open func liveRunError(runId: UInt64) -> FfiError? {
 })
 }
     
+open func loadSchemaSnapshotFromJson(snapshotJson: String)throws  -> FfiDatabaseSchemaSnapshot {
+    return try  FfiConverterTypeFfiDatabaseSchemaSnapshot.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_load_schema_snapshot_from_json(self.uniffiClonePointer(),
+        FfiConverterString.lower(snapshotJson),$0
+    )
+})
+}
+    
 open func loadWorkspaceLayout(connectionId: String)throws  -> FfiWorkspaceLayoutRecord? {
     return try  FfiConverterOptionTypeFfiWorkspaceLayoutRecord.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_tableray_ffi_fn_method_coreenginehandle_load_workspace_layout(self.uniffiClonePointer(),
@@ -1296,6 +1351,16 @@ open func prepareCreateTablePlan(draft: FfiCreateTableDraft)throws  -> FfiSingle
     return try  FfiConverterTypeFfiSingleTableDdlPlan.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_tableray_ffi_fn_method_coreenginehandle_prepare_create_table_plan(self.uniffiClonePointer(),
         FfiConverterTypeFfiCreateTableDraft.lower(draft),$0
+    )
+})
+}
+    
+open func prepareMigrationPlan(desiredSnapshotJson: String, targetSnapshotJson: String, request: FfiMigrationPlanRequest)throws  -> FfiMigrationPlan {
+    return try  FfiConverterTypeFfiMigrationPlan.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_prepare_migration_plan(self.uniffiClonePointer(),
+        FfiConverterString.lower(desiredSnapshotJson),
+        FfiConverterString.lower(targetSnapshotJson),
+        FfiConverterTypeFfiMigrationPlanRequest.lower(request),$0
     )
 })
 }
@@ -2615,6 +2680,186 @@ public func FfiConverterTypeFfiColumnSchemaSpec_lower(_ value: FfiColumnSchemaSp
 }
 
 
+public struct FfiCompareEndpointDisplay {
+    public let connectionName: String
+    public let environmentTag: FfiEnvironmentTag
+    public let safetyProfile: FfiSafetyProfile
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(connectionName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile) {
+        self.connectionName = connectionName
+        self.environmentTag = environmentTag
+        self.safetyProfile = safetyProfile
+    }
+}
+
+
+
+extension FfiCompareEndpointDisplay: Equatable, Hashable {
+    public static func ==(lhs: FfiCompareEndpointDisplay, rhs: FfiCompareEndpointDisplay) -> Bool {
+        if lhs.connectionName != rhs.connectionName {
+            return false
+        }
+        if lhs.environmentTag != rhs.environmentTag {
+            return false
+        }
+        if lhs.safetyProfile != rhs.safetyProfile {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(connectionName)
+        hasher.combine(environmentTag)
+        hasher.combine(safetyProfile)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiCompareEndpointDisplay: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCompareEndpointDisplay {
+        return
+            try FfiCompareEndpointDisplay(
+                connectionName: FfiConverterString.read(from: &buf), 
+                environmentTag: FfiConverterTypeFfiEnvironmentTag.read(from: &buf), 
+                safetyProfile: FfiConverterTypeFfiSafetyProfile.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiCompareEndpointDisplay, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.connectionName, into: &buf)
+        FfiConverterTypeFfiEnvironmentTag.write(value.environmentTag, into: &buf)
+        FfiConverterTypeFfiSafetyProfile.write(value.safetyProfile, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCompareEndpointDisplay_lift(_ buf: RustBuffer) throws -> FfiCompareEndpointDisplay {
+    return try FfiConverterTypeFfiCompareEndpointDisplay.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCompareEndpointDisplay_lower(_ value: FfiCompareEndpointDisplay) -> RustBuffer {
+    return FfiConverterTypeFfiCompareEndpointDisplay.lower(value)
+}
+
+
+public struct FfiCompareEndpointIdentity {
+    public let connectionId: String
+    public let configRevision: UInt64
+    public let accountContext: String
+    public let dialect: FfiDialect
+    public let dialectVersion: String
+    public let database: String
+    public let schema: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(connectionId: String, configRevision: UInt64, accountContext: String, dialect: FfiDialect, dialectVersion: String, database: String, schema: String?) {
+        self.connectionId = connectionId
+        self.configRevision = configRevision
+        self.accountContext = accountContext
+        self.dialect = dialect
+        self.dialectVersion = dialectVersion
+        self.database = database
+        self.schema = schema
+    }
+}
+
+
+
+extension FfiCompareEndpointIdentity: Equatable, Hashable {
+    public static func ==(lhs: FfiCompareEndpointIdentity, rhs: FfiCompareEndpointIdentity) -> Bool {
+        if lhs.connectionId != rhs.connectionId {
+            return false
+        }
+        if lhs.configRevision != rhs.configRevision {
+            return false
+        }
+        if lhs.accountContext != rhs.accountContext {
+            return false
+        }
+        if lhs.dialect != rhs.dialect {
+            return false
+        }
+        if lhs.dialectVersion != rhs.dialectVersion {
+            return false
+        }
+        if lhs.database != rhs.database {
+            return false
+        }
+        if lhs.schema != rhs.schema {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(connectionId)
+        hasher.combine(configRevision)
+        hasher.combine(accountContext)
+        hasher.combine(dialect)
+        hasher.combine(dialectVersion)
+        hasher.combine(database)
+        hasher.combine(schema)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiCompareEndpointIdentity: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCompareEndpointIdentity {
+        return
+            try FfiCompareEndpointIdentity(
+                connectionId: FfiConverterString.read(from: &buf), 
+                configRevision: FfiConverterUInt64.read(from: &buf), 
+                accountContext: FfiConverterString.read(from: &buf), 
+                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                dialectVersion: FfiConverterString.read(from: &buf), 
+                database: FfiConverterString.read(from: &buf), 
+                schema: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiCompareEndpointIdentity, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.connectionId, into: &buf)
+        FfiConverterUInt64.write(value.configRevision, into: &buf)
+        FfiConverterString.write(value.accountContext, into: &buf)
+        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterString.write(value.dialectVersion, into: &buf)
+        FfiConverterString.write(value.database, into: &buf)
+        FfiConverterOptionString.write(value.schema, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCompareEndpointIdentity_lift(_ buf: RustBuffer) throws -> FfiCompareEndpointIdentity {
+    return try FfiConverterTypeFfiCompareEndpointIdentity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCompareEndpointIdentity_lower(_ value: FfiCompareEndpointIdentity) -> RustBuffer {
+    return FfiConverterTypeFfiCompareEndpointIdentity.lower(value)
+}
+
+
 public struct FfiConflictRecord {
     public let rowIdentity: FfiRowIdentity
     public let columnName: String
@@ -3280,6 +3525,160 @@ public func FfiConverterTypeFfiDatabaseEntry_lift(_ buf: RustBuffer) throws -> F
 #endif
 public func FfiConverterTypeFfiDatabaseEntry_lower(_ value: FfiDatabaseEntry) -> RustBuffer {
     return FfiConverterTypeFfiDatabaseEntry.lower(value)
+}
+
+
+public struct FfiDatabaseSchemaSnapshot {
+    public let snapshotId: String
+    public let endpoint: FfiCompareEndpointIdentity
+    public let display: FfiCompareEndpointDisplay
+    public let scope: FfiSnapshotScopeKind
+    public let snapshotRevision: UInt64
+    public let schemaDigest: String
+    public let capturedAt: String
+    public let tableCount: UInt32
+    public let tableNames: [String]
+    public let uncoveredCount: UInt32
+    public let permissionGaps: [FfiSchemaPermissionGap]
+    /**
+     * Canonical lossless JSON representation passed back into `diff_schema_snapshots` and
+     * `prepare_migration_plan` so Swift never duplicates structural diff logic.
+     */
+    public let snapshotJson: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(snapshotId: String, endpoint: FfiCompareEndpointIdentity, display: FfiCompareEndpointDisplay, scope: FfiSnapshotScopeKind, snapshotRevision: UInt64, schemaDigest: String, capturedAt: String, tableCount: UInt32, tableNames: [String], uncoveredCount: UInt32, permissionGaps: [FfiSchemaPermissionGap], 
+        /**
+         * Canonical lossless JSON representation passed back into `diff_schema_snapshots` and
+         * `prepare_migration_plan` so Swift never duplicates structural diff logic.
+         */snapshotJson: String) {
+        self.snapshotId = snapshotId
+        self.endpoint = endpoint
+        self.display = display
+        self.scope = scope
+        self.snapshotRevision = snapshotRevision
+        self.schemaDigest = schemaDigest
+        self.capturedAt = capturedAt
+        self.tableCount = tableCount
+        self.tableNames = tableNames
+        self.uncoveredCount = uncoveredCount
+        self.permissionGaps = permissionGaps
+        self.snapshotJson = snapshotJson
+    }
+}
+
+
+
+extension FfiDatabaseSchemaSnapshot: Equatable, Hashable {
+    public static func ==(lhs: FfiDatabaseSchemaSnapshot, rhs: FfiDatabaseSchemaSnapshot) -> Bool {
+        if lhs.snapshotId != rhs.snapshotId {
+            return false
+        }
+        if lhs.endpoint != rhs.endpoint {
+            return false
+        }
+        if lhs.display != rhs.display {
+            return false
+        }
+        if lhs.scope != rhs.scope {
+            return false
+        }
+        if lhs.snapshotRevision != rhs.snapshotRevision {
+            return false
+        }
+        if lhs.schemaDigest != rhs.schemaDigest {
+            return false
+        }
+        if lhs.capturedAt != rhs.capturedAt {
+            return false
+        }
+        if lhs.tableCount != rhs.tableCount {
+            return false
+        }
+        if lhs.tableNames != rhs.tableNames {
+            return false
+        }
+        if lhs.uncoveredCount != rhs.uncoveredCount {
+            return false
+        }
+        if lhs.permissionGaps != rhs.permissionGaps {
+            return false
+        }
+        if lhs.snapshotJson != rhs.snapshotJson {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(snapshotId)
+        hasher.combine(endpoint)
+        hasher.combine(display)
+        hasher.combine(scope)
+        hasher.combine(snapshotRevision)
+        hasher.combine(schemaDigest)
+        hasher.combine(capturedAt)
+        hasher.combine(tableCount)
+        hasher.combine(tableNames)
+        hasher.combine(uncoveredCount)
+        hasher.combine(permissionGaps)
+        hasher.combine(snapshotJson)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiDatabaseSchemaSnapshot: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDatabaseSchemaSnapshot {
+        return
+            try FfiDatabaseSchemaSnapshot(
+                snapshotId: FfiConverterString.read(from: &buf), 
+                endpoint: FfiConverterTypeFfiCompareEndpointIdentity.read(from: &buf), 
+                display: FfiConverterTypeFfiCompareEndpointDisplay.read(from: &buf), 
+                scope: FfiConverterTypeFfiSnapshotScopeKind.read(from: &buf), 
+                snapshotRevision: FfiConverterUInt64.read(from: &buf), 
+                schemaDigest: FfiConverterString.read(from: &buf), 
+                capturedAt: FfiConverterString.read(from: &buf), 
+                tableCount: FfiConverterUInt32.read(from: &buf), 
+                tableNames: FfiConverterSequenceString.read(from: &buf), 
+                uncoveredCount: FfiConverterUInt32.read(from: &buf), 
+                permissionGaps: FfiConverterSequenceTypeFfiSchemaPermissionGap.read(from: &buf), 
+                snapshotJson: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiDatabaseSchemaSnapshot, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.snapshotId, into: &buf)
+        FfiConverterTypeFfiCompareEndpointIdentity.write(value.endpoint, into: &buf)
+        FfiConverterTypeFfiCompareEndpointDisplay.write(value.display, into: &buf)
+        FfiConverterTypeFfiSnapshotScopeKind.write(value.scope, into: &buf)
+        FfiConverterUInt64.write(value.snapshotRevision, into: &buf)
+        FfiConverterString.write(value.schemaDigest, into: &buf)
+        FfiConverterString.write(value.capturedAt, into: &buf)
+        FfiConverterUInt32.write(value.tableCount, into: &buf)
+        FfiConverterSequenceString.write(value.tableNames, into: &buf)
+        FfiConverterUInt32.write(value.uncoveredCount, into: &buf)
+        FfiConverterSequenceTypeFfiSchemaPermissionGap.write(value.permissionGaps, into: &buf)
+        FfiConverterString.write(value.snapshotJson, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDatabaseSchemaSnapshot_lift(_ buf: RustBuffer) throws -> FfiDatabaseSchemaSnapshot {
+    return try FfiConverterTypeFfiDatabaseSchemaSnapshot.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDatabaseSchemaSnapshot_lower(_ value: FfiDatabaseSchemaSnapshot) -> RustBuffer {
+    return FfiConverterTypeFfiDatabaseSchemaSnapshot.lower(value)
 }
 
 
@@ -5537,6 +5936,500 @@ public func FfiConverterTypeFfiIndexSchemaSpec_lower(_ value: FfiIndexSchemaSpec
 }
 
 
+public struct FfiMigrationBundleReceipt {
+    public let planId: String
+    public let bundleMode: FfiMigrationBundleMode
+    public let outputPath: String
+    public let writtenFiles: [String]
+    public let totalBytes: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(planId: String, bundleMode: FfiMigrationBundleMode, outputPath: String, writtenFiles: [String], totalBytes: UInt64) {
+        self.planId = planId
+        self.bundleMode = bundleMode
+        self.outputPath = outputPath
+        self.writtenFiles = writtenFiles
+        self.totalBytes = totalBytes
+    }
+}
+
+
+
+extension FfiMigrationBundleReceipt: Equatable, Hashable {
+    public static func ==(lhs: FfiMigrationBundleReceipt, rhs: FfiMigrationBundleReceipt) -> Bool {
+        if lhs.planId != rhs.planId {
+            return false
+        }
+        if lhs.bundleMode != rhs.bundleMode {
+            return false
+        }
+        if lhs.outputPath != rhs.outputPath {
+            return false
+        }
+        if lhs.writtenFiles != rhs.writtenFiles {
+            return false
+        }
+        if lhs.totalBytes != rhs.totalBytes {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(planId)
+        hasher.combine(bundleMode)
+        hasher.combine(outputPath)
+        hasher.combine(writtenFiles)
+        hasher.combine(totalBytes)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiMigrationBundleReceipt: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiMigrationBundleReceipt {
+        return
+            try FfiMigrationBundleReceipt(
+                planId: FfiConverterString.read(from: &buf), 
+                bundleMode: FfiConverterTypeFfiMigrationBundleMode.read(from: &buf), 
+                outputPath: FfiConverterString.read(from: &buf), 
+                writtenFiles: FfiConverterSequenceString.read(from: &buf), 
+                totalBytes: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiMigrationBundleReceipt, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.planId, into: &buf)
+        FfiConverterTypeFfiMigrationBundleMode.write(value.bundleMode, into: &buf)
+        FfiConverterString.write(value.outputPath, into: &buf)
+        FfiConverterSequenceString.write(value.writtenFiles, into: &buf)
+        FfiConverterUInt64.write(value.totalBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationBundleReceipt_lift(_ buf: RustBuffer) throws -> FfiMigrationBundleReceipt {
+    return try FfiConverterTypeFfiMigrationBundleReceipt.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationBundleReceipt_lower(_ value: FfiMigrationBundleReceipt) -> RustBuffer {
+    return FfiConverterTypeFfiMigrationBundleReceipt.lower(value)
+}
+
+
+public struct FfiMigrationPlan {
+    public let planId: String
+    public let allowedAction: String
+    public let dialect: FfiDialect
+    public let overallRisk: FfiSchemaRiskLevel
+    public let transactionNotice: String
+    public let steps: [FfiMigrationStep]
+    public let prechecks: [FfiPrecheckItem]
+    public let unselectedItems: [String]
+    public let unresolvedRenames: [String]
+    public let uncoveredItems: [FfiUncoveredDiffEntry]
+    public let permissionGaps: [FfiSchemaPermissionGap]
+    public let renderedSql: String
+    public let renderedSqlDeterministic: String
+    public let createdAt: String
+    public let persistedToLocalStore: Bool
+    /**
+     * Lossless JSON passed into `export_migration_bundle` (supports memory-only Protected/ReadOnlyGuard plans).
+     */
+    public let planJson: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(planId: String, allowedAction: String, dialect: FfiDialect, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, steps: [FfiMigrationStep], prechecks: [FfiPrecheckItem], unselectedItems: [String], unresolvedRenames: [String], uncoveredItems: [FfiUncoveredDiffEntry], permissionGaps: [FfiSchemaPermissionGap], renderedSql: String, renderedSqlDeterministic: String, createdAt: String, persistedToLocalStore: Bool, 
+        /**
+         * Lossless JSON passed into `export_migration_bundle` (supports memory-only Protected/ReadOnlyGuard plans).
+         */planJson: String) {
+        self.planId = planId
+        self.allowedAction = allowedAction
+        self.dialect = dialect
+        self.overallRisk = overallRisk
+        self.transactionNotice = transactionNotice
+        self.steps = steps
+        self.prechecks = prechecks
+        self.unselectedItems = unselectedItems
+        self.unresolvedRenames = unresolvedRenames
+        self.uncoveredItems = uncoveredItems
+        self.permissionGaps = permissionGaps
+        self.renderedSql = renderedSql
+        self.renderedSqlDeterministic = renderedSqlDeterministic
+        self.createdAt = createdAt
+        self.persistedToLocalStore = persistedToLocalStore
+        self.planJson = planJson
+    }
+}
+
+
+
+extension FfiMigrationPlan: Equatable, Hashable {
+    public static func ==(lhs: FfiMigrationPlan, rhs: FfiMigrationPlan) -> Bool {
+        if lhs.planId != rhs.planId {
+            return false
+        }
+        if lhs.allowedAction != rhs.allowedAction {
+            return false
+        }
+        if lhs.dialect != rhs.dialect {
+            return false
+        }
+        if lhs.overallRisk != rhs.overallRisk {
+            return false
+        }
+        if lhs.transactionNotice != rhs.transactionNotice {
+            return false
+        }
+        if lhs.steps != rhs.steps {
+            return false
+        }
+        if lhs.prechecks != rhs.prechecks {
+            return false
+        }
+        if lhs.unselectedItems != rhs.unselectedItems {
+            return false
+        }
+        if lhs.unresolvedRenames != rhs.unresolvedRenames {
+            return false
+        }
+        if lhs.uncoveredItems != rhs.uncoveredItems {
+            return false
+        }
+        if lhs.permissionGaps != rhs.permissionGaps {
+            return false
+        }
+        if lhs.renderedSql != rhs.renderedSql {
+            return false
+        }
+        if lhs.renderedSqlDeterministic != rhs.renderedSqlDeterministic {
+            return false
+        }
+        if lhs.createdAt != rhs.createdAt {
+            return false
+        }
+        if lhs.persistedToLocalStore != rhs.persistedToLocalStore {
+            return false
+        }
+        if lhs.planJson != rhs.planJson {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(planId)
+        hasher.combine(allowedAction)
+        hasher.combine(dialect)
+        hasher.combine(overallRisk)
+        hasher.combine(transactionNotice)
+        hasher.combine(steps)
+        hasher.combine(prechecks)
+        hasher.combine(unselectedItems)
+        hasher.combine(unresolvedRenames)
+        hasher.combine(uncoveredItems)
+        hasher.combine(permissionGaps)
+        hasher.combine(renderedSql)
+        hasher.combine(renderedSqlDeterministic)
+        hasher.combine(createdAt)
+        hasher.combine(persistedToLocalStore)
+        hasher.combine(planJson)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiMigrationPlan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiMigrationPlan {
+        return
+            try FfiMigrationPlan(
+                planId: FfiConverterString.read(from: &buf), 
+                allowedAction: FfiConverterString.read(from: &buf), 
+                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                overallRisk: FfiConverterTypeFfiSchemaRiskLevel.read(from: &buf), 
+                transactionNotice: FfiConverterString.read(from: &buf), 
+                steps: FfiConverterSequenceTypeFfiMigrationStep.read(from: &buf), 
+                prechecks: FfiConverterSequenceTypeFfiPrecheckItem.read(from: &buf), 
+                unselectedItems: FfiConverterSequenceString.read(from: &buf), 
+                unresolvedRenames: FfiConverterSequenceString.read(from: &buf), 
+                uncoveredItems: FfiConverterSequenceTypeFfiUncoveredDiffEntry.read(from: &buf), 
+                permissionGaps: FfiConverterSequenceTypeFfiSchemaPermissionGap.read(from: &buf), 
+                renderedSql: FfiConverterString.read(from: &buf), 
+                renderedSqlDeterministic: FfiConverterString.read(from: &buf), 
+                createdAt: FfiConverterString.read(from: &buf), 
+                persistedToLocalStore: FfiConverterBool.read(from: &buf), 
+                planJson: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiMigrationPlan, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.planId, into: &buf)
+        FfiConverterString.write(value.allowedAction, into: &buf)
+        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiSchemaRiskLevel.write(value.overallRisk, into: &buf)
+        FfiConverterString.write(value.transactionNotice, into: &buf)
+        FfiConverterSequenceTypeFfiMigrationStep.write(value.steps, into: &buf)
+        FfiConverterSequenceTypeFfiPrecheckItem.write(value.prechecks, into: &buf)
+        FfiConverterSequenceString.write(value.unselectedItems, into: &buf)
+        FfiConverterSequenceString.write(value.unresolvedRenames, into: &buf)
+        FfiConverterSequenceTypeFfiUncoveredDiffEntry.write(value.uncoveredItems, into: &buf)
+        FfiConverterSequenceTypeFfiSchemaPermissionGap.write(value.permissionGaps, into: &buf)
+        FfiConverterString.write(value.renderedSql, into: &buf)
+        FfiConverterString.write(value.renderedSqlDeterministic, into: &buf)
+        FfiConverterString.write(value.createdAt, into: &buf)
+        FfiConverterBool.write(value.persistedToLocalStore, into: &buf)
+        FfiConverterString.write(value.planJson, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationPlan_lift(_ buf: RustBuffer) throws -> FfiMigrationPlan {
+    return try FfiConverterTypeFfiMigrationPlan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationPlan_lower(_ value: FfiMigrationPlan) -> RustBuffer {
+    return FfiConverterTypeFfiMigrationPlan.lower(value)
+}
+
+
+public struct FfiMigrationPlanRequest {
+    public let bindingMode: FfiPlanBindingMode
+    public let selectedItemIds: [String]
+    public let renameDecisions: [FfiRenameDecisionEntry]
+    public let filterMetadataOnly: Bool
+    public let pgIndexConcurrently: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(bindingMode: FfiPlanBindingMode, selectedItemIds: [String], renameDecisions: [FfiRenameDecisionEntry], filterMetadataOnly: Bool, pgIndexConcurrently: Bool) {
+        self.bindingMode = bindingMode
+        self.selectedItemIds = selectedItemIds
+        self.renameDecisions = renameDecisions
+        self.filterMetadataOnly = filterMetadataOnly
+        self.pgIndexConcurrently = pgIndexConcurrently
+    }
+}
+
+
+
+extension FfiMigrationPlanRequest: Equatable, Hashable {
+    public static func ==(lhs: FfiMigrationPlanRequest, rhs: FfiMigrationPlanRequest) -> Bool {
+        if lhs.bindingMode != rhs.bindingMode {
+            return false
+        }
+        if lhs.selectedItemIds != rhs.selectedItemIds {
+            return false
+        }
+        if lhs.renameDecisions != rhs.renameDecisions {
+            return false
+        }
+        if lhs.filterMetadataOnly != rhs.filterMetadataOnly {
+            return false
+        }
+        if lhs.pgIndexConcurrently != rhs.pgIndexConcurrently {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(bindingMode)
+        hasher.combine(selectedItemIds)
+        hasher.combine(renameDecisions)
+        hasher.combine(filterMetadataOnly)
+        hasher.combine(pgIndexConcurrently)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiMigrationPlanRequest: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiMigrationPlanRequest {
+        return
+            try FfiMigrationPlanRequest(
+                bindingMode: FfiConverterTypeFfiPlanBindingMode.read(from: &buf), 
+                selectedItemIds: FfiConverterSequenceString.read(from: &buf), 
+                renameDecisions: FfiConverterSequenceTypeFfiRenameDecisionEntry.read(from: &buf), 
+                filterMetadataOnly: FfiConverterBool.read(from: &buf), 
+                pgIndexConcurrently: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiMigrationPlanRequest, into buf: inout [UInt8]) {
+        FfiConverterTypeFfiPlanBindingMode.write(value.bindingMode, into: &buf)
+        FfiConverterSequenceString.write(value.selectedItemIds, into: &buf)
+        FfiConverterSequenceTypeFfiRenameDecisionEntry.write(value.renameDecisions, into: &buf)
+        FfiConverterBool.write(value.filterMetadataOnly, into: &buf)
+        FfiConverterBool.write(value.pgIndexConcurrently, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationPlanRequest_lift(_ buf: RustBuffer) throws -> FfiMigrationPlanRequest {
+    return try FfiConverterTypeFfiMigrationPlanRequest.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationPlanRequest_lower(_ value: FfiMigrationPlanRequest) -> RustBuffer {
+    return FfiConverterTypeFfiMigrationPlanRequest.lower(value)
+}
+
+
+public struct FfiMigrationStep {
+    public let stepIndex: UInt32
+    public let phaseName: String
+    public let diffItemId: String
+    public let tableKey: String
+    public let objectName: String
+    public let summary: String
+    public let sql: String
+    public let riskLevel: FfiSchemaRiskLevel
+    public let requiresNonTx: Bool
+    public let riskReason: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(stepIndex: UInt32, phaseName: String, diffItemId: String, tableKey: String, objectName: String, summary: String, sql: String, riskLevel: FfiSchemaRiskLevel, requiresNonTx: Bool, riskReason: String?) {
+        self.stepIndex = stepIndex
+        self.phaseName = phaseName
+        self.diffItemId = diffItemId
+        self.tableKey = tableKey
+        self.objectName = objectName
+        self.summary = summary
+        self.sql = sql
+        self.riskLevel = riskLevel
+        self.requiresNonTx = requiresNonTx
+        self.riskReason = riskReason
+    }
+}
+
+
+
+extension FfiMigrationStep: Equatable, Hashable {
+    public static func ==(lhs: FfiMigrationStep, rhs: FfiMigrationStep) -> Bool {
+        if lhs.stepIndex != rhs.stepIndex {
+            return false
+        }
+        if lhs.phaseName != rhs.phaseName {
+            return false
+        }
+        if lhs.diffItemId != rhs.diffItemId {
+            return false
+        }
+        if lhs.tableKey != rhs.tableKey {
+            return false
+        }
+        if lhs.objectName != rhs.objectName {
+            return false
+        }
+        if lhs.summary != rhs.summary {
+            return false
+        }
+        if lhs.sql != rhs.sql {
+            return false
+        }
+        if lhs.riskLevel != rhs.riskLevel {
+            return false
+        }
+        if lhs.requiresNonTx != rhs.requiresNonTx {
+            return false
+        }
+        if lhs.riskReason != rhs.riskReason {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(stepIndex)
+        hasher.combine(phaseName)
+        hasher.combine(diffItemId)
+        hasher.combine(tableKey)
+        hasher.combine(objectName)
+        hasher.combine(summary)
+        hasher.combine(sql)
+        hasher.combine(riskLevel)
+        hasher.combine(requiresNonTx)
+        hasher.combine(riskReason)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiMigrationStep: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiMigrationStep {
+        return
+            try FfiMigrationStep(
+                stepIndex: FfiConverterUInt32.read(from: &buf), 
+                phaseName: FfiConverterString.read(from: &buf), 
+                diffItemId: FfiConverterString.read(from: &buf), 
+                tableKey: FfiConverterString.read(from: &buf), 
+                objectName: FfiConverterString.read(from: &buf), 
+                summary: FfiConverterString.read(from: &buf), 
+                sql: FfiConverterString.read(from: &buf), 
+                riskLevel: FfiConverterTypeFfiSchemaRiskLevel.read(from: &buf), 
+                requiresNonTx: FfiConverterBool.read(from: &buf), 
+                riskReason: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiMigrationStep, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.stepIndex, into: &buf)
+        FfiConverterString.write(value.phaseName, into: &buf)
+        FfiConverterString.write(value.diffItemId, into: &buf)
+        FfiConverterString.write(value.tableKey, into: &buf)
+        FfiConverterString.write(value.objectName, into: &buf)
+        FfiConverterString.write(value.summary, into: &buf)
+        FfiConverterString.write(value.sql, into: &buf)
+        FfiConverterTypeFfiSchemaRiskLevel.write(value.riskLevel, into: &buf)
+        FfiConverterBool.write(value.requiresNonTx, into: &buf)
+        FfiConverterOptionString.write(value.riskReason, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationStep_lift(_ buf: RustBuffer) throws -> FfiMigrationStep {
+    return try FfiConverterTypeFfiMigrationStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationStep_lower(_ value: FfiMigrationStep) -> RustBuffer {
+    return FfiConverterTypeFfiMigrationStep.lower(value)
+}
+
+
 public struct FfiMultiResultExecutionReport {
     public let resultSets: [FfiResultSetSummary]
     public let failedStatementIndex: UInt32?
@@ -5942,6 +6835,104 @@ public func FfiConverterTypeFfiObjectSummary_lift(_ buf: RustBuffer) throws -> F
 #endif
 public func FfiConverterTypeFfiObjectSummary_lower(_ value: FfiObjectSummary) -> RustBuffer {
     return FfiConverterTypeFfiObjectSummary.lower(value)
+}
+
+
+public struct FfiPrecheckItem {
+    public let id: String
+    public let title: String
+    public let targetTable: String
+    public let severity: FfiPrecheckSeverity
+    public let sql: String
+    public let expectedCondition: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, title: String, targetTable: String, severity: FfiPrecheckSeverity, sql: String, expectedCondition: String) {
+        self.id = id
+        self.title = title
+        self.targetTable = targetTable
+        self.severity = severity
+        self.sql = sql
+        self.expectedCondition = expectedCondition
+    }
+}
+
+
+
+extension FfiPrecheckItem: Equatable, Hashable {
+    public static func ==(lhs: FfiPrecheckItem, rhs: FfiPrecheckItem) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.targetTable != rhs.targetTable {
+            return false
+        }
+        if lhs.severity != rhs.severity {
+            return false
+        }
+        if lhs.sql != rhs.sql {
+            return false
+        }
+        if lhs.expectedCondition != rhs.expectedCondition {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(title)
+        hasher.combine(targetTable)
+        hasher.combine(severity)
+        hasher.combine(sql)
+        hasher.combine(expectedCondition)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiPrecheckItem: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiPrecheckItem {
+        return
+            try FfiPrecheckItem(
+                id: FfiConverterString.read(from: &buf), 
+                title: FfiConverterString.read(from: &buf), 
+                targetTable: FfiConverterString.read(from: &buf), 
+                severity: FfiConverterTypeFfiPrecheckSeverity.read(from: &buf), 
+                sql: FfiConverterString.read(from: &buf), 
+                expectedCondition: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiPrecheckItem, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.targetTable, into: &buf)
+        FfiConverterTypeFfiPrecheckSeverity.write(value.severity, into: &buf)
+        FfiConverterString.write(value.sql, into: &buf)
+        FfiConverterString.write(value.expectedCondition, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiPrecheckItem_lift(_ buf: RustBuffer) throws -> FfiPrecheckItem {
+    return try FfiConverterTypeFfiPrecheckItem.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiPrecheckItem_lower(_ value: FfiPrecheckItem) -> RustBuffer {
+    return FfiConverterTypeFfiPrecheckItem.lower(value)
 }
 
 
@@ -6480,6 +7471,248 @@ public func FfiConverterTypeFfiRemainingCsvExportOutcome_lift(_ buf: RustBuffer)
 #endif
 public func FfiConverterTypeFfiRemainingCsvExportOutcome_lower(_ value: FfiRemainingCsvExportOutcome) -> RustBuffer {
     return FfiConverterTypeFfiRemainingCsvExportOutcome.lower(value)
+}
+
+
+public struct FfiRenameCandidate {
+    public let candidateId: String
+    public let tableKey: String
+    public let schemaName: String?
+    public let tableName: String
+    public let oldColumnName: String
+    public let newColumnName: String
+    public let oldColumnSummary: String
+    public let newColumnSummary: String
+    public let compatibilityScore: UInt32
+    public let alsoAltersDefinition: Bool
+    public let riskLevel: FfiSchemaRiskLevel
+    public let affectedIndexNames: [String]
+    /**
+     * Deterministic IDs for UI selection binding without Swift string fabrication.
+     */
+    public let renameDiffItemId: String
+    public let separateAddDiffItemId: String
+    public let separateDropDiffItemId: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(candidateId: String, tableKey: String, schemaName: String?, tableName: String, oldColumnName: String, newColumnName: String, oldColumnSummary: String, newColumnSummary: String, compatibilityScore: UInt32, alsoAltersDefinition: Bool, riskLevel: FfiSchemaRiskLevel, affectedIndexNames: [String], 
+        /**
+         * Deterministic IDs for UI selection binding without Swift string fabrication.
+         */renameDiffItemId: String, separateAddDiffItemId: String, separateDropDiffItemId: String) {
+        self.candidateId = candidateId
+        self.tableKey = tableKey
+        self.schemaName = schemaName
+        self.tableName = tableName
+        self.oldColumnName = oldColumnName
+        self.newColumnName = newColumnName
+        self.oldColumnSummary = oldColumnSummary
+        self.newColumnSummary = newColumnSummary
+        self.compatibilityScore = compatibilityScore
+        self.alsoAltersDefinition = alsoAltersDefinition
+        self.riskLevel = riskLevel
+        self.affectedIndexNames = affectedIndexNames
+        self.renameDiffItemId = renameDiffItemId
+        self.separateAddDiffItemId = separateAddDiffItemId
+        self.separateDropDiffItemId = separateDropDiffItemId
+    }
+}
+
+
+
+extension FfiRenameCandidate: Equatable, Hashable {
+    public static func ==(lhs: FfiRenameCandidate, rhs: FfiRenameCandidate) -> Bool {
+        if lhs.candidateId != rhs.candidateId {
+            return false
+        }
+        if lhs.tableKey != rhs.tableKey {
+            return false
+        }
+        if lhs.schemaName != rhs.schemaName {
+            return false
+        }
+        if lhs.tableName != rhs.tableName {
+            return false
+        }
+        if lhs.oldColumnName != rhs.oldColumnName {
+            return false
+        }
+        if lhs.newColumnName != rhs.newColumnName {
+            return false
+        }
+        if lhs.oldColumnSummary != rhs.oldColumnSummary {
+            return false
+        }
+        if lhs.newColumnSummary != rhs.newColumnSummary {
+            return false
+        }
+        if lhs.compatibilityScore != rhs.compatibilityScore {
+            return false
+        }
+        if lhs.alsoAltersDefinition != rhs.alsoAltersDefinition {
+            return false
+        }
+        if lhs.riskLevel != rhs.riskLevel {
+            return false
+        }
+        if lhs.affectedIndexNames != rhs.affectedIndexNames {
+            return false
+        }
+        if lhs.renameDiffItemId != rhs.renameDiffItemId {
+            return false
+        }
+        if lhs.separateAddDiffItemId != rhs.separateAddDiffItemId {
+            return false
+        }
+        if lhs.separateDropDiffItemId != rhs.separateDropDiffItemId {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(candidateId)
+        hasher.combine(tableKey)
+        hasher.combine(schemaName)
+        hasher.combine(tableName)
+        hasher.combine(oldColumnName)
+        hasher.combine(newColumnName)
+        hasher.combine(oldColumnSummary)
+        hasher.combine(newColumnSummary)
+        hasher.combine(compatibilityScore)
+        hasher.combine(alsoAltersDefinition)
+        hasher.combine(riskLevel)
+        hasher.combine(affectedIndexNames)
+        hasher.combine(renameDiffItemId)
+        hasher.combine(separateAddDiffItemId)
+        hasher.combine(separateDropDiffItemId)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiRenameCandidate: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiRenameCandidate {
+        return
+            try FfiRenameCandidate(
+                candidateId: FfiConverterString.read(from: &buf), 
+                tableKey: FfiConverterString.read(from: &buf), 
+                schemaName: FfiConverterOptionString.read(from: &buf), 
+                tableName: FfiConverterString.read(from: &buf), 
+                oldColumnName: FfiConverterString.read(from: &buf), 
+                newColumnName: FfiConverterString.read(from: &buf), 
+                oldColumnSummary: FfiConverterString.read(from: &buf), 
+                newColumnSummary: FfiConverterString.read(from: &buf), 
+                compatibilityScore: FfiConverterUInt32.read(from: &buf), 
+                alsoAltersDefinition: FfiConverterBool.read(from: &buf), 
+                riskLevel: FfiConverterTypeFfiSchemaRiskLevel.read(from: &buf), 
+                affectedIndexNames: FfiConverterSequenceString.read(from: &buf), 
+                renameDiffItemId: FfiConverterString.read(from: &buf), 
+                separateAddDiffItemId: FfiConverterString.read(from: &buf), 
+                separateDropDiffItemId: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiRenameCandidate, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.candidateId, into: &buf)
+        FfiConverterString.write(value.tableKey, into: &buf)
+        FfiConverterOptionString.write(value.schemaName, into: &buf)
+        FfiConverterString.write(value.tableName, into: &buf)
+        FfiConverterString.write(value.oldColumnName, into: &buf)
+        FfiConverterString.write(value.newColumnName, into: &buf)
+        FfiConverterString.write(value.oldColumnSummary, into: &buf)
+        FfiConverterString.write(value.newColumnSummary, into: &buf)
+        FfiConverterUInt32.write(value.compatibilityScore, into: &buf)
+        FfiConverterBool.write(value.alsoAltersDefinition, into: &buf)
+        FfiConverterTypeFfiSchemaRiskLevel.write(value.riskLevel, into: &buf)
+        FfiConverterSequenceString.write(value.affectedIndexNames, into: &buf)
+        FfiConverterString.write(value.renameDiffItemId, into: &buf)
+        FfiConverterString.write(value.separateAddDiffItemId, into: &buf)
+        FfiConverterString.write(value.separateDropDiffItemId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRenameCandidate_lift(_ buf: RustBuffer) throws -> FfiRenameCandidate {
+    return try FfiConverterTypeFfiRenameCandidate.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRenameCandidate_lower(_ value: FfiRenameCandidate) -> RustBuffer {
+    return FfiConverterTypeFfiRenameCandidate.lower(value)
+}
+
+
+public struct FfiRenameDecisionEntry {
+    public let candidateId: String
+    public let decision: FfiRenameDecision
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(candidateId: String, decision: FfiRenameDecision) {
+        self.candidateId = candidateId
+        self.decision = decision
+    }
+}
+
+
+
+extension FfiRenameDecisionEntry: Equatable, Hashable {
+    public static func ==(lhs: FfiRenameDecisionEntry, rhs: FfiRenameDecisionEntry) -> Bool {
+        if lhs.candidateId != rhs.candidateId {
+            return false
+        }
+        if lhs.decision != rhs.decision {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(candidateId)
+        hasher.combine(decision)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiRenameDecisionEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiRenameDecisionEntry {
+        return
+            try FfiRenameDecisionEntry(
+                candidateId: FfiConverterString.read(from: &buf), 
+                decision: FfiConverterTypeFfiRenameDecision.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiRenameDecisionEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.candidateId, into: &buf)
+        FfiConverterTypeFfiRenameDecision.write(value.decision, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRenameDecisionEntry_lift(_ buf: RustBuffer) throws -> FfiRenameDecisionEntry {
+    return try FfiConverterTypeFfiRenameDecisionEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRenameDecisionEntry_lower(_ value: FfiRenameDecisionEntry) -> RustBuffer {
+    return FfiConverterTypeFfiRenameDecisionEntry.lower(value)
 }
 
 
@@ -7537,6 +8770,362 @@ public func FfiConverterTypeFfiSavedQueryEntry_lower(_ value: FfiSavedQueryEntry
 }
 
 
+public struct FfiSchemaDiff {
+    public let desiredEndpoint: FfiCompareEndpointIdentity
+    public let targetEndpoint: FfiCompareEndpointIdentity
+    public let desiredDisplay: FfiCompareEndpointDisplay
+    public let targetDisplay: FfiCompareEndpointDisplay
+    public let desiredSnapshotId: String
+    public let targetSnapshotId: String
+    public let desiredSnapshotRevision: UInt64
+    public let targetSnapshotRevision: UInt64
+    public let desiredSchemaDigest: String
+    public let targetSchemaDigest: String
+    public let scope: FfiSnapshotScopeKind
+    public let additions: [FfiSchemaDiffItem]
+    public let modifications: [FfiSchemaDiffItem]
+    public let deletions: [FfiSchemaDiffItem]
+    public let renameCandidates: [FfiRenameCandidate]
+    public let unsupportedOrUncovered: [FfiUncoveredDiffEntry]
+    public let permissionGaps: [FfiSchemaPermissionGap]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(desiredEndpoint: FfiCompareEndpointIdentity, targetEndpoint: FfiCompareEndpointIdentity, desiredDisplay: FfiCompareEndpointDisplay, targetDisplay: FfiCompareEndpointDisplay, desiredSnapshotId: String, targetSnapshotId: String, desiredSnapshotRevision: UInt64, targetSnapshotRevision: UInt64, desiredSchemaDigest: String, targetSchemaDigest: String, scope: FfiSnapshotScopeKind, additions: [FfiSchemaDiffItem], modifications: [FfiSchemaDiffItem], deletions: [FfiSchemaDiffItem], renameCandidates: [FfiRenameCandidate], unsupportedOrUncovered: [FfiUncoveredDiffEntry], permissionGaps: [FfiSchemaPermissionGap]) {
+        self.desiredEndpoint = desiredEndpoint
+        self.targetEndpoint = targetEndpoint
+        self.desiredDisplay = desiredDisplay
+        self.targetDisplay = targetDisplay
+        self.desiredSnapshotId = desiredSnapshotId
+        self.targetSnapshotId = targetSnapshotId
+        self.desiredSnapshotRevision = desiredSnapshotRevision
+        self.targetSnapshotRevision = targetSnapshotRevision
+        self.desiredSchemaDigest = desiredSchemaDigest
+        self.targetSchemaDigest = targetSchemaDigest
+        self.scope = scope
+        self.additions = additions
+        self.modifications = modifications
+        self.deletions = deletions
+        self.renameCandidates = renameCandidates
+        self.unsupportedOrUncovered = unsupportedOrUncovered
+        self.permissionGaps = permissionGaps
+    }
+}
+
+
+
+extension FfiSchemaDiff: Equatable, Hashable {
+    public static func ==(lhs: FfiSchemaDiff, rhs: FfiSchemaDiff) -> Bool {
+        if lhs.desiredEndpoint != rhs.desiredEndpoint {
+            return false
+        }
+        if lhs.targetEndpoint != rhs.targetEndpoint {
+            return false
+        }
+        if lhs.desiredDisplay != rhs.desiredDisplay {
+            return false
+        }
+        if lhs.targetDisplay != rhs.targetDisplay {
+            return false
+        }
+        if lhs.desiredSnapshotId != rhs.desiredSnapshotId {
+            return false
+        }
+        if lhs.targetSnapshotId != rhs.targetSnapshotId {
+            return false
+        }
+        if lhs.desiredSnapshotRevision != rhs.desiredSnapshotRevision {
+            return false
+        }
+        if lhs.targetSnapshotRevision != rhs.targetSnapshotRevision {
+            return false
+        }
+        if lhs.desiredSchemaDigest != rhs.desiredSchemaDigest {
+            return false
+        }
+        if lhs.targetSchemaDigest != rhs.targetSchemaDigest {
+            return false
+        }
+        if lhs.scope != rhs.scope {
+            return false
+        }
+        if lhs.additions != rhs.additions {
+            return false
+        }
+        if lhs.modifications != rhs.modifications {
+            return false
+        }
+        if lhs.deletions != rhs.deletions {
+            return false
+        }
+        if lhs.renameCandidates != rhs.renameCandidates {
+            return false
+        }
+        if lhs.unsupportedOrUncovered != rhs.unsupportedOrUncovered {
+            return false
+        }
+        if lhs.permissionGaps != rhs.permissionGaps {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(desiredEndpoint)
+        hasher.combine(targetEndpoint)
+        hasher.combine(desiredDisplay)
+        hasher.combine(targetDisplay)
+        hasher.combine(desiredSnapshotId)
+        hasher.combine(targetSnapshotId)
+        hasher.combine(desiredSnapshotRevision)
+        hasher.combine(targetSnapshotRevision)
+        hasher.combine(desiredSchemaDigest)
+        hasher.combine(targetSchemaDigest)
+        hasher.combine(scope)
+        hasher.combine(additions)
+        hasher.combine(modifications)
+        hasher.combine(deletions)
+        hasher.combine(renameCandidates)
+        hasher.combine(unsupportedOrUncovered)
+        hasher.combine(permissionGaps)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSchemaDiff: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSchemaDiff {
+        return
+            try FfiSchemaDiff(
+                desiredEndpoint: FfiConverterTypeFfiCompareEndpointIdentity.read(from: &buf), 
+                targetEndpoint: FfiConverterTypeFfiCompareEndpointIdentity.read(from: &buf), 
+                desiredDisplay: FfiConverterTypeFfiCompareEndpointDisplay.read(from: &buf), 
+                targetDisplay: FfiConverterTypeFfiCompareEndpointDisplay.read(from: &buf), 
+                desiredSnapshotId: FfiConverterString.read(from: &buf), 
+                targetSnapshotId: FfiConverterString.read(from: &buf), 
+                desiredSnapshotRevision: FfiConverterUInt64.read(from: &buf), 
+                targetSnapshotRevision: FfiConverterUInt64.read(from: &buf), 
+                desiredSchemaDigest: FfiConverterString.read(from: &buf), 
+                targetSchemaDigest: FfiConverterString.read(from: &buf), 
+                scope: FfiConverterTypeFfiSnapshotScopeKind.read(from: &buf), 
+                additions: FfiConverterSequenceTypeFfiSchemaDiffItem.read(from: &buf), 
+                modifications: FfiConverterSequenceTypeFfiSchemaDiffItem.read(from: &buf), 
+                deletions: FfiConverterSequenceTypeFfiSchemaDiffItem.read(from: &buf), 
+                renameCandidates: FfiConverterSequenceTypeFfiRenameCandidate.read(from: &buf), 
+                unsupportedOrUncovered: FfiConverterSequenceTypeFfiUncoveredDiffEntry.read(from: &buf), 
+                permissionGaps: FfiConverterSequenceTypeFfiSchemaPermissionGap.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiSchemaDiff, into buf: inout [UInt8]) {
+        FfiConverterTypeFfiCompareEndpointIdentity.write(value.desiredEndpoint, into: &buf)
+        FfiConverterTypeFfiCompareEndpointIdentity.write(value.targetEndpoint, into: &buf)
+        FfiConverterTypeFfiCompareEndpointDisplay.write(value.desiredDisplay, into: &buf)
+        FfiConverterTypeFfiCompareEndpointDisplay.write(value.targetDisplay, into: &buf)
+        FfiConverterString.write(value.desiredSnapshotId, into: &buf)
+        FfiConverterString.write(value.targetSnapshotId, into: &buf)
+        FfiConverterUInt64.write(value.desiredSnapshotRevision, into: &buf)
+        FfiConverterUInt64.write(value.targetSnapshotRevision, into: &buf)
+        FfiConverterString.write(value.desiredSchemaDigest, into: &buf)
+        FfiConverterString.write(value.targetSchemaDigest, into: &buf)
+        FfiConverterTypeFfiSnapshotScopeKind.write(value.scope, into: &buf)
+        FfiConverterSequenceTypeFfiSchemaDiffItem.write(value.additions, into: &buf)
+        FfiConverterSequenceTypeFfiSchemaDiffItem.write(value.modifications, into: &buf)
+        FfiConverterSequenceTypeFfiSchemaDiffItem.write(value.deletions, into: &buf)
+        FfiConverterSequenceTypeFfiRenameCandidate.write(value.renameCandidates, into: &buf)
+        FfiConverterSequenceTypeFfiUncoveredDiffEntry.write(value.unsupportedOrUncovered, into: &buf)
+        FfiConverterSequenceTypeFfiSchemaPermissionGap.write(value.permissionGaps, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSchemaDiff_lift(_ buf: RustBuffer) throws -> FfiSchemaDiff {
+    return try FfiConverterTypeFfiSchemaDiff.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSchemaDiff_lower(_ value: FfiSchemaDiff) -> RustBuffer {
+    return FfiConverterTypeFfiSchemaDiff.lower(value)
+}
+
+
+public struct FfiSchemaDiffItem {
+    public let diffItemId: String
+    public let tableKey: String
+    public let schemaName: String?
+    public let tableName: String
+    public let objectName: String
+    public let objectKind: FfiDiffObjectKind
+    public let category: FfiDiffCategory
+    public let significance: FfiDiffSignificance
+    public let riskLevel: FfiSchemaRiskLevel
+    public let defaultSelected: Bool
+    public let summary: String
+    public let desiredSummary: String?
+    public let targetSummary: String?
+    public let riskReason: String?
+    public let affectedByRenameCandidateId: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(diffItemId: String, tableKey: String, schemaName: String?, tableName: String, objectName: String, objectKind: FfiDiffObjectKind, category: FfiDiffCategory, significance: FfiDiffSignificance, riskLevel: FfiSchemaRiskLevel, defaultSelected: Bool, summary: String, desiredSummary: String?, targetSummary: String?, riskReason: String?, affectedByRenameCandidateId: String?) {
+        self.diffItemId = diffItemId
+        self.tableKey = tableKey
+        self.schemaName = schemaName
+        self.tableName = tableName
+        self.objectName = objectName
+        self.objectKind = objectKind
+        self.category = category
+        self.significance = significance
+        self.riskLevel = riskLevel
+        self.defaultSelected = defaultSelected
+        self.summary = summary
+        self.desiredSummary = desiredSummary
+        self.targetSummary = targetSummary
+        self.riskReason = riskReason
+        self.affectedByRenameCandidateId = affectedByRenameCandidateId
+    }
+}
+
+
+
+extension FfiSchemaDiffItem: Equatable, Hashable {
+    public static func ==(lhs: FfiSchemaDiffItem, rhs: FfiSchemaDiffItem) -> Bool {
+        if lhs.diffItemId != rhs.diffItemId {
+            return false
+        }
+        if lhs.tableKey != rhs.tableKey {
+            return false
+        }
+        if lhs.schemaName != rhs.schemaName {
+            return false
+        }
+        if lhs.tableName != rhs.tableName {
+            return false
+        }
+        if lhs.objectName != rhs.objectName {
+            return false
+        }
+        if lhs.objectKind != rhs.objectKind {
+            return false
+        }
+        if lhs.category != rhs.category {
+            return false
+        }
+        if lhs.significance != rhs.significance {
+            return false
+        }
+        if lhs.riskLevel != rhs.riskLevel {
+            return false
+        }
+        if lhs.defaultSelected != rhs.defaultSelected {
+            return false
+        }
+        if lhs.summary != rhs.summary {
+            return false
+        }
+        if lhs.desiredSummary != rhs.desiredSummary {
+            return false
+        }
+        if lhs.targetSummary != rhs.targetSummary {
+            return false
+        }
+        if lhs.riskReason != rhs.riskReason {
+            return false
+        }
+        if lhs.affectedByRenameCandidateId != rhs.affectedByRenameCandidateId {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(diffItemId)
+        hasher.combine(tableKey)
+        hasher.combine(schemaName)
+        hasher.combine(tableName)
+        hasher.combine(objectName)
+        hasher.combine(objectKind)
+        hasher.combine(category)
+        hasher.combine(significance)
+        hasher.combine(riskLevel)
+        hasher.combine(defaultSelected)
+        hasher.combine(summary)
+        hasher.combine(desiredSummary)
+        hasher.combine(targetSummary)
+        hasher.combine(riskReason)
+        hasher.combine(affectedByRenameCandidateId)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSchemaDiffItem: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSchemaDiffItem {
+        return
+            try FfiSchemaDiffItem(
+                diffItemId: FfiConverterString.read(from: &buf), 
+                tableKey: FfiConverterString.read(from: &buf), 
+                schemaName: FfiConverterOptionString.read(from: &buf), 
+                tableName: FfiConverterString.read(from: &buf), 
+                objectName: FfiConverterString.read(from: &buf), 
+                objectKind: FfiConverterTypeFfiDiffObjectKind.read(from: &buf), 
+                category: FfiConverterTypeFfiDiffCategory.read(from: &buf), 
+                significance: FfiConverterTypeFfiDiffSignificance.read(from: &buf), 
+                riskLevel: FfiConverterTypeFfiSchemaRiskLevel.read(from: &buf), 
+                defaultSelected: FfiConverterBool.read(from: &buf), 
+                summary: FfiConverterString.read(from: &buf), 
+                desiredSummary: FfiConverterOptionString.read(from: &buf), 
+                targetSummary: FfiConverterOptionString.read(from: &buf), 
+                riskReason: FfiConverterOptionString.read(from: &buf), 
+                affectedByRenameCandidateId: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiSchemaDiffItem, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.diffItemId, into: &buf)
+        FfiConverterString.write(value.tableKey, into: &buf)
+        FfiConverterOptionString.write(value.schemaName, into: &buf)
+        FfiConverterString.write(value.tableName, into: &buf)
+        FfiConverterString.write(value.objectName, into: &buf)
+        FfiConverterTypeFfiDiffObjectKind.write(value.objectKind, into: &buf)
+        FfiConverterTypeFfiDiffCategory.write(value.category, into: &buf)
+        FfiConverterTypeFfiDiffSignificance.write(value.significance, into: &buf)
+        FfiConverterTypeFfiSchemaRiskLevel.write(value.riskLevel, into: &buf)
+        FfiConverterBool.write(value.defaultSelected, into: &buf)
+        FfiConverterString.write(value.summary, into: &buf)
+        FfiConverterOptionString.write(value.desiredSummary, into: &buf)
+        FfiConverterOptionString.write(value.targetSummary, into: &buf)
+        FfiConverterOptionString.write(value.riskReason, into: &buf)
+        FfiConverterOptionString.write(value.affectedByRenameCandidateId, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSchemaDiffItem_lift(_ buf: RustBuffer) throws -> FfiSchemaDiffItem {
+    return try FfiConverterTypeFfiSchemaDiffItem.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSchemaDiffItem_lower(_ value: FfiSchemaDiffItem) -> RustBuffer {
+    return FfiConverterTypeFfiSchemaDiffItem.lower(value)
+}
+
+
 public struct FfiSchemaNamespaceEntry {
     public let name: String
     public let isSystem: Bool
@@ -7608,6 +9197,80 @@ public func FfiConverterTypeFfiSchemaNamespaceEntry_lift(_ buf: RustBuffer) thro
 #endif
 public func FfiConverterTypeFfiSchemaNamespaceEntry_lower(_ value: FfiSchemaNamespaceEntry) -> RustBuffer {
     return FfiConverterTypeFfiSchemaNamespaceEntry.lower(value)
+}
+
+
+public struct FfiSchemaPermissionGap {
+    public let scopeLabel: String
+    public let objectName: String?
+    public let reason: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(scopeLabel: String, objectName: String?, reason: String) {
+        self.scopeLabel = scopeLabel
+        self.objectName = objectName
+        self.reason = reason
+    }
+}
+
+
+
+extension FfiSchemaPermissionGap: Equatable, Hashable {
+    public static func ==(lhs: FfiSchemaPermissionGap, rhs: FfiSchemaPermissionGap) -> Bool {
+        if lhs.scopeLabel != rhs.scopeLabel {
+            return false
+        }
+        if lhs.objectName != rhs.objectName {
+            return false
+        }
+        if lhs.reason != rhs.reason {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(scopeLabel)
+        hasher.combine(objectName)
+        hasher.combine(reason)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSchemaPermissionGap: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSchemaPermissionGap {
+        return
+            try FfiSchemaPermissionGap(
+                scopeLabel: FfiConverterString.read(from: &buf), 
+                objectName: FfiConverterOptionString.read(from: &buf), 
+                reason: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiSchemaPermissionGap, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.scopeLabel, into: &buf)
+        FfiConverterOptionString.write(value.objectName, into: &buf)
+        FfiConverterString.write(value.reason, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSchemaPermissionGap_lift(_ buf: RustBuffer) throws -> FfiSchemaPermissionGap {
+    return try FfiConverterTypeFfiSchemaPermissionGap.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSchemaPermissionGap_lower(_ value: FfiSchemaPermissionGap) -> RustBuffer {
+    return FfiConverterTypeFfiSchemaPermissionGap.lower(value)
 }
 
 
@@ -9609,6 +11272,96 @@ public func FfiConverterTypeFfiTypedRow_lower(_ value: FfiTypedRow) -> RustBuffe
 }
 
 
+public struct FfiUncoveredDiffEntry {
+    public let sourceSide: FfiCompareSide
+    public let tableKey: String?
+    public let category: String
+    public let name: String
+    public let reason: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sourceSide: FfiCompareSide, tableKey: String?, category: String, name: String, reason: String) {
+        self.sourceSide = sourceSide
+        self.tableKey = tableKey
+        self.category = category
+        self.name = name
+        self.reason = reason
+    }
+}
+
+
+
+extension FfiUncoveredDiffEntry: Equatable, Hashable {
+    public static func ==(lhs: FfiUncoveredDiffEntry, rhs: FfiUncoveredDiffEntry) -> Bool {
+        if lhs.sourceSide != rhs.sourceSide {
+            return false
+        }
+        if lhs.tableKey != rhs.tableKey {
+            return false
+        }
+        if lhs.category != rhs.category {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.reason != rhs.reason {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sourceSide)
+        hasher.combine(tableKey)
+        hasher.combine(category)
+        hasher.combine(name)
+        hasher.combine(reason)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiUncoveredDiffEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiUncoveredDiffEntry {
+        return
+            try FfiUncoveredDiffEntry(
+                sourceSide: FfiConverterTypeFfiCompareSide.read(from: &buf), 
+                tableKey: FfiConverterOptionString.read(from: &buf), 
+                category: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                reason: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiUncoveredDiffEntry, into buf: inout [UInt8]) {
+        FfiConverterTypeFfiCompareSide.write(value.sourceSide, into: &buf)
+        FfiConverterOptionString.write(value.tableKey, into: &buf)
+        FfiConverterString.write(value.category, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.reason, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiUncoveredDiffEntry_lift(_ buf: RustBuffer) throws -> FfiUncoveredDiffEntry {
+    return try FfiConverterTypeFfiUncoveredDiffEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiUncoveredDiffEntry_lower(_ value: FfiUncoveredDiffEntry) -> RustBuffer {
+    return FfiConverterTypeFfiUncoveredDiffEntry.lower(value)
+}
+
+
 public struct FfiUncoveredSchemaItem {
     public let category: String
     public let name: String
@@ -10646,6 +12399,77 @@ extension FfiColumnPosition: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum FfiCompareSide {
+    
+    case desired
+    case target
+    case both
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiCompareSide: FfiConverterRustBuffer {
+    typealias SwiftType = FfiCompareSide
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCompareSide {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .desired
+        
+        case 2: return .target
+        
+        case 3: return .both
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiCompareSide, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .desired:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .target:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .both:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCompareSide_lift(_ buf: RustBuffer) throws -> FfiCompareSide {
+    return try FfiConverterTypeFfiCompareSide.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiCompareSide_lower(_ value: FfiCompareSide) -> RustBuffer {
+    return FfiConverterTypeFfiCompareSide.lower(value)
+}
+
+
+
+extension FfiCompareSide: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum FfiConflictKind {
     
     case valueChanged
@@ -11481,6 +13305,219 @@ public func FfiConverterTypeFfiDialectTableMeta_lower(_ value: FfiDialectTableMe
 
 
 extension FfiDialectTableMeta: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiDiffCategory {
+    
+    case addition
+    case modification
+    case deletion
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiDiffCategory: FfiConverterRustBuffer {
+    typealias SwiftType = FfiDiffCategory
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDiffCategory {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .addition
+        
+        case 2: return .modification
+        
+        case 3: return .deletion
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiDiffCategory, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .addition:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .modification:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .deletion:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDiffCategory_lift(_ buf: RustBuffer) throws -> FfiDiffCategory {
+    return try FfiConverterTypeFfiDiffCategory.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDiffCategory_lower(_ value: FfiDiffCategory) -> RustBuffer {
+    return FfiConverterTypeFfiDiffCategory.lower(value)
+}
+
+
+
+extension FfiDiffCategory: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiDiffObjectKind {
+    
+    case table
+    case column
+    case index
+    case tableMeta
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiDiffObjectKind: FfiConverterRustBuffer {
+    typealias SwiftType = FfiDiffObjectKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDiffObjectKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .table
+        
+        case 2: return .column
+        
+        case 3: return .index
+        
+        case 4: return .tableMeta
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiDiffObjectKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .table:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .column:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .index:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .tableMeta:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDiffObjectKind_lift(_ buf: RustBuffer) throws -> FfiDiffObjectKind {
+    return try FfiConverterTypeFfiDiffObjectKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDiffObjectKind_lower(_ value: FfiDiffObjectKind) -> RustBuffer {
+    return FfiConverterTypeFfiDiffObjectKind.lower(value)
+}
+
+
+
+extension FfiDiffObjectKind: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiDiffSignificance {
+    
+    case structural
+    case metadataOnly
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiDiffSignificance: FfiConverterRustBuffer {
+    typealias SwiftType = FfiDiffSignificance
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDiffSignificance {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .structural
+        
+        case 2: return .metadataOnly
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiDiffSignificance, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .structural:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .metadataOnly:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDiffSignificance_lift(_ buf: RustBuffer) throws -> FfiDiffSignificance {
+    return try FfiConverterTypeFfiDiffSignificance.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiDiffSignificance_lower(_ value: FfiDiffSignificance) -> RustBuffer {
+    return FfiConverterTypeFfiDiffSignificance.lower(value)
+}
+
+
+
+extension FfiDiffSignificance: Equatable, Hashable {}
 
 
 
@@ -12707,6 +14744,70 @@ extension FfiKnownEffect: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum FfiMigrationBundleMode {
+    
+    case singleSqlFile
+    case directoryBundle
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiMigrationBundleMode: FfiConverterRustBuffer {
+    typealias SwiftType = FfiMigrationBundleMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiMigrationBundleMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .singleSqlFile
+        
+        case 2: return .directoryBundle
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiMigrationBundleMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .singleSqlFile:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .directoryBundle:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationBundleMode_lift(_ buf: RustBuffer) throws -> FfiMigrationBundleMode {
+    return try FfiConverterTypeFfiMigrationBundleMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiMigrationBundleMode_lower(_ value: FfiMigrationBundleMode) -> RustBuffer {
+    return FfiConverterTypeFfiMigrationBundleMode.lower(value)
+}
+
+
+
+extension FfiMigrationBundleMode: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum FfiObjectType {
     
     case table
@@ -12856,6 +14957,212 @@ public func FfiConverterTypeFfiPaginationStability_lower(_ value: FfiPaginationS
 
 
 extension FfiPaginationStability: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiPlanBindingMode {
+    
+    case onlineProfiles
+    case offlineSnapshots
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiPlanBindingMode: FfiConverterRustBuffer {
+    typealias SwiftType = FfiPlanBindingMode
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiPlanBindingMode {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .onlineProfiles
+        
+        case 2: return .offlineSnapshots
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiPlanBindingMode, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .onlineProfiles:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .offlineSnapshots:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiPlanBindingMode_lift(_ buf: RustBuffer) throws -> FfiPlanBindingMode {
+    return try FfiConverterTypeFfiPlanBindingMode.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiPlanBindingMode_lower(_ value: FfiPlanBindingMode) -> RustBuffer {
+    return FfiConverterTypeFfiPlanBindingMode.lower(value)
+}
+
+
+
+extension FfiPlanBindingMode: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiPrecheckSeverity {
+    
+    case info
+    case warning
+    case critical
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiPrecheckSeverity: FfiConverterRustBuffer {
+    typealias SwiftType = FfiPrecheckSeverity
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiPrecheckSeverity {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .info
+        
+        case 2: return .warning
+        
+        case 3: return .critical
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiPrecheckSeverity, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .info:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .warning:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .critical:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiPrecheckSeverity_lift(_ buf: RustBuffer) throws -> FfiPrecheckSeverity {
+    return try FfiConverterTypeFfiPrecheckSeverity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiPrecheckSeverity_lower(_ value: FfiPrecheckSeverity) -> RustBuffer {
+    return FfiConverterTypeFfiPrecheckSeverity.lower(value)
+}
+
+
+
+extension FfiPrecheckSeverity: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiRenameDecision {
+    
+    case unresolved
+    case renameColumn
+    case separateDropAndAdd
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiRenameDecision: FfiConverterRustBuffer {
+    typealias SwiftType = FfiRenameDecision
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiRenameDecision {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .unresolved
+        
+        case 2: return .renameColumn
+        
+        case 3: return .separateDropAndAdd
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiRenameDecision, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .unresolved:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .renameColumn:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .separateDropAndAdd:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRenameDecision_lift(_ buf: RustBuffer) throws -> FfiRenameDecision {
+    return try FfiConverterTypeFfiRenameDecision.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiRenameDecision_lower(_ value: FfiRenameDecision) -> RustBuffer {
+    return FfiConverterTypeFfiRenameDecision.lower(value)
+}
+
+
+
+extension FfiRenameDecision: Equatable, Hashable {}
 
 
 
@@ -13472,6 +15779,84 @@ public func FfiConverterTypeFfiSessionPurpose_lower(_ value: FfiSessionPurpose) 
 
 
 extension FfiSessionPurpose: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiSnapshotScopeKind {
+    
+    case wholeDatabase
+    case singleSchema(schemaName: String
+    )
+    case singleTable(schemaName: String?, tableName: String
+    )
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSnapshotScopeKind: FfiConverterRustBuffer {
+    typealias SwiftType = FfiSnapshotScopeKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSnapshotScopeKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .wholeDatabase
+        
+        case 2: return .singleSchema(schemaName: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .singleTable(schemaName: try FfiConverterOptionString.read(from: &buf), tableName: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiSnapshotScopeKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .wholeDatabase:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .singleSchema(schemaName):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(schemaName, into: &buf)
+            
+        
+        case let .singleTable(schemaName,tableName):
+            writeInt(&buf, Int32(3))
+            FfiConverterOptionString.write(schemaName, into: &buf)
+            FfiConverterString.write(tableName, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSnapshotScopeKind_lift(_ buf: RustBuffer) throws -> FfiSnapshotScopeKind {
+    return try FfiConverterTypeFfiSnapshotScopeKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSnapshotScopeKind_lower(_ value: FfiSnapshotScopeKind) -> RustBuffer {
+    return FfiConverterTypeFfiSnapshotScopeKind.lower(value)
+}
+
+
+
+extension FfiSnapshotScopeKind: Equatable, Hashable {}
 
 
 
@@ -15350,6 +17735,31 @@ fileprivate struct FfiConverterSequenceTypeFfiIndexSchemaSpec: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeFfiMigrationStep: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiMigrationStep]
+
+    public static func write(_ value: [FfiMigrationStep], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiMigrationStep.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiMigrationStep] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiMigrationStep]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiMigrationStep.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFfiNamedTypedValue: FfiConverterRustBuffer {
     typealias SwiftType = [FfiNamedTypedValue]
 
@@ -15400,6 +17810,31 @@ fileprivate struct FfiConverterSequenceTypeFfiObjectSummary: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeFfiPrecheckItem: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiPrecheckItem]
+
+    public static func write(_ value: [FfiPrecheckItem], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiPrecheckItem.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiPrecheckItem] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiPrecheckItem]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiPrecheckItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFfiQueryHistoryEntry: FfiConverterRustBuffer {
     typealias SwiftType = [FfiQueryHistoryEntry]
 
@@ -15442,6 +17877,56 @@ fileprivate struct FfiConverterSequenceTypeFfiRecentSqlFileEntry: FfiConverterRu
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFfiRecentSqlFileEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiRenameCandidate: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiRenameCandidate]
+
+    public static func write(_ value: [FfiRenameCandidate], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiRenameCandidate.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiRenameCandidate] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiRenameCandidate]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiRenameCandidate.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiRenameDecisionEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiRenameDecisionEntry]
+
+    public static func write(_ value: [FfiRenameDecisionEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiRenameDecisionEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiRenameDecisionEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiRenameDecisionEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiRenameDecisionEntry.read(from: &buf))
         }
         return seq
     }
@@ -15600,6 +18085,31 @@ fileprivate struct FfiConverterSequenceTypeFfiSavedQueryEntry: FfiConverterRustB
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeFfiSchemaDiffItem: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiSchemaDiffItem]
+
+    public static func write(_ value: [FfiSchemaDiffItem], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiSchemaDiffItem.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiSchemaDiffItem] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiSchemaDiffItem]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiSchemaDiffItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFfiSchemaNamespaceEntry: FfiConverterRustBuffer {
     typealias SwiftType = [FfiSchemaNamespaceEntry]
 
@@ -15617,6 +18127,31 @@ fileprivate struct FfiConverterSequenceTypeFfiSchemaNamespaceEntry: FfiConverter
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFfiSchemaNamespaceEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiSchemaPermissionGap: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiSchemaPermissionGap]
+
+    public static func write(_ value: [FfiSchemaPermissionGap], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiSchemaPermissionGap.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiSchemaPermissionGap] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiSchemaPermissionGap]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiSchemaPermissionGap.read(from: &buf))
         }
         return seq
     }
@@ -15792,6 +18327,31 @@ fileprivate struct FfiConverterSequenceTypeFfiTypedRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFfiTypedRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiUncoveredDiffEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiUncoveredDiffEntry]
+
+    public static func write(_ value: [FfiUncoveredDiffEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiUncoveredDiffEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiUncoveredDiffEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiUncoveredDiffEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiUncoveredDiffEntry.read(from: &buf))
         }
         return seq
     }
@@ -16051,6 +18611,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_cancel_task() != 62009) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_capture_database_schema_snapshot() != 41984) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_capture_table_schema() != 65357) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16090,6 +18653,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_describe_table_keys() != 39530) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_diff_schema_snapshots() != 39928) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_engine_info() != 60488) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16100,6 +18666,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_export_import_remaining_csv() != 32349) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_export_migration_bundle() != 10539) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_export_profiles_sanitized() != 48454) {
@@ -16150,6 +18719,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_live_run_error() != 30489) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_load_schema_snapshot_from_json() != 34910) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_load_workspace_layout() != 41208) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -16163,6 +18735,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_prepare_create_table_plan() != 25952) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_prepare_migration_plan() != 7658) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_prepare_row_changes() != 25012) {

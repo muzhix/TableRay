@@ -5,6 +5,7 @@
 mod m2_types;
 mod m3_types;
 mod m4_types;
+mod m5_types;
 mod schema_types;
 
 use std::path::Path;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 pub use m2_types::*;
 pub use m3_types::*;
 pub use m4_types::*;
+pub use m5_types::*;
 pub use schema_types::*;
 
 use tableray_domain::{
@@ -304,9 +306,19 @@ impl CoreEngineHandle {
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>, FfiError> {
         let drivers = vec![tableray_mysql::driver(), tableray_postgres::driver()];
-        let facade = CoreEngineFacade::initialize_with_drivers(
+        let normalizers = vec![
+            tableray_mysql::normalizer(),
+            tableray_postgres::normalizer(),
+        ];
+        let emitters = vec![
+            tableray_mysql::sql_emitter(),
+            tableray_postgres::sql_emitter(),
+        ];
+        let facade = CoreEngineFacade::initialize_with_adapters(
             CoreEngineConfig::with_data_dir(data_dir),
             drivers,
+            normalizers,
+            emitters,
         )
         .map_err(FfiError::from)?;
         Ok(Arc::new(Self { facade }))
@@ -1085,12 +1097,110 @@ impl CoreEngineHandle {
             .map_err(FfiError::from)?;
         Ok(report.into())
     }
+
+    // --- M5 Cross-Environment Schema Compare & PlanOnly Migration (`M5-06`) ---
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn capture_database_schema_snapshot(
+        &self,
+        connection_id: String,
+        database: String,
+        schema: Option<String>,
+        scope: FfiSnapshotScopeKind,
+        password_or_token: String,
+        ssh_password: Option<String>,
+    ) -> Result<FfiDatabaseSchemaSnapshot, FfiError> {
+        let snap = self
+            .facade
+            .capture_database_schema_snapshot_for_profile(
+                &connection_id,
+                &database,
+                schema.as_deref(),
+                scope.into(),
+                EphemeralCredential::new(password_or_token),
+                ssh_password.map(EphemeralCredential::new),
+            )
+            .await
+            .map_err(FfiError::from)?;
+        FfiDatabaseSchemaSnapshot::try_from(snap)
+    }
+
+    pub fn load_schema_snapshot_from_json(
+        &self,
+        snapshot_json: String,
+    ) -> Result<FfiDatabaseSchemaSnapshot, FfiError> {
+        let snap = m5_types::parse_snapshot_json(&snapshot_json)?;
+        FfiDatabaseSchemaSnapshot::try_from(snap)
+    }
+
+    pub fn diff_schema_snapshots(
+        &self,
+        desired_snapshot_json: String,
+        target_snapshot_json: String,
+        filter_metadata_only: bool,
+    ) -> Result<FfiSchemaDiff, FfiError> {
+        let desired = m5_types::parse_snapshot_json(&desired_snapshot_json)?;
+        let target = m5_types::parse_snapshot_json(&target_snapshot_json)?;
+        let diff = self
+            .facade
+            .diff_schema_snapshots(
+                &desired,
+                &target,
+                &tableray_domain::SchemaCompareOptions {
+                    filter_metadata_only,
+                },
+            )
+            .map_err(FfiError::from)?;
+        Ok(diff.into())
+    }
+
+    pub fn prepare_migration_plan(
+        &self,
+        desired_snapshot_json: String,
+        target_snapshot_json: String,
+        request: FfiMigrationPlanRequest,
+    ) -> Result<FfiMigrationPlan, FfiError> {
+        let desired = m5_types::parse_snapshot_json(&desired_snapshot_json)?;
+        let target = m5_types::parse_snapshot_json(&target_snapshot_json)?;
+        let plan = self
+            .facade
+            .prepare_migration_plan(&desired, &target, &request.into())
+            .map_err(FfiError::from)?;
+        FfiMigrationPlan::try_from(plan)
+    }
+
+    pub fn export_migration_bundle(
+        &self,
+        plan_json: String,
+        output_path: String,
+        bundle_mode: FfiMigrationBundleMode,
+    ) -> Result<FfiMigrationBundleReceipt, FfiError> {
+        let plan = m5_types::parse_migration_plan_json(&plan_json)?;
+        let receipt = self
+            .facade
+            .export_migration_bundle(&plan, Path::new(&output_path), bundle_mode.into())
+            .map_err(FfiError::from)?;
+        Ok(receipt.into())
+    }
 }
 
 /// Rust-side helper for headless tests and benchmarks.
 pub fn assemble_engine(data_dir: String) -> Result<CoreEngineFacade, EngineError> {
     let drivers = vec![tableray_mysql::driver(), tableray_postgres::driver()];
-    CoreEngineFacade::initialize_with_drivers(CoreEngineConfig::with_data_dir(data_dir), drivers)
+    let normalizers = vec![
+        tableray_mysql::normalizer(),
+        tableray_postgres::normalizer(),
+    ];
+    let emitters = vec![
+        tableray_mysql::sql_emitter(),
+        tableray_postgres::sql_emitter(),
+    ];
+    CoreEngineFacade::initialize_with_adapters(
+        CoreEngineConfig::with_data_dir(data_dir),
+        drivers,
+        normalizers,
+        emitters,
+    )
 }
 
 impl From<Dialect> for FfiDialect {

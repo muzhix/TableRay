@@ -36,12 +36,20 @@ pub fn diff_snapshots(
         ));
     }
 
-    let match_by_table_name_only = match (&desired.scope, &target.scope, desired.endpoint.dialect) {
-        (_, _, Dialect::MySql84) => true,
-        (SnapshotScopeKind::SingleSchema { .. }, SnapshotScopeKind::SingleSchema { .. }, _)
-        | (SnapshotScopeKind::SingleTable { .. }, SnapshotScopeKind::SingleTable { .. }, _) => true,
-        _ => false,
-    };
+    let match_by_table_name_only = matches!(
+        (&desired.scope, &target.scope, desired.endpoint.dialect),
+        (_, _, Dialect::MySql84)
+            | (
+                SnapshotScopeKind::SingleSchema { .. },
+                SnapshotScopeKind::SingleSchema { .. },
+                _
+            )
+            | (
+                SnapshotScopeKind::SingleTable { .. },
+                SnapshotScopeKind::SingleTable { .. },
+                _
+            )
+    );
 
     let mut desired_tables: BTreeMap<String, &TableSchemaSnapshot> = BTreeMap::new();
     for tbl in &desired.tables {
