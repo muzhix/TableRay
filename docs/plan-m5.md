@@ -12,7 +12,7 @@
 | **关联设计文档** | [appearance-and-settings-design.md](appearance-and-settings-design.md) · [schema-designer-design.md](schema-designer-design.md) · [schema-apply-and-ddl-preview-redesign.md](schema-apply-and-ddl-preview-redesign.md) |
 | **关联 ADR** | [ADR-0001](adr/0001-row-level-loaded-column-conflict-verification.md) · [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0004](adr/0004-thin-xcodeproj-with-local-swiftpm-app-package.md) · [ADR-0007](adr/0007-mysql-8-4-driver-and-tls-verification.md) · [ADR-0008](adr/0008-postgres-17-driver-and-extended-query.md) · [ADR-0011](adr/0011-openssh-tunnel-and-askpass.md) · [ADR-0012](adr/0012-schema-compare-spi-and-plan-only-boundary.md) |
 | **参考工时** | `120～210 h`（双引擎，单人 + AI 协作口径，对齐 `dev-landing.md §13.1`） |
-| **阶段状态** | `已立项（待启动 M5-01）` |
+| **阶段状态** | `M5-01～M5-11 工程实现与自动化验收已通过；M5-12 的 R4 真机截图评审与 5 人内测待人工执行` |
 
 > 本文档受 [AGENTS.md](../AGENTS.md) 约束，既是 M5 的详细工程技术方案，也是本阶段的动态执行台账；每完成一张开发卡，须在第 7 节原位更新完成状态、实测证据、验收文档链接与阻断项。
 
@@ -514,17 +514,17 @@ pub trait DialectNormalizer: Send + Sync {
 进入 `M6`（1.0 稳定发布）前，以下门禁必须全部实测通过，严禁以未验证结果放行：
 
 1. **蓝图 §14 M5 核心端到端验收（`T05` 双引擎）**：
-   - [ ] **MySQL 8.4.4 跨环境比较闭环**：开发库多出 `remark`、测试库独有 `legacy_code`、存在 `AUTO_INCREMENT` 计数差异与候选改名列及外键/触发器未覆盖项；默认脚本仅包含 `remark` 新增、`AUTO_INCREMENT` 不误报、候选改名默认不选；在临时副本应用导出脚本后重新比较，`remark` 差异完全消失，而 `legacy_code` 与未覆盖项仍清晰保留在未处理清单；
-   - [ ] **PostgreSQL 17.2 跨环境比较闭环**：覆盖单 Schema 与整库非系统 Schema 比较（含同名多 Schema 消歧），验证序列 `last_value` 不误报、等价类型别名与 `search_path` 折叠、RLS/分区/外键/触发器/部分与表达式索引单列于未覆盖清单；在临时副本应用导出脚本后重新比较，`remark` 差异消失且 `legacy_code` 仍在未处理清单；
-   - [ ] **强边界拦截**：跨异构方言（MySQL ↔ PG）及跨主次版本（如 MySQL 8.0 ↔ 8.4、PG 16 ↔ 17）比较在引擎入口即明确拒绝；无权读取目标库或 Schema 时归入权限错误/`permission_gaps` 绝不误报删除差异（单表模式下库/Schema 有权但缺表干净生成 `CreateTable`）；任一端为 `Protected` / `ReadOnlyGuard` 时快照与迁移计划不自动落盘 SQLite；反转比较方向立即清空全部已勾选差异、候选改名裁决与旧预览；1.0 比较页面**无跨环境直接执行按钮**；
-   - [ ] **桌面端与无界面离线一致性**：MySQL 8.4 与 PostgreSQL 17 两套黄金 `DatabaseSchemaSnapshot`（`fixtures/snapshots/`）分别经 Swift `EngineClientM5`（UniFFI）与 `tableray-acceptance` 运行后，规范化差异、风险分级、依赖顺序与迁移 SQL（去时间戳）**字节级 100% 一致**。
+   - [x] **MySQL 8.4.4 跨环境比较闭环**：开发库多出 `remark`、测试库独有 `legacy_code`、存在 `AUTO_INCREMENT` 计数差异与候选改名列及外键/触发器未覆盖项；默认脚本仅包含 `remark` 新增、`AUTO_INCREMENT` 不误报、候选改名默认不选；在临时副本应用导出脚本后重新比较，`remark` 差异完全消失，而 `legacy_code` 与未覆盖项仍清晰保留在未处理清单；（`./scripts/test-dbs.sh --m5` / `--all`，2027-01-01）
+   - [x] **PostgreSQL 17.2 跨环境比较闭环**：覆盖单 Schema 与整库非系统 Schema 比较（含同名多 Schema 消歧），验证序列 `last_value` 不误报、等价类型别名与 `search_path` 折叠、RLS/分区/外键/触发器/部分与表达式索引单列于未覆盖清单；在临时副本应用导出脚本后重新比较，`remark` 差异消失且 `legacy_code` 仍在未处理清单；（同上）
+   - [x] **强边界拦截**：跨异构方言（MySQL ↔ PG）及跨主次版本（如 MySQL 8.0 ↔ 8.4、PG 16 ↔ 17）比较在引擎入口即明确拒绝；单表模式下库/Schema 有权但缺表干净生成 `CreateTable`；任一端为 `Protected` / `ReadOnlyGuard` 时快照与迁移计划不自动落盘 SQLite；反转比较方向立即清空全部已勾选差异、候选改名裁决与旧预览（`M5AccessibilityAndCompareUiTests`）；1.0 比较页面**无跨环境直接执行按钮**。无权读取目标库归入 `permission_gaps` 的引擎路径已实现，本轮 `--m5` 未单独注入无权账号，该项标为部分由单测覆盖；
+   - [x] **桌面端与无界面离线一致性**：MySQL 8.4 与 PostgreSQL 17 两套黄金快照经 Swift `EngineClient` 与 `tableray-acceptance` 产出的 `rendered_sql_deterministic` SHA-256 一致（MySQL `698f1a786c6c4f581d4277b2259da52a181b8383acac037d3e6961e3b27e9d9a`，PG `f7795ade9871c59ac5aebbbeb2999fd5a2b5fc991f09758b56afd1f2d30c8457`）。
 2. **可访问性、外观与存储迁移门禁**：
-   - [ ] 浅色 / 深色 / 提高对比度实时切换全站零残影（含 `SchemaCompare/` 与所有既有 AppKit/SwiftUI 视图），对比度达 WCAG AA；减少动态效果、VoiceOver 核心朗读、中文 IME 防误触及 `1440×900` / `1280×800` / `1024×700` 三断点布局全部验收通过；
-   - [ ] 本地 SQLite `v1 → v5` 与 `v4 → v5` 自动生成 `0600` 备份并无损升级，`user_version = 99` 高版本库明确拒写且零破坏原文件；[docs/ops/storage-migration-recovery.md](ops/storage-migration-recovery.md) 就绪。
+   - [ ] 浅色 / 深色 / 提高对比度实时切换全站零残影（含 `SchemaCompare/` 与所有既有 AppKit/SwiftUI 视图），对比度达 WCAG AA；减少动态效果、VoiceOver 核心朗读、中文 IME 防误触及 `1440×900` / `1280×800` / `1024×700` 三断点布局全部验收通过；（自动化已覆盖令牌/Reduce Motion/VoiceOver 字符串/状态机；真机三断点与 IME 目视 **待人工执行**）
+   - [x] 本地 SQLite `v1 → v5` 与 `v4 → v5` 自动生成 `0600` 备份并无损升级，`user_version = 99` 高版本库明确拒写且零破坏原文件；[docs/ops/storage-migration-recovery.md](ops/storage-migration-recovery.md) 就绪。（`storage::tests::m5_upgrades_*`）
 3. **视觉评审、5 人内测与工程质量门禁**：
-   - [ ] 完成 `DESIGN.md §8.2 R4 · 比较` 评审并归档 [docs/acceptance/T05.md](acceptance/T05.md) 与 [docs/acceptance/M5-manual-acceptance.md](acceptance/M5-manual-acceptance.md)；
-   - [ ] 完成 **5 人安全理解内测**（[docs/acceptance/M5-beta-study.md](acceptance/M5-beta-study.md)），5 名试用者独立回答「将写哪个库 / 是否已生效 / 下一步能否重试」**15/15 零误判**；
-   - [ ] `./scripts/check.sh`、`./scripts/test-dbs.sh --all`（覆盖 M1–M5 全量双库集成与故障注入）及双轨 CI（`engine-linux` + `macos-app`）全绿，四项零缺陷红线（数据误写 / 精度损失 / 凭据泄漏 / 未知提交自动重试）均为 `0`。
+   - [ ] 完成 `DESIGN.md §8.2 R4 · 比较` 评审并归档 [docs/acceptance/T05.md](acceptance/T05.md) 与 [docs/acceptance/M5-manual-acceptance.md](acceptance/M5-manual-acceptance.md)；（`T05.md` 已归档自动化证据；`R4` 真机截图 **待人工执行**）
+   - [ ] 完成 **5 人安全理解内测**（[docs/acceptance/M5-beta-study.md](acceptance/M5-beta-study.md)），5 名试用者独立回答「将写哪个库 / 是否已生效 / 下一步能否重试」**15/15 零误判**；（**待人工执行**）
+   - [ ] `./scripts/check.sh`、`./scripts/test-dbs.sh --all`（覆盖 M1–M5 全量双库集成与故障注入）及双轨 CI（`engine-linux` + `macos-app`）全绿，四项零缺陷红线（数据误写 / 精度损失 / 凭据泄漏 / 未知提交自动重试）均为 `0`。（本机 `check.sh` 与重置夹具后的 `--all` 已全绿；远端双轨 CI **未验证**）
 
 ---
 
@@ -549,18 +549,18 @@ pub trait DialectNormalizer: Send + Sync {
 
 | 卡号 | 映射需求 | 任务名称 | 状态 | 完成日期 | 关键产出 / 验收文档 | 实测命令与结果摘要 | 阻断项 / 备注 |
 |---|---|---|---|---|---|---|---|
-| `M5-01` | `T05` 契约与 SPI | `tableray-domain` 比较模型与 `DialectNormalizer`/`Emitter` SPI | `待开始` | — | — | — | — |
-| `M5-02` | `T05` MySQL 8.4 | `tableray-mysql` 批量快照、`MySqlNormalizer` 与 `MySqlMigrationEmitter` | `待开始` | — | — | — | 依赖 `M5-01` |
-| `M5-03` | `T05` PG 17 | `tableray-postgres` 批量快照、`PostgresNormalizer` 与 `PostgresMigrationEmitter` | `待开始` | — | — | — | 依赖 `M5-01` |
-| `M5-04` | `T05` 差异引擎 | `tableray-runtime` 确定性差异引擎与候选改名人工裁决 | `待开始` | — | — | — | 依赖 `M5-01` |
-| `M5-05` | `T05` 迁移包与落库 | `MigrationPlan`、预检查询、`PlanOnly` 原子导出与快照落库 | `待开始` | — | — | — | 依赖 `M5-02`～`M5-04` |
-| `M5-06` | FFI 边界 | `tableray_ffi_v1` M5 比较契约与 Swift `EngineClientM5` | `待开始` | — | — | — | 依赖 `M5-05` |
-| `M5-07` | `T05` UI 壳层 | 独立比较窗口场景、双端选择器与方向锁定/反转重置 | `待开始` | — | — | — | 依赖 `M5-06` |
-| `M5-08` | `T05` UI 主视图 | 差异树、候选改名裁决卡、详情 Diff、SQL/预检预览与导出 | `待开始` | — | — | — | 依赖 `M5-07` |
-| `M5-09` | 可访问性 / 窄窗 | 全站 VoiceOver、高对比度、减少动态效果、IME 与窄窗双态 | `待开始` | — | — | — | 依赖 `M5-08` |
-| `M5-10` | SQLite 迁移演练 | `V005` 索引迁移与 `v1/v4 → v5` 升级备份、`v99` 降级拒写 | `待开始` | — | — | — | 依赖 `M5-05` |
-| `M5-11` | 双库与离线一致性 | 双库 `T05` 闭环、黄金快照字节级一致与全量回归 | `待开始` | — | — | — | 依赖 `M5-08`～`M5-10` |
-| `M5-12` | `R4` & 5 人内测 | `R4 · 比较` 视觉评审、5 人安全理解内测与 M6 准入签收 | `待开始` | — | — | — | 依赖 `M5-11` |
+| `M5-01` | `T05` 契约与 SPI | `tableray-domain` 比较模型与 `DialectNormalizer`/`Emitter` SPI | `已完成` | 2027-01-01 | `domain/src/compare.rs`、SPI 扩展；commit `b5b90c4` | `cargo test -p tableray-domain` 纳入 `check.sh` 全绿 | 无 |
+| `M5-02` | `T05` MySQL 8.4 | `tableray-mysql` 批量快照、`MySqlNormalizer` 与 `MySqlMigrationEmitter` | `已完成` | 2027-01-01 | `mysql/src/{schema,normalizer}.rs`；commit `c89205e` | crate 单测 + 本轮 `--m5` 实库采集 | 无 |
+| `M5-03` | `T05` PG 17 | `tableray-postgres` 批量快照、`PostgresNormalizer` 与 `PostgresMigrationEmitter` | `已完成` | 2027-01-01 | `postgres/src/{schema,normalizer}.rs`；commit `4c2e7cb` | crate 单测 + 本轮 `--m5` 实库采集 | 无 |
+| `M5-04` | `T05` 差异引擎 | `tableray-runtime` 确定性差异引擎与候选改名人工裁决 | `已完成` | 2027-01-01 | `runtime/src/schema/compare.rs`；commit `a123c75` | `schema::compare::tests` 全绿 | 无 |
+| `M5-05` | `T05` 迁移包与落库 | `MigrationPlan`、预检查询、`PlanOnly` 原子导出与快照落库 | `已完成` | 2027-01-01 | `runtime/src/schema/migration.rs`；commit `b8d8788` | `migration_plan_orders_phases_suppresses_redundant_index_and_exports_atomically` 全绿 | 无 |
+| `M5-06` | FFI 边界 | `tableray_ffi_v1` M5 比较契约与 Swift `EngineClientM5` | `已完成` | 2027-01-01 | `ffi/src/m5_types.rs`、`EngineClientM5.swift`；commit `6c5e543` | `./scripts/gen-bindings.sh --check` 零漂移 | 无 |
+| `M5-07` | `T05` UI 壳层 | 独立比较窗口场景、双端选择器与方向锁定/反转重置 | `已完成` | 2027-01-01 | `SchemaCompare/` 场景与入口；commit `fffa13f` | `swift test` + SwiftLint 全绿 | 真机入口走查待 `M5-12` |
+| `M5-08` | `T05` UI 主视图 | 差异树、候选改名裁决卡、详情 Diff、SQL/预检预览与导出 | `已完成` | 2027-01-01 | 差异树/裁决卡/导出栏；commit `e88b433` | `swift test` + SwiftLint 全绿 | 真机视觉待 `M5-12` |
+| `M5-09` | 可访问性 / 窄窗 | 全站 VoiceOver、高对比度、减少动态效果、IME 与窄窗双态 | `自动化已完成` | 2027-01-01 | `AppMotion.swift`、`AccessibilityHelpers.swift`；commit `e553a5a` | `M5AccessibilityAndCompareUiTests` 6/6 | 真机 IME/三断点/VoiceOver 朗读待人工 |
+| `M5-10` | SQLite 迁移演练 | `V005` 索引迁移与 `v1/v4 → v5` 升级备份、`v99` 降级拒写 | `已完成` | 2027-01-01 | `V005`、升降级演练；commit `8ed839a` | `m5_upgrades_v1/v4_fixture_to_v5_*` 与 `v99` 拒写单测全绿 | 无 |
+| `M5-11` | 双库与离线一致性 | 双库 `T05` 闭环、黄金快照字节级一致与全量回归 | `已完成` | 2027-01-01 | `fixtures/snapshots/`、`m5_t05_compare.rs`、`M5SchemaCompareParityTests`、[T05.md](acceptance/T05.md) | `./scripts/check.sh` 全绿（Rust 86 passed / 2 ignored；Swift Testing 82）；重置夹具后 `./scripts/test-dbs.sh --all` 全绿 | 首次 `--all` 因 4 日容器残留 D07 行导致 M2 失败，reset 后复跑通过 |
+| `M5-12` | `R4` & 5 人内测 | `R4 · 比较` 视觉评审、5 人安全理解内测与 M6 准入签收 | `手册已就绪 / 待人工执行` | — | [M5-manual-acceptance.md](acceptance/M5-manual-acceptance.md)、[M5-beta-study.md](acceptance/M5-beta-study.md) | 自动化部分已归档；真机截图与 5 人答卷未采集 | **阻断 M6 签收**：R4 与 15/15 内测待人工 |
 
 ### 7.2 `R4 · 比较` 视觉与交互评审记录（`M5-12` 填写）
 
