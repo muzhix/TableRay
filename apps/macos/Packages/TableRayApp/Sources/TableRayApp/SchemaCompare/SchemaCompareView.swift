@@ -31,6 +31,7 @@ public struct SchemaCompareWindowContainer: View {
 }
 
 /// Dedicated cross-environment Schema Compare workspace (`plan-m5.md §3.5.2`).
+/// Supports wide side-by-side split (`>= 1120 pt`) and narrow segmented dual-pane (`< 1120 pt`, covering `1024x700`).
 public struct SchemaCompareView: View {
     @Bindable public var viewModel: SchemaCompareViewModel
 
@@ -45,7 +46,11 @@ public struct SchemaCompareView: View {
                 SchemaCompareHeaderBar(viewModel: viewModel, isCompactWidth: isCompact)
                 Divider()
                 if viewModel.diff != nil {
-                    compareLoadedBody(isCompact: isCompact)
+                    SchemaCompareFilterBar(viewModel: viewModel, isCompactWidth: isCompact)
+                    Divider()
+                    compareWorkspaceBody(isCompact: isCompact)
+                    Divider()
+                    SchemaCompareFooterBar(viewModel: viewModel)
                 } else {
                     emptyOnboardingState
                 }
@@ -68,15 +73,53 @@ public struct SchemaCompareView: View {
         }
     }
 
-    private func compareLoadedBody(isCompact: Bool) -> some View {
-        VStack(spacing: SemanticTokens.spacingMD) {
-            if let diff = viewModel.diff {
-                Text("已采集 \(diff.allItems.count) 项结构差异 · \(diff.renameCandidates.count) 组候选改名（M5-08 详情工作区即将接入）")
-                    .font(.callout)
-                    .foregroundStyle(SemanticTokens.secondaryText)
+    @ViewBuilder
+    private func compareWorkspaceBody(isCompact: Bool) -> some View {
+        if isCompact {
+            VStack(spacing: 0) {
+                HStack {
+                    Picker("视图模式", selection: $viewModel.compactPane) {
+                        ForEach(SchemaCompareCompactPane.allCases) { pane in
+                            Text(pane.rawValue).tag(pane)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 240)
+                    Spacer()
+                }
+                .padding(.horizontal, SemanticTokens.spacingMD)
+                .padding(.vertical, 6)
+                .background(SemanticTokens.chromeBarBackground)
+
+                Divider()
+
+                if viewModel.compactPane == .diffTree {
+                    SchemaCompareDiffTreeView(
+                        viewModel: viewModel,
+                        onSelectItemInCompactMode: { viewModel.compactPane = .detailAndScript }
+                    )
+                } else {
+                    detailVerticalSplit
+                }
+            }
+        } else {
+            HSplitView {
+                SchemaCompareDiffTreeView(viewModel: viewModel)
+                    .frame(minWidth: 320, idealWidth: 390, maxWidth: 520)
+                detailVerticalSplit
+                    .frame(minWidth: 560, maxWidth: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var detailVerticalSplit: some View {
+        VSplitView {
+            SchemaCompareDetailTopView(viewModel: viewModel)
+                .frame(minHeight: 190, idealHeight: 250)
+            SchemaCompareDetailBottomView(viewModel: viewModel)
+                .frame(minHeight: 220, idealHeight: 340)
+        }
     }
 
     private var emptyOnboardingState: some View {
