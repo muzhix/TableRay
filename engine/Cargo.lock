@@ -1766,6 +1766,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tableray-clickhouse"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tableray-domain",
+ "tableray-transport",
+ "tokio",
+ "ulid",
+]
+
+[[package]]
 name = "tableray-domain"
 version = "0.1.0"
 dependencies = [
@@ -1781,7 +1792,9 @@ name = "tableray-ffi"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tableray-clickhouse",
  "tableray-domain",
+ "tableray-libsql",
  "tableray-mysql",
  "tableray-postgres",
  "tableray-runtime",
@@ -1789,6 +1802,18 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "uniffi",
+]
+
+[[package]]
+name = "tableray-libsql"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
+ "tableray-domain",
+ "tableray-transport",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

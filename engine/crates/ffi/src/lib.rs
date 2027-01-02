@@ -399,6 +399,10 @@ impl CoreEngineHandle {
             tableray_postgres::redshift_registration(),
             #[cfg(feature = "engine-sqlite")]
             tableray_sqlite::registration(),
+            #[cfg(feature = "engine-libsql")]
+            tableray_libsql::registration(),
+            #[cfg(feature = "engine-clickhouse")]
+            tableray_clickhouse::registration(),
         ];
 
         let facade = CoreEngineFacade::initialize_with_engines(

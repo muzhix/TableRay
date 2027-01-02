@@ -2,6 +2,7 @@
 //!
 //! Boundary: `CLOSED` crate. May only depend on `tableray-domain`.
 
+pub mod http;
 pub(crate) mod mysql_starttls;
 pub(crate) mod ssh;
 pub(crate) mod tls;

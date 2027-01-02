@@ -7,6 +7,8 @@ members = [
     "crates/mysql",
     "crates/postgres",
     "crates/sqlite",
+    "crates/libsql",
+    "crates/clickhouse",
     "crates/ffi",
     "crates/acceptance",
 ]
@@ -25,6 +27,8 @@ tableray-runtime = { path = "crates/runtime" }
 tableray-mysql = { path = "crates/mysql" }
 tableray-postgres = { path = "crates/postgres" }
 tableray-sqlite = { path = "crates/sqlite" }
+tableray-libsql = { path = "crates/libsql" }
+tableray-clickhouse = { path = "crates/clickhouse" }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
