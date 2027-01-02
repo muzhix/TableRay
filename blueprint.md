@@ -188,8 +188,8 @@ flowchart TB
 
 ### 4.1 领域模型与生命周期
 
-- **`ConnectionProfile`**：描述单个数据库连接目标，包含唯一 `connection_id`、单调递增的 `config_revision`、持久化选定的**引擎家族**（`EngineKind`，不含具体版本号，现支持 `MySQL` / `PostgreSQL`）、分组、主机与端口、默认库、显式时区策略、TLS 策略、SSH 隧道配置、`EnvironmentTag`、`SafetyProfile` 与 `CredentialRef`。字段显式分为两类：
-  - **身份/通道/安全字段**（`engine_kind`、`host`、`port`、`tls_policy`、`ssh_policy`、`credential_ref`、`safety_profile`、`timezone_policy`）：任一变更必递增 `config_revision`，并自动作废关联的未执行计划；
+- **`ConnectionProfile`**：描述单个数据库连接目标，包含唯一 `connection_id`、单调递增的 `config_revision`、持久化选定的**引擎家族**（`EngineKind`，不含具体版本号，阶段二起扩展支持 MySQL、PostgreSQL、MariaDB、SQLite、DuckDB、LibSQL、CockroachDB、Amazon Redshift、ClickHouse 与 SQL Server）、分组、多态**连接端点**（`ConnectionEndpoint`：`Tcp` / `LocalFile` / `CloudHttp`，见 [ADR-0015](docs/adr/0015-polymorphic-connection-endpoint-and-two-step-engine-picker.md)）、默认库、显式时区策略、`EnvironmentTag`、`SafetyProfile` 与凭据引用。字段显式分为两类：
+  - **身份/通道/安全字段**（`engine_kind`、`endpoint` 全部字段含主机/端口/文件路径/HTTP URL/TLS/SSH/凭据引用、`default_database`、`safety_profile`、`timezone_policy`）：任一变更必递增 `config_revision`，并自动作废关联的未执行计划；
   - **展示字段**（`name`、`group_name`、`environment_tag` 外观名称）：变更不递增 `config_revision`，不打断当前工作流。
 - **`EnvironmentTag`**：纯语义与视觉标识（名称 + 图标符号 + 系统语义色），用户可自定义，系统内置 `Dev / Test / Staging / Prod` 模板，**绝不硬编码字符串匹配来决定安全行为**。
 - **`SafetyProfile`（安全护栏档位）**：与 `EnvironmentTag` 正交解耦，内置三档（新建连接时由环境模板带入默认档位，允许用户显式调整）：
@@ -432,7 +432,7 @@ TypedValue =
 
 | 表 | 关键字段 |
 |---|---|
-| `connection_profiles` | `connection_id` (PK), `name`, `group_name`, `environment_tag_json`, `safety_profile` (`standard` \| `protected` \| `read_only_guard`), `engine_kind`（`V006` 由历史 `dialect` 列更名并归一化为 `'mysql'` \| `'postgres'` 等开放非空 slug）, `host`, `port`, `default_database`, `timezone_policy`, `tls_policy_json`, `ssh_policy_json`, `credential_ref`, `config_revision`, `updated_at` |
+| `connection_profiles` | `connection_id` (PK), `name`, `group_name`, `environment_tag_json`, `safety_profile` (`standard` \| `protected` \| `read_only_guard`), `engine_kind`（`V006` 规范为开放非空 slug）, `endpoint_kind`（`V007` 新增：`tcp` \| `local_file` \| `cloud_http`）, `endpoint_json`（`V007` 收口多态端点契约）, `endpoint_summary`, `default_database`, `timezone_policy`, `config_revision`, `updated_at` |
 | `workspace_layouts` | `workspace_id` (PK), `connection_id`, `open_documents_json`, `table_view_prefs_json`, `panel_geometry_json`, `updated_at` |
 | `schema_snapshots` | `snapshot_id` (PK), `connection_id`, `config_revision`, `account_context`, `database_name`, `schema_name` (nullable), `engine_kind`（`V006` 更名）, `dialect_version`, `snapshot_revision`, `schema_digest`, `payload_json`, `captured_at` |
 | `change_plans` | `plan_id` (PK), `plan_kind` (`row_edit` \| `ddl` \| `migration`), `target_identity_json`, `base_snapshot_revision`, `plan_status`, `risk_summary_json`, `steps_json`, `created_at` |

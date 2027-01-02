@@ -331,7 +331,7 @@ flowchart TB
 - `tableray-runtime` **严禁**依赖 `tableray-mysql`、`tableray-postgres` 或 `tableray-transport`；`tableray-mysql` 与 `tableray-postgres` 彼此**严禁**互相依赖。
 - `tableray-domain` **严禁**引入网络、异步运行时（`tokio`）、`rustls`、文件系统或 SQLite 驱动，保持纯确定性可单测。
 - 跨 crate 调用只能通过各 crate 根 `lib.rs` 暴露的公开门面与 DTO，内部子模块统一 `pub(crate)`。
-- `scripts/check-boundaries.sh` 在 `scripts/check.sh` 中解析 `cargo metadata --no-deps`，自动断言上述有向无环图（DAG）与禁入依赖列表，并静态扫描 `engine/crates/runtime/src/` 非测试代码阻断任何 `EngineKind::MySql` / `EngineKind::Postgres` 硬编码分支（`ADR-0014`），违规即失败。
+- `scripts/check-boundaries.sh` 在 `scripts/check.sh` 中解析 `cargo metadata --no-deps`，自动断言上述有向无环图（DAG）与禁入依赖列表，并静态扫描 `engine/crates/runtime/src/` 非测试代码阻断任何 `EngineKind::[A-Z]*` 硬编码分支（`ADR-0014` / `ADR-0015`），违规即失败。阶段二新增嵌入式与独立协议驱动 crate（`tableray-sqlite` 默认启用；`tableray-duckdb` / `tableray-libsql` / `tableray-clickhouse` / `tableray-mssql` 通过独立 Cargo feature 按需装配）均受同等 `CLOSED` 边界与 `cargo-deny` 守卫。
 
 ### 5.2 `tableray-runtime` 包结构（按业务域分包）
 
@@ -380,7 +380,7 @@ default_batch_rows = 500         # 蓝图 §8.2 分批遇错即停默认批次
 - **时间与 JSON**：所有落库时间戳统一 UTC ISO-8601（`RFC 3339`）；半结构化契约体（`tls_policy_json`、`steps_json`、`scope_target_json` 等）存为 UTF-8 JSON 列并带版本字段 `schema_v`。
 - **单写与 WAL**：打开连接即启用 `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`；所有写操作收敛至 `storage` 模块内的单一写通道。
 - **不可变迁移与升级保护**：
-  - 迁移脚本位于 `engine/crates/runtime/migrations/`，按 `V001__init.sql` ～ `V006__multi_engine_dialect.sql` 顺序内嵌编译；**已发布迁移文件视为不可变，严禁原地修改，变更必须追加新版本号**。其中 `V006` 采用事务外暂关 `PRAGMA foreign_keys = OFF` + SQLite 12 步安全重建 + 事务内 `PRAGMA foreign_key_check` 断言 0 行 + 恢复 `ON` 的流程，将 `connection_profiles`、`schema_snapshots`、`saved_queries` 的 `dialect` 列统一更名为 `engine_kind` 并改用开放非空 `CHECK`（`ADR-0014`），避免级联误删外键子表。
+  - 迁移脚本位于 `engine/crates/runtime/migrations/`，按 `V001__init.sql` ～ `V007__polymorphic_connection_endpoint.sql` 顺序内嵌编译；**已发布迁移文件视为不可变，严禁原地修改，变更必须追加新版本号**。其中 `V006` 采用事务外暂关 `PRAGMA foreign_keys = OFF` + SQLite 12 步安全重建 + 事务内 `PRAGMA foreign_key_check` 断言 0 行 + 恢复 `ON` 的流程，将 `connection_profiles`、`schema_snapshots`、`saved_queries` 的 `dialect` 列统一更名为 `engine_kind` 并改用开放非空 `CHECK`（`ADR-0014`）；`V007` 沿用同等安全重建流程，将 `connection_profiles` 的连接端点唯一收口为 `endpoint_kind` + `endpoint_json` + `endpoint_summary`（`ADR-0015`），原地无损转换存量 TCP 配置。
   - 启动检查 `PRAGMA user_version`：若库版本 `> 当前程序支持版本`，**拒绝写入并明确提示降级不兼容**；若库版本 `< 当前版本`，先原子拷贝 `tableray.db.bak-v<old>-<ts>` 再在事务内执行增量迁移并记录 `format_migrations`。
 
 ---

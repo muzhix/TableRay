@@ -25,8 +25,20 @@ _Avoid_: 表路径、表名、对象键
 _Avoid_: 库结构、数据库别名
 
 **引擎家族（Engine Kind）**:
-在**连接配置**中持久化选定的数据库驱动入口（如 MySQL、PostgreSQL），不含具体版本号，决定协议族与底层驱动装配。与仅描述 SQL 语法和规范化规则的方言概念严格区分。
+在**连接配置**中持久化选定的数据库驱动入口（如 MySQL、PostgreSQL、MariaDB、SQLite、DuckDB、LibSQL、CockroachDB、Amazon Redshift、ClickHouse、SQL Server），不含具体版本号，决定协议族、默认**连接端点**形态与底层驱动装配。与仅描述 SQL 语法和规范化规则的方言概念严格区分。
 _Avoid_: 数据库类型、方言版本、驱动类型
+
+**连接端点（Connection Endpoint）**:
+描述访问目标数据库的强类型物理通道形态，分为三类：`Tcp`（主机、端口、账号、四档 TLS 与可选 SSH 隧道）、`LocalFile`（经系统文件面板显式授权的本地嵌入式数据库文件及其只读/外键/忙超时参数）与 `CloudHttp`（基于 HTTP/HTTPS 与 Token/账号认证的云端或分析型端点）。端点任意字段变更均递增**连接配置**修订号。
+_Avoid_: 主机地址、文件连接串、网络参数
+
+**连接 URI 导入（Connection URI Import）**:
+在新建连接过程中解析标准数据库 URI（如 `mysql://`、`postgres://`、`sqlite://`、`clickhouse://`）以自动识别**引擎家族**并预填**连接配置**表单的快捷入口；解析出的密码仅驻留内存表单与本机 Keychain，绝不落盘或写入日志。
+_Avoid_: 自动连接串、免配置直连
+
+**嵌入式引擎（Embedded Engine）**:
+直接读写本地数据库文件（如 SQLite、DuckDB、LibSQL 本地模式）而无需外部数据库守护进程的引擎类型；运行在专用阻塞工作线程上，不阻塞异步调度与 UI 主线程，且受与网络库同等严格的**安全护栏档位**与只读打开标志管控。
+_Avoid_: 本地文件库、离线表
 
 **服务端变体（Server Flavor）**:
 握手连接后动态探测到的目标服务端真实发行体（如官方 MySQL、MariaDB、TiDB、官方 PostgreSQL、CockroachDB、Amazon Redshift），与**连接配置**选定的**引擎家族**正交，用于识别同协议衍生库并决定兼容策略。
