@@ -120,8 +120,9 @@ final class MultiEnginePhase1Tests: XCTestCase {
         XCTAssertEqual(imported.count, 1)
         XCTAssertEqual(imported[0].engineKind, .mysql)
 
-        let exportedV2 = try client.exportProfilesSanitized(selectedIds: [imported[0].connectionId])
-        XCTAssertTrue(exportedV2.contains("\"schema_v\": 2"))
-        XCTAssertTrue(exportedV2.contains("\"engine_kind\": \"mysql\""))
+        let exportedV3 = try client.exportProfilesSanitized(selectedIds: [imported[0].connectionId])
+        XCTAssertTrue(exportedV3.contains("\"schema_v\": 3"))
+        XCTAssertTrue(exportedV3.contains("\"engine_kind\": \"mysql\""))
+        XCTAssertFalse(exportedV3.contains("credential_ref"))
     }
 }

@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Modal editor sheet form for creating or modifying a single `ConnectionProfile`
-/// with compact macOS horizontal-label layout, 4-tier TLS & orthogonal `SafetyProfile`.
+/// Step 2 modal editor sheet form for configuring or modifying a single `ConnectionProfile`
+/// with polymorphic `Tcp` / `LocalFile` / `CloudHttp` endpoint cards, 4-tier TLS & orthogonal `SafetyProfile`.
 public struct ConnectionFormView: View {
     @Binding public var draft: AppProfileDraft
     @Binding public var passwordInput: String
@@ -12,6 +12,7 @@ public struct ConnectionFormView: View {
     public let formResetToken: UUID
     public let testResult: AppConnectionTestResult?
     public let isTesting: Bool
+    public let onChangeEngine: (() -> Void)?
     public let onCancel: () -> Void
     public let onRequestDelete: (() -> Void)?
     public let onTestConnection: () -> Void
@@ -34,6 +35,7 @@ public struct ConnectionFormView: View {
         formResetToken: UUID = UUID(),
         testResult: AppConnectionTestResult?,
         isTesting: Bool,
+        onChangeEngine: (() -> Void)? = nil,
         onCancel: @escaping () -> Void = {},
         onRequestDelete: (() -> Void)? = nil,
         onTestConnection: @escaping () -> Void,
@@ -48,6 +50,7 @@ public struct ConnectionFormView: View {
         self.formResetToken = formResetToken
         self.testResult = testResult
         self.isTesting = isTesting
+        self.onChangeEngine = onChangeEngine
         self.onCancel = onCancel
         self.onRequestDelete = onRequestDelete
         self.onTestConnection = onTestConnection
@@ -60,14 +63,25 @@ public struct ConnectionFormView: View {
             ConnectionFormHeader(
                 isCreatingNew: isCreatingNew,
                 configRevision: configRevision,
-                draft: draft
+                draft: draft,
+                onChangeEngine: onChangeEngine
             )
             Divider()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: SemanticTokens.spacingMD) {
                     identityGroup
-                    endpointAndSecurityGroup
+                    ConnectionEndpointFormSection(
+                        draft: $draft,
+                        passwordInput: $passwordInput,
+                        sshPasswordInput: $sshPasswordInput,
+                        portInput: $portInput,
+                        tlsMode: $tlsMode,
+                        customCaPem: $customCaPem,
+                        confirmedRemotePlaintext: $confirmedRemotePlaintext,
+                        formResetToken: formResetToken,
+                        onApplyTlsPolicy: applyTlsSelectionToDraft
+                    )
                     if let testResult {
                         ConnectionTestResultBanner(result: testResult)
                     }
@@ -92,6 +106,9 @@ public struct ConnectionFormView: View {
             if ConnectionFormHelper.sanitizePortInput(portInput).port != newPort {
                 portInput = String(newPort)
             }
+        }
+        .onChange(of: draft.endpoint.kind) { _, _ in
+            syncLocalFormState()
         }
         .alert("放弃未保存的更改？", isPresented: $isDiscardAlertPresented) {
             Button("继续编辑", role: .cancel) {}
@@ -119,7 +136,7 @@ private extension ConnectionFormView {
     var identityGroup: some View {
         ConnectionFormGroup {
             ConnectionFormRow("连接名称", isRequired: true) {
-                TextField("例如：本地开发 MySQL", text: $draft.name)
+                TextField("例如：本地开发 \(draft.engineKind.rawValue)", text: $draft.name)
                     .textFieldStyle(.roundedBorder)
 
                 ConnectionFormFieldLabel("所属分组", width: ConnectionFormLayout.inlineLabelWidth)
@@ -128,21 +145,7 @@ private extension ConnectionFormView {
                     .frame(width: ConnectionFormLayout.secondaryFieldWidth)
             }
 
-            ConnectionFormRow("数据库引擎") {
-                Picker("数据库引擎", selection: $draft.engineKind) {
-                    ForEach(AppEngineKind.allCases, id: \.self) { engineKind in
-                        Text(engineKind.rawValue).tag(engineKind)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .onChange(of: draft.engineKind) { oldEngine, newEngine in
-                    if draft.port == oldEngine.defaultPort {
-                        draft.port = newEngine.defaultPort
-                    }
-                }
-
-                ConnectionFormFieldLabel("环境标签", width: ConnectionFormLayout.inlineLabelWidth)
+            ConnectionFormRow("环境标签") {
                 Picker("环境标签", selection: envToneBinding) {
                     ForEach(EnvironmentTone.allCases, id: \.self) { tone in
                         let tag = ConnectionFormHelper.environmentTag(for: tone)
@@ -152,6 +155,15 @@ private extension ConnectionFormView {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .frame(width: ConnectionFormLayout.secondaryFieldWidth, alignment: .leading)
+
+                Spacer(minLength: 4)
+
+                if !isCreatingNew {
+                    Text("编辑已有连接时引擎类型已锁定（如需更换请新建连接）")
+                        .font(.caption2)
+                        .foregroundStyle(SemanticTokens.tertiaryText)
+                        .lineLimit(1)
+                }
             }
 
             VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
@@ -169,77 +181,6 @@ private extension ConnectionFormView {
                     .foregroundStyle(SemanticTokens.tertiaryText)
                     .padding(.leading, ConnectionFormLayout.controlLeadingInset)
             }
-        }
-    }
-
-    var endpointAndSecurityGroup: some View {
-        let portInvalid = parsedPort == nil
-        let hasStoredSecret = draft.credentialRef != nil && passwordInput.isEmpty
-
-        return ConnectionFormGroup {
-            VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
-                ConnectionFormRow("主机地址", isRequired: true) {
-                    TextField("127.0.0.1 或 db.example.internal", text: $draft.host)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.body.monospacedDigit())
-
-                    ConnectionFormFieldLabel("端口", isRequired: true, isError: portInvalid)
-                        .padding(.leading, 4)
-                    TextField(String(draft.engineKind.defaultPort), text: portInputBinding)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.body.monospacedDigit())
-                        .frame(width: ConnectionFormLayout.portFieldWidth)
-                }
-
-                if portInvalid {
-                    HStack {
-                        Spacer()
-                        Text("端口需为 1 – 65535")
-                            .font(.caption2)
-                            .foregroundStyle(SemanticTokens.dangerAccent)
-                    }
-                }
-            }
-
-            ConnectionFormRow("用户名", isRequired: true) {
-                TextField("例如：tableray_ro", text: $draft.username)
-                    .textFieldStyle(.roundedBorder)
-
-                ConnectionFormFieldLabel("会话时区", width: ConnectionFormLayout.inlineLabelWidth)
-                TextField("UTC / +08:00", text: optionalBinding($draft.timezonePolicy))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: ConnectionFormLayout.secondaryFieldWidth)
-            }
-
-            ConnectionFormRow("密码") {
-                SecureField(
-                    hasStoredSecret ? "••••••••（留空保持不变）" : "输入密码（绝不落本地库）",
-                    text: $passwordInput
-                )
-                .textFieldStyle(.roundedBorder)
-
-                ConnectionKeychainPill(hasStoredSecret: hasStoredSecret)
-            }
-
-            ConnectionFormRow("默认数据库") {
-                TextField("可选，连接后优先定位的库名", text: optionalBinding($draft.defaultDatabase))
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            Divider()
-                .opacity(0.55)
-                .padding(.vertical, 2)
-
-            ConnectionTlsRows(
-                tlsMode: $tlsMode,
-                customCaPem: $customCaPem,
-                confirmedRemotePlaintext: $confirmedRemotePlaintext,
-                sshPolicy: $draft.sshPolicy,
-                sshPasswordInput: $sshPasswordInput,
-                host: draft.host,
-                formResetToken: formResetToken,
-                onApplyPolicy: applyTlsSelectionToDraft
-            )
         }
     }
 
@@ -290,8 +231,9 @@ private extension ConnectionFormView {
     }
 
     var remotePlaintextBlocked: Bool {
-        tlsMode == .disabled && !draft.sshPolicy.isEnabled
-            && !ConnectionFormHelper.isLocalHost(draft.host) && !confirmedRemotePlaintext
+        guard draft.endpoint.kind != .localFile else { return false }
+        return tlsMode == .disabled && !draft.sshPolicy.isEnabled
+            && !draft.endpoint.isLocalHost && !confirmedRemotePlaintext
     }
 
     var sshFieldsValid: Bool {
@@ -306,11 +248,18 @@ private extension ConnectionFormView {
     }
 
     var canProbeConnection: Bool {
-        !draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && parsedPort != nil
-            && !draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && sshFieldsValid
-            && !remotePlaintextBlocked
+        switch draft.endpoint.kind {
+        case .tcp:
+            !draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && parsedPort != nil
+                && !draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && sshFieldsValid
+                && !remotePlaintextBlocked
+        case .localFile:
+            !draft.filePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .cloudHttp:
+            isValidCloudHttpUrl(draft.endpointUrl) && !remotePlaintextBlocked
+        }
     }
 
     var canSaveOrConnect: Bool {
@@ -318,26 +267,25 @@ private extension ConnectionFormView {
     }
 
     var validationHint: String? {
-        if parsedPort == nil { return "请填写有效端口号（1 – 65535）" }
-        if !sshFieldsValid { return "请填写 SSH 跳板机地址、端口与用户名" }
-        if remotePlaintextBlocked { return "远程明文连接需先勾选上方风险确认" }
         if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写连接名称" }
-        if draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写主机地址" }
-        if draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写用户名" }
-        return nil
-    }
-
-    var portInputBinding: Binding<String> {
-        Binding(
-            get: { portInput },
-            set: { raw in
-                let sanitized = ConnectionFormHelper.sanitizePortInput(raw)
-                portInput = sanitized.text
-                if let validPort = sanitized.port {
-                    draft.port = validPort
-                }
+        switch draft.endpoint.kind {
+        case .tcp:
+            if parsedPort == nil { return "请填写有效端口号（1 – 65535）" }
+            if !sshFieldsValid { return "请填写 SSH 跳板机地址、端口与用户名" }
+            if remotePlaintextBlocked { return "远程明文连接需先勾选上方风险确认" }
+            if draft.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写主机地址" }
+            if draft.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请填写用户名" }
+        case .localFile:
+            if draft.filePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return "请选择本地数据库文件路径"
             }
-        )
+        case .cloudHttp:
+            if !isValidCloudHttpUrl(draft.endpointUrl) {
+                return "请填写以 http://、https:// 或 libsql:// 开头的有效端点 URL"
+            }
+            if remotePlaintextBlocked { return "远程明文连接需先勾选上方风险确认" }
+        }
+        return nil
     }
 
     var envToneBinding: Binding<EnvironmentTone> {
@@ -352,11 +300,13 @@ private extension ConnectionFormView {
         )
     }
 
-    func optionalBinding(_ source: Binding<String?>) -> Binding<String> {
-        Binding(
-            get: { source.wrappedValue ?? "" },
-            set: { source.wrappedValue = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        )
+    func isValidCloudHttpUrl(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") || trimmed.hasPrefix("libsql://") else {
+            return false
+        }
+        let afterScheme = trimmed.components(separatedBy: "://").dropFirst().joined(separator: "://")
+        return !afterScheme.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
     }
 
     func syncLocalFormState() {

@@ -4,7 +4,7 @@ import Foundation
 enum SchemaDataTypePresets {
     static func presets(for dialect: AppEngineKind) -> [String] {
         switch dialect {
-        case .mysql:
+        case .mysql, .mariadb:
             [
                 "varchar(255)",
                 "varchar(64)",
@@ -19,7 +19,7 @@ enum SchemaDataTypePresets {
                 "mediumtext",
                 "tinyint(1)",
             ]
-        case .postgres:
+        case .postgres, .cockroachdb, .redshift:
             [
                 "varchar(255)",
                 "text",
@@ -31,6 +31,23 @@ enum SchemaDataTypePresets {
                 "jsonb",
                 "uuid",
                 "boolean",
+            ]
+        case .sqlite, .libsql:
+            ["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC"]
+        case .duckdb:
+            ["BIGINT", "VARCHAR", "DOUBLE", "DECIMAL(18,4)", "TIMESTAMP", "BOOLEAN", "JSON"]
+        case .clickhouse:
+            ["UInt64", "Int64", "String", "Float64", "Decimal(18, 4)", "DateTime64(3)", "UUID"]
+        case .mssql:
+            [
+                "NVARCHAR(255)",
+                "BIGINT",
+                "INT",
+                "DECIMAL(18,6)",
+                "DATETIME2(6)",
+                "DATETIMEOFFSET",
+                "UNIQUEIDENTIFIER",
+                "BIT",
             ]
         }
     }

@@ -78,6 +78,7 @@ pub enum SshPolicy {
         bastion_port: u16,
         bastion_user: String,
         identity_file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         credential_ref: Option<String>,
     },
 }
@@ -135,7 +136,7 @@ pub enum ConnectionEndpoint {
         tls_policy: TlsPolicy,
         #[serde(default)]
         ssh_policy: SshPolicy,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         credential_ref: Option<String>,
     },
     LocalFile {
@@ -155,7 +156,7 @@ pub enum ConnectionEndpoint {
         #[serde(default)]
         username: Option<String>,
         tls_policy: TlsPolicy,
-        #[serde(default)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         credential_ref: Option<String>,
         /// Additional non-secret routing parameters (NEVER store passwords or auth tokens here).
         #[serde(default)]

@@ -8,18 +8,14 @@ enum EngineBridgeMapper {
             connectionId: req.connectionId,
             configRevision: req.configRevision,
             engineKind: toFfiEngineKind(req.engineKind),
-            host: req.host,
-            port: req.port,
-            username: req.username,
+            endpoint: toFfiEndpoint(req.endpoint),
             password: req.password,
             database: req.database,
             schema: req.schema,
-            tlsPolicy: toFfiTls(req.tlsPolicy),
-            sshPolicy: EngineM4BridgeMapper.toFfiSshPolicy(req.sshPolicy),
             sshPassword: req.sshPassword,
             safetyProfile: toFfiSafety(req.safetyProfile),
             purpose: toFfiPurpose(req.purpose),
-            timezonePolicy: nil
+            timezonePolicy: req.timezonePolicy
         )
     }
 
@@ -151,20 +147,6 @@ enum EngineBridgeMapper {
             .unknown(rawBytes: rawBytes, dialectType: dialectType)
         default:
             .null
-        }
-    }
-
-    static func toFfiEngineKind(_ engineKind: AppEngineKind) -> FfiEngineKind {
-        switch engineKind {
-        case .mysql: .mySql
-        case .postgres: .postgres
-        }
-    }
-
-    static func fromFfiEngineKind(_ engineKind: FfiEngineKind) -> AppEngineKind {
-        switch engineKind {
-        case .mySql: .mysql
-        case .postgres: .postgres
         }
     }
 

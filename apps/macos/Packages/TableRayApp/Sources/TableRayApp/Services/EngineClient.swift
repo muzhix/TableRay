@@ -10,6 +10,23 @@ public final class EngineClient: @unchecked Sendable {
             handle = try CoreEngineHandle(dataDir: dataDir.path)
             let info = handle.engineInfo()
             AppDriverDescriptorRegistry.update(info.drivers.map(EngineBridgeMapper.fromFfiDriverDescriptor))
+            AppEngineCatalogRegistry
+                .update(handle.listEngineCatalog().map(EngineBridgeMapper.fromFfiEngineCatalogEntry))
+        } catch {
+            throw EngineBridgeMapper.mapError(error)
+        }
+    }
+
+    public func listEngineCatalog() -> [AppEngineCatalogEntry] {
+        let entries = handle.listEngineCatalog().map(EngineBridgeMapper.fromFfiEngineCatalogEntry)
+        AppEngineCatalogRegistry.update(entries)
+        return entries
+    }
+
+    public func parseConnectionUri(_ uri: String) throws -> AppParsedConnectionUri {
+        do {
+            let parsed = try handle.parseConnectionUri(uri: uri)
+            return EngineBridgeMapper.fromFfiParsedConnectionUri(parsed)
         } catch {
             throw EngineBridgeMapper.mapError(error)
         }

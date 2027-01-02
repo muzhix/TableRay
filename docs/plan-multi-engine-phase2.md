@@ -15,7 +15,7 @@
 | **协作指南** | [rust-engine.md](agents/rust-engine.md) · [macos-app.md](agents/macos-app.md) · [verification.md](agents/verification.md) |
 | **关联 ADR** | [ADR-0001](adr/0001-row-level-loaded-column-conflict-verification.md) · [ADR-0002](adr/0002-verification-items-and-object-write-gating.md) · [ADR-0003](adr/0003-uniffi-pull-event-stream-and-opaque-batch-payload.md) · [ADR-0011](adr/0011-openssh-tunnel-and-askpass.md) · [ADR-0012](adr/0012-schema-compare-spi-and-plan-only-boundary.md) · [ADR-0013](adr/0013-dialect-sql-dump-and-export-codecs.md) · [ADR-0014](adr/0014-engine-kind-version-decoupling-and-tiered-degradation.md) · `ADR-0015`（`ME2-00` 立项） |
 | **参考工时** | `140～220 h`（拆分为 `2-Base` + `2A` + `2B` + `2C` 四个可独立发布里程碑） |
-| **阶段状态** | `ME2-00、ME2-01 已完成；正在推进 ME2-02（macOS 新建连接两步流与引擎选择页）` |
+| **阶段状态** | `2-Base（ME2-00..ME2-02）已完成；正在推进 2A（ME2-03 tableray-sqlite）` |
 
 > 本文档受 [AGENTS.md](../AGENTS.md) 约束，既是阶段二的详细工程与交互方案，也是本阶段的动态执行台账。注：遵循 [DESIGN.md §1](../DESIGN.md)，本文中对 TablePlus、DBDelve 等工具的范式对标仅用于内部设计评审，产品对外文案与代码中严禁出现任何竞品名称。
 
@@ -703,7 +703,7 @@ flowchart LR
 |---|---|---|---|---|---|
 | `ME2-00` | `2-Base` | 上游权威文档同步与 `ADR-0015` 立项 | `已完成` | [ADR-0015](adr/0015-polymorphic-connection-endpoint-and-two-step-engine-picker.md) · [GLOSSARY.md](../GLOSSARY.md) · [blueprint.md](../blueprint.md) · [DESIGN.md](../DESIGN.md) · [dev-landing.md](../dev-landing.md) 全部同步 | 编码前置门禁已清空 |
 | `ME2-01` | `2-Base` | 多态 `ConnectionEndpoint`、引擎目录、URI 解析与 `V007` 迁移 | `已完成` | `cargo clippy --workspace --all-targets -- -D warnings` · `./scripts/check-boundaries.sh`（通用 `EngineKind::[A-Z]` 零分支守卫）· `cargo test --workspace`（`domain` 32/32、`runtime` 42/42 含 `v1/v4/v5/v6 -> v7` 与 `v99` 拒写、`schema_v=1/2/3` 互操作）全绿 | FFI 与 Swift 绑定留在 `ME2-02` 同步升级 |
-| `ME2-02` | `2-Base` | macOS 新建连接两步流（引擎选择页 + 动态配置弹窗 + 图标资产） | `待启动` | — | 依赖 `ME2-01` |
+| `ME2-02` | `2-Base` | macOS 新建连接两步流（引擎选择页 + 动态配置弹窗 + 图标资产） | `已完成` | `./scripts/gen-bindings.sh` 零漂移 · `swiftformat --lint`（0/229）· `swiftlint lint --strict`（0 违规/228）· `swift test`（34 XCTest 含 `MultiEnginePhase2Tests` 5/5 + 91 Swift Testing 全绿） | 桌面三断点 × 四外观真机截图目视审查待人工 GUI 核验 |
 | `ME2-03` | `2A` | `tableray-sqlite` 驱动与本地文件端到端闭环（Tier 1 默认） | `待启动` | — | 依赖 `ME2-02` |
 | `ME2-04` | `2A` | `tableray-duckdb` 嵌入式分析驱动（Feature · Tier 2） | `待启动` | — | 依赖 `ME2-03` |
 | `ME2-05` | `2A` | `tableray-libsql` 驱动（Feature · 本地文件 & Turso HTTP） | `待启动` | — | 依赖 `ME2-03` |

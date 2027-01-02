@@ -200,13 +200,11 @@ struct WorkspaceConnectionDetailsPopover: View {
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 detailRow("连接配置", value: profile.name)
-                detailRow("地址", value: "\(profile.host):\(String(profile.port))")
-                detailRow("账号", value: profile.username)
+                detailRow(profile.endpoint.kind == .localFile ? "文件路径" : "端点地址", value: profile.endpointSummary)
+                if profile.endpoint.kind != .localFile { detailRow("账号", value: profile.username) }
                 detailRow("数据库引擎", value: versionSummary)
-                if let caps = capabilityMatrix {
-                    detailRow("支持等级", value: caps.supportTier.badgeLabel)
-                }
-                detailRow("TLS 策略", value: tlsSummary)
+                if let caps = capabilityMatrix { detailRow("支持等级", value: caps.supportTier.badgeLabel) }
+                if profile.endpoint.kind != .localFile { detailRow("TLS 策略", value: tlsSummary) }
                 if case let .openSsh(bastionHost, bastionPort, bastionUser, _, _) = profile.sshPolicy {
                     detailRow("SSH 隧道", value: "\(bastionUser)@\(bastionHost):\(String(bastionPort))")
                 }

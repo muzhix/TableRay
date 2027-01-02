@@ -200,17 +200,14 @@ public final class ConnectedWorkspaceController {
             connectionId: profile.connectionId,
             configRevision: profile.configRevision,
             engineKind: profile.engineKind,
-            host: profile.host,
-            port: profile.port,
-            username: profile.username,
+            endpoint: profile.endpoint,
             password: password,
             database: databaseOverride ?? profile.defaultDatabase,
             schema: nil,
-            tlsPolicy: profile.tlsPolicy,
-            sshPolicy: profile.sshPolicy,
             sshPassword: sshPassword,
             safetyProfile: profile.safetyProfile,
-            purpose: purpose
+            purpose: purpose,
+            timezonePolicy: profile.timezonePolicy
         )
     }
 }

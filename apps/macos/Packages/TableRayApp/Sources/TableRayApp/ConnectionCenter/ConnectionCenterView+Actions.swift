@@ -65,11 +65,7 @@ extension ConnectionCenterView {
     }
 
     func deleteConfirmMessage(for target: AppConnectionProfile) -> String {
-        let endpoint = ConnectionFormHelper.formatEndpoint(
-            dialect: target.engineKind,
-            host: target.host,
-            port: target.port
-        )
+        let endpoint = ConnectionFormHelper.formatProfileEndpoint(target)
         var lines = [
             "目标：\(target.environmentTag.name) · \(endpoint)",
             "此操作将永久移除该连接配置，并同步从本机 Keychain 删除已保存密码，且无法撤销。不会影响目标数据库服务器上的数据。",
@@ -112,6 +108,7 @@ extension ConnectionCenterView {
     }
 
     func reloadProfiles() {
+        engineCatalog = engine.listEngineCatalog()
         do {
             profiles = try engine.listProfiles()
             let hasSelection = selectedProfileId.map { id in
@@ -127,15 +124,6 @@ extension ConnectionCenterView {
 
     func setFeedback(_ message: String, tone: ConnectionFeedbackTone = .neutral) {
         feedback = ConnectionFeedbackBanner(tone: tone, message: message)
-    }
-
-    func beginNewDraft() {
-        testResult = nil
-        draft = AppProfileDraft(name: "")
-        passwordInput = ""
-        sshPasswordInput = ""
-        formResetToken = UUID()
-        editorSheet = .create
     }
 
     func beginEdit(_ profile: AppConnectionProfile) {
@@ -185,10 +173,22 @@ extension ConnectionCenterView {
         do {
             var updatedDraft = draft
             updatedDraft.name = updatedDraft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            updatedDraft.host = updatedDraft.host.trimmingCharacters(in: .whitespacesAndNewlines)
-            updatedDraft.username = updatedDraft.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            let credRef = updatedDraft.credentialRef ?? "cred_\(UUID().uuidString.lowercased())"
-            if !passwordInput.isEmpty {
+            switch updatedDraft.endpoint.kind {
+            case .tcp:
+                updatedDraft.host = updatedDraft.host.trimmingCharacters(in: .whitespacesAndNewlines)
+                updatedDraft.username = updatedDraft.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .localFile:
+                updatedDraft.filePath = updatedDraft.filePath.trimmingCharacters(in: .whitespacesAndNewlines)
+                if updatedDraft.safetyProfile == .readOnlyGuard {
+                    updatedDraft.openReadOnly = true
+                    updatedDraft.createIfMissing = false
+                }
+            case .cloudHttp:
+                updatedDraft.endpointUrl = updatedDraft.endpointUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                updatedDraft.username = updatedDraft.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if updatedDraft.endpoint.kind != .localFile, !passwordInput.isEmpty {
+                let credRef = updatedDraft.credentialRef ?? "cred_\(UUID().uuidString.lowercased())"
                 try keychain.saveSecret(passwordInput, forAccount: credRef)
                 updatedDraft.credentialRef = credRef
             }

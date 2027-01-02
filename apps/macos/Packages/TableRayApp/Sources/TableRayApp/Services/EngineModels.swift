@@ -1,37 +1,63 @@
 import Foundation
 
-public enum AppEngineKind: String, Sendable, Hashable, CaseIterable {
+public enum AppEngineKind: String, Sendable, Hashable, CaseIterable, Identifiable {
     case mysql = "MySQL"
     case postgres = "PostgreSQL"
+    case mariadb = "MariaDB"
+    case mssql = "SQL Server"
+    case cockroachdb = "CockroachDB"
+    case sqlite = "SQLite"
+    case duckdb = "DuckDB"
+    case libsql = "LibSQL"
+    case clickhouse = "ClickHouse"
+    case redshift = "Amazon Redshift"
+
+    public var id: String { rawValue }
 
     public var descriptor: AppDriverDescriptor {
         AppDriverDescriptorRegistry.descriptor(for: self)
     }
 
+    public var catalogEntry: AppEngineCatalogEntry {
+        AppEngineCatalogRegistry.entry(for: self)
+    }
+
     public var defaultPort: UInt16 {
-        descriptor.defaultPort
+        catalogEntry.defaultPort ?? descriptor.defaultPort
+    }
+
+    public var defaultEndpointKind: AppEndpointKind {
+        catalogEntry.defaultEndpoint
     }
 
     public var usesSchemaNamespace: Bool {
-        descriptor.usesSchemaNamespace
+        catalogEntry.usesSchemaNamespace
     }
 
     public var defaultSchemaName: String? {
-        descriptor.defaultSchemaName
+        catalogEntry.defaultSchemaName
     }
 
     public var requiresReconnectOnDatabaseSwitch: Bool {
-        descriptor.requiresReconnectOnDatabaseSwitch
+        catalogEntry.requiresReconnectOnDatabaseSwitch
     }
 
     public var defaultDisableForeignKeyChecks: Bool {
-        self == .mysql
+        self == .mysql || self == .mariadb
     }
 
     public var shortLabel: String {
         switch self {
         case .mysql: "MySQL"
         case .postgres: "PG"
+        case .mariadb: "MariaDB"
+        case .mssql: "MSSQL"
+        case .cockroachdb: "CRDB"
+        case .sqlite: "SQLite"
+        case .duckdb: "DuckDB"
+        case .libsql: "LibSQL"
+        case .clickhouse: "CH"
+        case .redshift: "Redshift"
         }
     }
 }
@@ -241,55 +267,6 @@ public struct AppRunHandle: Sendable, Equatable {
     public let runId: UInt64
     public let sessionId: UInt64
     public let sessionGen: UInt64
-}
-
-public struct AppSessionConnectRequest: Sendable {
-    public let connectionId: String
-    public let configRevision: UInt64
-    public let engineKind: AppEngineKind
-    public let host: String
-    public let port: UInt16
-    public let username: String
-    public let password: String
-    public let database: String?
-    public let schema: String?
-    public let tlsPolicy: AppTlsPolicy
-    public let sshPolicy: AppSshPolicy
-    public let sshPassword: String?
-    public let safetyProfile: AppSafetyProfile
-    public let purpose: AppSessionPurpose
-
-    public init(
-        connectionId: String,
-        configRevision: UInt64,
-        engineKind: AppEngineKind,
-        host: String,
-        port: UInt16,
-        username: String,
-        password: String,
-        database: String?,
-        schema: String?,
-        tlsPolicy: AppTlsPolicy,
-        sshPolicy: AppSshPolicy = .none,
-        sshPassword: String? = nil,
-        safetyProfile: AppSafetyProfile,
-        purpose: AppSessionPurpose
-    ) {
-        self.connectionId = connectionId
-        self.configRevision = configRevision
-        self.engineKind = engineKind
-        self.host = host
-        self.port = port
-        self.username = username
-        self.password = password
-        self.database = database
-        self.schema = schema
-        self.tlsPolicy = tlsPolicy
-        self.sshPolicy = sshPolicy
-        self.sshPassword = sshPassword
-        self.safetyProfile = safetyProfile
-        self.purpose = purpose
-    }
 }
 
 public struct AppEngineMetadata: Sendable, Equatable {

@@ -8,31 +8,44 @@ public struct AppConnectionProfile: Sendable, Hashable, Identifiable {
     public let environmentTag: EnvironmentTag
     public let safetyProfile: AppSafetyProfile
     public let engineKind: AppEngineKind
-    public let host: String
-    public let port: UInt16
-    public let username: String
+    public let endpoint: AppConnectionEndpoint
+    public let endpointSummary: String
+    public let accountContext: String
     public let defaultDatabase: String?
     public let timezonePolicy: String?
-    public let tlsPolicy: AppTlsPolicy
-    public let sshPolicy: AppSshPolicy
-    public let credentialRef: String?
     public let configRevision: UInt64
     public let updatedAt: String
 
     public var id: String { connectionId }
 
-    public var isLocalHost: Bool {
-        let lower = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower == "localhost" || lower == "127.0.0.1" || lower == "::1"
-    }
-
-    public var tlsWarningLabel: String? {
-        switch tlsPolicy {
-        case .verifyFull, .verifyCa: nil
-        case .requiredNoVerify: "证书未校验"
-        case .disabled:
-            sshPolicy.isEnabled ? "SSH 隧道加密，隧道内明文" : (isLocalHost ? nil : "明文传输")
-        }
+    public init(
+        connectionId: String,
+        name: String,
+        groupName: String,
+        environmentTag: EnvironmentTag,
+        safetyProfile: AppSafetyProfile,
+        engineKind: AppEngineKind,
+        endpoint: AppConnectionEndpoint,
+        endpointSummary: String? = nil,
+        accountContext: String? = nil,
+        defaultDatabase: String?,
+        timezonePolicy: String?,
+        configRevision: UInt64,
+        updatedAt: String
+    ) {
+        self.connectionId = connectionId
+        self.name = name
+        self.groupName = groupName
+        self.environmentTag = environmentTag
+        self.safetyProfile = safetyProfile
+        self.engineKind = engineKind
+        self.endpoint = endpoint
+        self.endpointSummary = endpointSummary ?? endpoint.summaryLabel
+        self.accountContext = accountContext ?? "\(endpoint.summaryLabel)"
+        self.defaultDatabase = defaultDatabase
+        self.timezonePolicy = timezonePolicy
+        self.configRevision = configRevision
+        self.updatedAt = updatedAt
     }
 }
 
@@ -59,14 +72,31 @@ public struct AppProfileDraft: Sendable, Equatable {
     public var environmentTag: EnvironmentTag
     public var safetyProfile: AppSafetyProfile
     public var engineKind: AppEngineKind
-    public var host: String
-    public var port: UInt16
-    public var username: String
+    public var endpoint: AppConnectionEndpoint
     public var defaultDatabase: String?
     public var timezonePolicy: String?
-    public var tlsPolicy: AppTlsPolicy
-    public var sshPolicy: AppSshPolicy
-    public var credentialRef: String?
+
+    public init(
+        connectionId: String? = nil,
+        name: String = "",
+        groupName: String = "默认分组",
+        environmentTag: EnvironmentTag = .dev,
+        safetyProfile: AppSafetyProfile = .standard,
+        engineKind: AppEngineKind = .mysql,
+        endpoint: AppConnectionEndpoint,
+        defaultDatabase: String? = nil,
+        timezonePolicy: String? = nil
+    ) {
+        self.connectionId = connectionId
+        self.name = name
+        self.groupName = groupName
+        self.environmentTag = environmentTag
+        self.safetyProfile = safetyProfile
+        self.engineKind = engineKind
+        self.endpoint = endpoint
+        self.defaultDatabase = defaultDatabase
+        self.timezonePolicy = timezonePolicy
+    }
 
     public init(
         connectionId: String? = nil,
@@ -90,14 +120,16 @@ public struct AppProfileDraft: Sendable, Equatable {
         self.environmentTag = environmentTag
         self.safetyProfile = safetyProfile
         self.engineKind = engineKind
-        self.host = host
-        self.port = port
-        self.username = username
+        endpoint = .tcp(
+            host: host,
+            port: port,
+            username: username,
+            tlsPolicy: tlsPolicy,
+            sshPolicy: sshPolicy,
+            credentialRef: credentialRef
+        )
         self.defaultDatabase = defaultDatabase
         self.timezonePolicy = timezonePolicy
-        self.tlsPolicy = tlsPolicy
-        self.sshPolicy = sshPolicy
-        self.credentialRef = credentialRef
     }
 }
 

@@ -12,11 +12,13 @@ enum ConnectionFormLayout {
     static let controlLeadingInset: CGFloat = primaryLabelWidth + labelSpacing
 }
 
-/// Sticky top header for the modal `ConnectionFormView` sheet displaying connection identity and live ternary badges.
+/// Sticky top header for the modal `ConnectionFormView` sheet displaying connection identity,
+/// read-only engine badge, optional Step-1 back navigation, and live ternary badges.
 struct ConnectionFormHeader: View {
     let isCreatingNew: Bool
     let configRevision: UInt64?
     let draft: AppProfileDraft
+    let onChangeEngine: (() -> Void)?
 
     var body: some View {
         let trimmedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -29,9 +31,37 @@ struct ConnectionFormHeader: View {
         HStack(alignment: .center, spacing: SemanticTokens.spacingMD) {
             VStack(alignment: .leading, spacing: SemanticTokens.spacingXS) {
                 HStack(spacing: SemanticTokens.spacingSM) {
+                    if let onChangeEngine {
+                        Button(action: onChangeEngine) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("更换引擎")
+                                    .font(.caption.weight(.medium))
+                            }
+                            .foregroundStyle(SemanticTokens.primaryText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(SemanticTokens.controlSurface, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("返回数据库引擎选择页")
+                        .accessibilityIdentifier("connectionForm.changeEngineButton")
+                    }
+
                     Text(verbatim: titleText)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
+
+                    EngineIdentityPill(
+                        engineKind: draft.engineKind,
+                        endpointKind: draft.endpoint.kind
+                    )
+
                     if isCreatingNew {
                         Text("新连接草稿")
                             .font(.caption2.weight(.medium))
@@ -55,19 +85,21 @@ struct ConnectionFormHeader: View {
                         safetyProfile: draft.safetyProfile,
                         isDemoData: false
                     )
-                    let posture = AppChannelPosture.evaluate(
-                        tlsPolicy: draft.tlsPolicy,
-                        sshPolicy: draft.sshPolicy,
-                        isLocalHost: ConnectionFormHelper.isLocalHost(draft.host)
-                    )
-                    if posture.isWarningOrInfoPill {
-                        ConnectionChannelBadge(
+                    if draft.endpoint.kind != .localFile {
+                        let posture = AppChannelPosture.evaluate(
                             tlsPolicy: draft.tlsPolicy,
                             sshPolicy: draft.sshPolicy,
-                            isLocalHost: ConnectionFormHelper.isLocalHost(draft.host),
-                            compact: false,
-                            pillStyle: true
+                            isLocalHost: draft.endpoint.isLocalHost
                         )
+                        if posture.isWarningOrInfoPill {
+                            ConnectionChannelBadge(
+                                tlsPolicy: draft.tlsPolicy,
+                                sshPolicy: draft.sshPolicy,
+                                isLocalHost: draft.endpoint.isLocalHost,
+                                compact: false,
+                                pillStyle: true
+                            )
+                        }
                     }
                 }
             }

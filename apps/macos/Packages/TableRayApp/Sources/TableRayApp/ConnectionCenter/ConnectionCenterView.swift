@@ -16,6 +16,9 @@ public struct ConnectionCenterView: View {
     @State var selectedProfileId: String?
     @State var searchText = ""
     @State var editorSheet: ConnectionEditorSheet?
+    @State var pickerSelectedEngine: AppEngineKind = .mysql
+    @State var engineCatalog: [AppEngineCatalogEntry] = AppEngineCatalogRegistry.allEntries()
+    @State var hasConfiguredCreationDraft = false
     @State var draft = AppProfileDraft()
     @State var formResetToken = UUID()
     @State var passwordInput = ""
@@ -89,44 +92,6 @@ public struct ConnectionCenterView: View {
                     + "删除配置前请先关闭对应工作窗口，以确保未提交草稿与活动事务受到关闭保护。"
             )
         }
-    }
-
-    private func editorSheetContent(for sheet: ConnectionEditorSheet) -> some View {
-        let isNew = switch sheet {
-        case .create, .duplicate: true
-        case .edit: false
-        }
-        let revision: UInt64? = if case let .edit(profileId) = sheet {
-            profiles.first { $0.connectionId == profileId }?.configRevision
-        } else {
-            nil
-        }
-        return ConnectionFormView(
-            draft: $draft,
-            passwordInput: $passwordInput,
-            sshPasswordInput: $sshPasswordInput,
-            isCreatingNew: isNew,
-            configRevision: revision,
-            formResetToken: formResetToken,
-            testResult: testResult,
-            isTesting: isTesting,
-            onCancel: { editorSheet = nil },
-            onRequestDelete: isNew ? nil : {
-                if case let .edit(profileId) = sheet {
-                    let target = profiles.first { $0.connectionId == profileId }
-                    if let target {
-                        editorSheet = nil
-                        requestDelete(target)
-                    }
-                }
-            },
-            onTestConnection: runFormTestConnection,
-            onSave: {
-                if saveDraft() != nil { editorSheet = nil }
-            },
-            onConnectNow: saveAndConnectFromSheet
-        )
-        .frame(width: 640, height: 600)
     }
 }
 

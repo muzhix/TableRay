@@ -18,13 +18,11 @@ struct ConnectionLauncherRow: View {
 
     var body: some View {
         let envColor = SemanticTokens.environmentColor(for: profile.environmentTag.tone)
-        let endpoint = ConnectionFormHelper.formatEndpoint(
-            dialect: profile.engineKind,
-            host: profile.host,
-            port: profile.port
-        )
+        let endpoint = ConnectionFormHelper.formatProfileEndpoint(profile)
 
         HStack(spacing: SemanticTokens.spacingMD) {
+            EngineIconBadge(engineKind: profile.engineKind, size: 30)
+
             VStack(alignment: .leading, spacing: 5) {
                 titleLine(envColor: envColor)
                 endpointLine(endpoint: endpoint)
@@ -301,13 +299,16 @@ private extension ConnectionLauncherRow {
         .opacity(isSelected || isHovering ? 1.0 : 0.88)
     }
 
+    @ViewBuilder
     var tlsSummaryBadge: some View {
-        ConnectionChannelBadge(
-            tlsPolicy: profile.tlsPolicy,
-            sshPolicy: profile.sshPolicy,
-            isLocalHost: profile.isLocalHost,
-            compact: false,
-            pillStyle: false
-        )
+        if profile.endpoint.kind != .localFile {
+            ConnectionChannelBadge(
+                tlsPolicy: profile.tlsPolicy,
+                sshPolicy: profile.sshPolicy,
+                isLocalHost: profile.isLocalHost,
+                compact: false,
+                pillStyle: false
+            )
+        }
     }
 }

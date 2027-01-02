@@ -11,14 +11,11 @@ enum EngineM2BridgeMapper {
             environmentTag: fromFfiEnvTag(profile.environmentTag),
             safetyProfile: fromFfiSafety(profile.safetyProfile),
             engineKind: EngineBridgeMapper.fromFfiEngineKind(profile.engineKind),
-            host: profile.host,
-            port: profile.port,
-            username: profile.username,
+            endpoint: EngineBridgeMapper.fromFfiEndpoint(profile.endpoint),
+            endpointSummary: profile.endpointSummary,
+            accountContext: profile.accountContext,
             defaultDatabase: profile.defaultDatabase,
             timezonePolicy: profile.timezonePolicy,
-            tlsPolicy: fromFfiTls(profile.tlsPolicy),
-            sshPolicy: EngineM4BridgeMapper.fromFfiSshPolicy(profile.sshPolicy),
-            credentialRef: profile.credentialRef,
             configRevision: profile.configRevision,
             updatedAt: profile.updatedAt
         )
@@ -32,14 +29,9 @@ enum EngineM2BridgeMapper {
             environmentTag: toFfiEnvTag(draft.environmentTag),
             safetyProfile: EngineBridgeMapper.toFfiSafety(draft.safetyProfile),
             engineKind: EngineBridgeMapper.toFfiEngineKind(draft.engineKind),
-            host: draft.host,
-            port: draft.port,
-            username: draft.username,
+            endpoint: EngineBridgeMapper.toFfiEndpoint(draft.endpoint),
             defaultDatabase: draft.defaultDatabase,
-            timezonePolicy: draft.timezonePolicy,
-            tlsPolicy: EngineBridgeMapper.toFfiTls(draft.tlsPolicy),
-            sshPolicy: EngineM4BridgeMapper.toFfiSshPolicy(draft.sshPolicy),
-            credentialRef: draft.credentialRef
+            timezonePolicy: draft.timezonePolicy
         )
     }
 
@@ -216,7 +208,7 @@ enum EngineM2BridgeMapper {
         }
     }
 
-    private static func fromFfiTls(_ tls: FfiTlsPolicy) -> AppTlsPolicy {
+    static func fromFfiTls(_ tls: FfiTlsPolicy) -> AppTlsPolicy {
         switch tls {
         case let .verifyFull(pem): .verifyFull(customCaPem: pem)
         case let .verifyCa(pem): .verifyCa(customCaPem: pem)

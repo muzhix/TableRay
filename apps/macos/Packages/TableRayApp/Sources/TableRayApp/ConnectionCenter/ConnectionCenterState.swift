@@ -7,9 +7,15 @@ public enum ConnectionHubFilter: Hashable, Sendable {
     case group(String)
 }
 
-/// Modal sheet identity for creating, editing, or duplicating a `ConnectionProfile`.
+/// Two-step creation state machine inside the single modal New Connection sheet (`ADR-0015`).
+public enum ConnectionCreationStep: Equatable, Sendable {
+    case selectEngine
+    case configure(engineKind: AppEngineKind)
+}
+
+/// Modal sheet identity for creating (two-step), editing, or duplicating a `ConnectionProfile`.
 public enum ConnectionEditorSheet: Identifiable, Equatable, Sendable {
-    case create
+    case create(step: ConnectionCreationStep)
     case edit(profileId: String)
     case duplicate(sourceProfileId: String)
 
@@ -89,6 +95,86 @@ public enum ConnectionFormHelper {
         "\(dialect.rawValue) · \(host):\(String(port))"
     }
 
+    /// Formats a polymorphic `AppConnectionProfile` endpoint summary for cards and confirmation dialogs.
+    public static func formatProfileEndpoint(_ profile: AppConnectionProfile) -> String {
+        "\(profile.engineKind.rawValue) · \(profile.endpointSummary)"
+    }
+
+    /// Computes up to 3 most frequently used enabled engines from persisted profiles for Step 1 shortcuts.
+    public static func frequentEngines(
+        from profiles: [AppConnectionProfile],
+        catalog: [AppEngineCatalogEntry]
+    ) -> [AppEngineKind] {
+        guard !profiles.isEmpty else { return [] }
+        let enabledSet = Set(catalog.filter(\.isCompiledEnabled).map(\.engineKind))
+        var counts: [AppEngineKind: Int] = [:]
+        for profile in profiles where enabledSet.contains(profile.engineKind) {
+            counts[profile.engineKind, default: 0] += 1
+        }
+        return counts
+            .sorted { lhs, rhs in
+                if lhs.value != rhs.value { return lhs.value > rhs.value }
+                return lhs.key.rawValue < rhs.key.rawValue
+            }
+            .prefix(3)
+            .map(\.key)
+    }
+
+    /// Smart field preservation when switching engines between Step 1 and Step 2 in creation flow (`ADR-0015`).
+    public static func applyEngineSelection(
+        _ nextEngine: AppEngineKind,
+        to existingDraft: AppProfileDraft,
+        preserveGeneralFields: Bool
+    ) -> AppProfileDraft {
+        let oldEngine = existingDraft.engineKind
+        let nextDefaultEndpoint = AppConnectionEndpoint.defaultEndpoint(for: nextEngine)
+        let canKeepTcp = preserveGeneralFields
+            && existingDraft.endpoint.kind == .tcp
+            && nextDefaultEndpoint.kind == .tcp
+        var resolvedEndpoint = nextDefaultEndpoint
+        if canKeepTcp, case let .tcp(host, port, user, tls, ssh, ref) = existingDraft.endpoint {
+            resolvedEndpoint = .tcp(
+                host: host,
+                port: port == oldEngine.defaultPort ? nextEngine.defaultPort : port,
+                username: user,
+                tlsPolicy: tls,
+                sshPolicy: ssh,
+                credentialRef: ref
+            )
+        }
+
+        return AppProfileDraft(
+            connectionId: nil,
+            name: preserveGeneralFields ? existingDraft.name : "",
+            groupName: preserveGeneralFields ? existingDraft.groupName : "默认分组",
+            environmentTag: preserveGeneralFields ? existingDraft.environmentTag : .dev,
+            safetyProfile: preserveGeneralFields ? existingDraft.safetyProfile : .standard,
+            engineKind: nextEngine,
+            endpoint: resolvedEndpoint,
+            defaultDatabase: preserveGeneralFields && existingDraft.endpoint.kind == nextDefaultEndpoint.kind
+                ? existingDraft.defaultDatabase
+                : nil,
+            timezonePolicy: preserveGeneralFields && nextEngine.catalogEntry.supportsTimezonePolicy
+                ? existingDraft.timezonePolicy
+                : nil
+        )
+    }
+
+    /// Builds a pre-filled `AppProfileDraft` from a parsed connection URI (`ADR-0015`).
+    public static func makeDraft(from parsed: AppParsedConnectionUri) -> AppProfileDraft {
+        AppProfileDraft(
+            connectionId: nil,
+            name: parsed.suggestedName,
+            groupName: "默认分组",
+            environmentTag: .dev,
+            safetyProfile: .standard,
+            engineKind: parsed.engineKind,
+            endpoint: parsed.endpoint,
+            defaultDatabase: parsed.defaultDatabase,
+            timezonePolicy: nil
+        )
+    }
+
     /// Returns the canonical preset `EnvironmentTag` for a given `EnvironmentTone`.
     public static func environmentTag(for tone: EnvironmentTone) -> EnvironmentTag {
         switch tone {
@@ -134,9 +220,11 @@ public enum ConnectionFormHelper {
         return scoped.filter { profile in
             profile.name.lowercased().contains(query)
                 || profile.host.lowercased().contains(query)
+                || profile.endpointSummary.lowercased().contains(query)
                 || normalizedGroupName(for: profile).lowercased().contains(query)
                 || profile.environmentTag.name.lowercased().contains(query)
                 || profile.engineKind.rawValue.lowercased().contains(query)
+                || profile.engineKind.shortLabel.lowercased().contains(query)
                 || (profile.defaultDatabase?.lowercased().contains(query) ?? false)
         }
     }
@@ -161,45 +249,24 @@ public enum ConnectionFormHelper {
             environmentTag: profile.environmentTag,
             safetyProfile: profile.safetyProfile,
             engineKind: profile.engineKind,
-            host: profile.host,
-            port: profile.port,
-            username: profile.username,
+            endpoint: profile.endpoint,
             defaultDatabase: profile.defaultDatabase,
-            timezonePolicy: profile.timezonePolicy,
-            tlsPolicy: profile.tlsPolicy,
-            sshPolicy: profile.sshPolicy,
-            credentialRef: profile.credentialRef
+            timezonePolicy: profile.timezonePolicy
         )
     }
 
     /// Creates a new unsaved duplicate draft without copying the original Keychain credential reference.
     public static func makeDuplicateDraft(from profile: AppConnectionProfile) -> AppProfileDraft {
-        let strippedSsh: AppSshPolicy = switch profile.sshPolicy {
-        case .none: .none
-        case let .openSsh(host, port, user, identityFile, _):
-            .openSsh(
-                bastionHost: host,
-                bastionPort: port,
-                bastionUser: user,
-                identityFile: identityFile,
-                credentialRef: nil
-            )
-        }
-        return AppProfileDraft(
+        AppProfileDraft(
             connectionId: nil,
             name: "\(profile.name) 副本",
             groupName: profile.groupName,
             environmentTag: profile.environmentTag,
             safetyProfile: profile.safetyProfile,
             engineKind: profile.engineKind,
-            host: profile.host,
-            port: profile.port,
-            username: profile.username,
+            endpoint: profile.endpoint.sanitized(),
             defaultDatabase: profile.defaultDatabase,
-            timezonePolicy: profile.timezonePolicy,
-            tlsPolicy: profile.tlsPolicy,
-            sshPolicy: strippedSsh,
-            credentialRef: nil
+            timezonePolicy: profile.timezonePolicy
         )
     }
 
@@ -240,21 +307,45 @@ public enum ConnectionFormHelper {
         password: String,
         sshPassword: String? = nil
     ) -> AppSessionConnectRequest {
-        AppSessionConnectRequest(
+        let trimmedEndpoint: AppConnectionEndpoint = switch draft.endpoint {
+        case let .tcp(host, port, username, tls, ssh, ref):
+            .tcp(
+                host: host.trimmingCharacters(in: .whitespacesAndNewlines),
+                port: port,
+                username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+                tlsPolicy: tls,
+                sshPolicy: ssh,
+                credentialRef: ref
+            )
+        case let .localFile(path, readOnly, create, foreignKeys, timeout):
+            .localFile(
+                filePath: path.trimmingCharacters(in: .whitespacesAndNewlines),
+                openReadOnly: draft.safetyProfile == .readOnlyGuard ? true : readOnly,
+                createIfMissing: draft.safetyProfile == .readOnlyGuard ? false : create,
+                enableForeignKeys: foreignKeys,
+                busyTimeoutMs: timeout
+            )
+        case let .cloudHttp(url, user, tls, ref, params):
+            .cloudHttp(
+                endpointUrl: url.trimmingCharacters(in: .whitespacesAndNewlines),
+                username: user?.trimmingCharacters(in: .whitespacesAndNewlines),
+                tlsPolicy: tls,
+                credentialRef: ref,
+                extraParams: params
+            )
+        }
+        return AppSessionConnectRequest(
             connectionId: draft.connectionId ?? "conn_probe",
             configRevision: 1,
             engineKind: draft.engineKind,
-            host: draft.host.trimmingCharacters(in: .whitespacesAndNewlines),
-            port: draft.port,
-            username: draft.username.trimmingCharacters(in: .whitespacesAndNewlines),
+            endpoint: trimmedEndpoint,
             password: password,
             database: draft.defaultDatabase,
             schema: nil,
-            tlsPolicy: draft.tlsPolicy,
-            sshPolicy: draft.sshPolicy,
             sshPassword: sshPassword,
             safetyProfile: draft.safetyProfile,
-            purpose: .metadata
+            purpose: .metadata,
+            timezonePolicy: draft.timezonePolicy
         )
     }
 }

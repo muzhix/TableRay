@@ -8,6 +8,7 @@ mod m4_types;
 mod m5_types;
 mod schema_types;
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -18,10 +19,11 @@ pub use m5_types::*;
 pub use schema_types::*;
 
 use tableray_domain::{
-    CancelDispatchOutcome, ColumnMeta, ConnectionId, DriverDescriptor, EngineError, EngineKind,
-    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, NamedTypedValue,
-    ObjectIdentity, ObjectType, RowIdentity, RunEvent, RunState, SafetyProfile,
-    SessionConnectRequest, SessionPurpose, TlsPolicy, TypedBatch, TypedRow, TypedValue,
+    CancelDispatchOutcome, ColumnMeta, ConnectionEndpoint, ConnectionId, DriverDescriptor,
+    EndpointKind, EngineCatalogEntry, EngineCategory, EngineError, EngineKind, EphemeralCredential,
+    ErrorCategory, ExecutionPhase, KnownEffect, NamedTypedValue, ObjectIdentity, ObjectType,
+    ParsedConnectionUri, RowIdentity, RunEvent, RunState, SafetyProfile, SessionConnectRequest,
+    SessionPurpose, TlsPolicy, TypedBatch, TypedRow, TypedValue,
 };
 use tableray_runtime::{
     CancelReceipt, CloseOutcome, CoreEngineConfig, CoreEngineFacade, EngineInfo, RunHandle,
@@ -30,10 +32,89 @@ use tableray_runtime::{
 
 uniffi::setup_scaffolding!();
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum FfiEngineKind {
     MySql,
     Postgres,
+    MariaDb,
+    Sqlite,
+    DuckDb,
+    LibSql,
+    CockroachDb,
+    Redshift,
+    ClickHouse,
+    Mssql,
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiEndpointKind {
+    Tcp,
+    LocalFile,
+    CloudHttp,
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiEngineCategory {
+    Relational,
+    Embedded,
+    Analytical,
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum FfiConnectionEndpoint {
+    Tcp {
+        host: String,
+        port: u16,
+        username: String,
+        tls_policy: FfiTlsPolicy,
+        ssh_policy: FfiSshPolicy,
+        credential_ref: Option<String>,
+    },
+    LocalFile {
+        file_path: String,
+        open_read_only: bool,
+        create_if_missing: bool,
+        enable_foreign_keys: bool,
+        busy_timeout_ms: u32,
+    },
+    CloudHttp {
+        endpoint_url: String,
+        username: Option<String>,
+        tls_policy: FfiTlsPolicy,
+        credential_ref: Option<String>,
+        extra_params: HashMap<String, String>,
+    },
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiEngineCatalogEntry {
+    pub engine_kind: FfiEngineKind,
+    pub display_name: String,
+    pub short_label: String,
+    pub category: FfiEngineCategory,
+    pub supported_endpoints: Vec<FfiEndpointKind>,
+    pub default_endpoint: FfiEndpointKind,
+    pub default_port: Option<u16>,
+    pub uses_schema_namespace: bool,
+    pub default_schema_name: Option<String>,
+    pub requires_reconnect_on_database_switch: bool,
+    pub supports_timezone_policy: bool,
+    pub is_analytical_read_only_first: bool,
+    pub target_server_baseline: String,
+    pub capability_summary: String,
+    pub search_aliases: Vec<String>,
+    pub uri_schemes: Vec<String>,
+    pub is_compiled_enabled: bool,
+    pub unavailable_hint: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiParsedConnectionUri {
+    pub engine_kind: FfiEngineKind,
+    pub endpoint: FfiConnectionEndpoint,
+    pub suggested_name: String,
+    pub default_database: Option<String>,
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -97,14 +178,10 @@ pub struct FfiSessionConnectRequest {
     pub connection_id: String,
     pub config_revision: u64,
     pub engine_kind: FfiEngineKind,
-    pub host: String,
-    pub port: u16,
-    pub username: String,
+    pub endpoint: FfiConnectionEndpoint,
     pub password: String,
     pub database: Option<String>,
     pub schema: Option<String>,
-    pub tls_policy: FfiTlsPolicy,
-    pub ssh_policy: FfiSshPolicy,
     pub ssh_password: Option<String>,
     pub safety_profile: FfiSafetyProfile,
     pub purpose: FfiSessionPurpose,
@@ -452,6 +529,20 @@ impl CoreEngineHandle {
 
     pub fn close_stream(&self, run_id: u64) -> bool {
         self.facade.close_synthetic_stream(run_id)
+    }
+
+    pub fn list_engine_catalog(&self) -> Vec<FfiEngineCatalogEntry> {
+        self.facade
+            .list_engine_catalog()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    pub fn parse_connection_uri(&self, uri: String) -> Result<FfiParsedConnectionUri, FfiError> {
+        CoreEngineFacade::parse_connection_uri(&uri)
+            .map(Into::into)
+            .map_err(FfiError::from)
     }
 
     // --- M2 Connection Profiles, Layout, History & Verification API ---
@@ -1288,15 +1379,16 @@ pub fn assemble_engine(data_dir: String) -> Result<CoreEngineFacade, EngineError
 impl From<EngineKind> for FfiEngineKind {
     fn from(value: EngineKind) -> Self {
         match value {
-            EngineKind::MySql | EngineKind::MariaDb => Self::MySql,
-            EngineKind::Postgres
-            | EngineKind::CockroachDb
-            | EngineKind::Redshift
-            | EngineKind::Sqlite
-            | EngineKind::DuckDb
-            | EngineKind::LibSql
-            | EngineKind::ClickHouse
-            | EngineKind::Mssql => Self::Postgres,
+            EngineKind::MySql => Self::MySql,
+            EngineKind::Postgres => Self::Postgres,
+            EngineKind::MariaDb => Self::MariaDb,
+            EngineKind::Sqlite => Self::Sqlite,
+            EngineKind::DuckDb => Self::DuckDb,
+            EngineKind::LibSql => Self::LibSql,
+            EngineKind::CockroachDb => Self::CockroachDb,
+            EngineKind::Redshift => Self::Redshift,
+            EngineKind::ClickHouse => Self::ClickHouse,
+            EngineKind::Mssql => Self::Mssql,
         }
     }
 }
@@ -1306,6 +1398,167 @@ impl From<FfiEngineKind> for EngineKind {
         match value {
             FfiEngineKind::MySql => Self::MySql,
             FfiEngineKind::Postgres => Self::Postgres,
+            FfiEngineKind::MariaDb => Self::MariaDb,
+            FfiEngineKind::Sqlite => Self::Sqlite,
+            FfiEngineKind::DuckDb => Self::DuckDb,
+            FfiEngineKind::LibSql => Self::LibSql,
+            FfiEngineKind::CockroachDb => Self::CockroachDb,
+            FfiEngineKind::Redshift => Self::Redshift,
+            FfiEngineKind::ClickHouse => Self::ClickHouse,
+            FfiEngineKind::Mssql => Self::Mssql,
+        }
+    }
+}
+
+impl From<EndpointKind> for FfiEndpointKind {
+    fn from(value: EndpointKind) -> Self {
+        match value {
+            EndpointKind::Tcp => Self::Tcp,
+            EndpointKind::LocalFile => Self::LocalFile,
+            EndpointKind::CloudHttp => Self::CloudHttp,
+        }
+    }
+}
+
+impl From<EngineCategory> for FfiEngineCategory {
+    fn from(value: EngineCategory) -> Self {
+        match value {
+            EngineCategory::Relational => Self::Relational,
+            EngineCategory::Embedded => Self::Embedded,
+            EngineCategory::Analytical => Self::Analytical,
+        }
+    }
+}
+
+impl From<ConnectionEndpoint> for FfiConnectionEndpoint {
+    fn from(value: ConnectionEndpoint) -> Self {
+        match value {
+            ConnectionEndpoint::Tcp {
+                host,
+                port,
+                username,
+                tls_policy,
+                ssh_policy,
+                credential_ref,
+            } => Self::Tcp {
+                host,
+                port,
+                username,
+                tls_policy: tls_policy.into(),
+                ssh_policy: ssh_policy.into(),
+                credential_ref,
+            },
+            ConnectionEndpoint::LocalFile {
+                file_path,
+                open_read_only,
+                create_if_missing,
+                enable_foreign_keys,
+                busy_timeout_ms,
+            } => Self::LocalFile {
+                file_path,
+                open_read_only,
+                create_if_missing,
+                enable_foreign_keys,
+                busy_timeout_ms,
+            },
+            ConnectionEndpoint::CloudHttp {
+                endpoint_url,
+                username,
+                tls_policy,
+                credential_ref,
+                extra_params,
+            } => Self::CloudHttp {
+                endpoint_url,
+                username,
+                tls_policy: tls_policy.into(),
+                credential_ref,
+                extra_params: extra_params.into_iter().collect(),
+            },
+        }
+    }
+}
+
+impl From<FfiConnectionEndpoint> for ConnectionEndpoint {
+    fn from(value: FfiConnectionEndpoint) -> Self {
+        match value {
+            FfiConnectionEndpoint::Tcp {
+                host,
+                port,
+                username,
+                tls_policy,
+                ssh_policy,
+                credential_ref,
+            } => Self::Tcp {
+                host,
+                port,
+                username,
+                tls_policy: tls_policy.into(),
+                ssh_policy: ssh_policy.into(),
+                credential_ref,
+            },
+            FfiConnectionEndpoint::LocalFile {
+                file_path,
+                open_read_only,
+                create_if_missing,
+                enable_foreign_keys,
+                busy_timeout_ms,
+            } => Self::LocalFile {
+                file_path,
+                open_read_only,
+                create_if_missing,
+                enable_foreign_keys,
+                busy_timeout_ms,
+            },
+            FfiConnectionEndpoint::CloudHttp {
+                endpoint_url,
+                username,
+                tls_policy,
+                credential_ref,
+                extra_params,
+            } => Self::CloudHttp {
+                endpoint_url,
+                username,
+                tls_policy: tls_policy.into(),
+                credential_ref,
+                extra_params: extra_params.into_iter().collect::<BTreeMap<_, _>>(),
+            },
+        }
+    }
+}
+
+impl From<EngineCatalogEntry> for FfiEngineCatalogEntry {
+    fn from(v: EngineCatalogEntry) -> Self {
+        Self {
+            engine_kind: v.engine_kind.into(),
+            display_name: v.display_name,
+            short_label: v.short_label,
+            category: v.category.into(),
+            supported_endpoints: v.supported_endpoints.into_iter().map(Into::into).collect(),
+            default_endpoint: v.default_endpoint.into(),
+            default_port: v.default_port,
+            uses_schema_namespace: v.uses_schema_namespace,
+            default_schema_name: v.default_schema_name,
+            requires_reconnect_on_database_switch: v.requires_reconnect_on_database_switch,
+            supports_timezone_policy: v.supports_timezone_policy,
+            is_analytical_read_only_first: v.is_analytical_read_only_first,
+            target_server_baseline: v.target_server_baseline,
+            capability_summary: v.capability_summary,
+            search_aliases: v.search_aliases,
+            uri_schemes: v.uri_schemes,
+            is_compiled_enabled: v.is_compiled_enabled,
+            unavailable_hint: v.unavailable_hint,
+        }
+    }
+}
+
+impl From<ParsedConnectionUri> for FfiParsedConnectionUri {
+    fn from(v: ParsedConnectionUri) -> Self {
+        Self {
+            engine_kind: v.engine_kind.into(),
+            endpoint: v.endpoint.into(),
+            suggested_name: v.suggested_name,
+            default_database: v.default_database,
+            password: v.password.map(|p| p.expose_secret().to_owned()),
         }
     }
 }
@@ -1433,23 +1686,19 @@ impl From<FfiRowIdentity> for RowIdentity {
 
 impl From<FfiSessionConnectRequest> for SessionConnectRequest {
     fn from(v: FfiSessionConnectRequest) -> Self {
-        Self::tcp(
-            ConnectionId(v.connection_id),
-            v.config_revision,
-            v.engine_kind.into(),
-            v.host,
-            v.port,
-            v.username,
-            EphemeralCredential::new(v.password),
-            v.database,
-            v.schema,
-            v.tls_policy.into(),
-            v.ssh_policy.into(),
-            v.ssh_password.map(EphemeralCredential::new),
-            v.safety_profile.into(),
-            v.purpose.into(),
-            v.timezone_policy,
-        )
+        Self {
+            connection_id: ConnectionId(v.connection_id),
+            config_revision: v.config_revision,
+            engine_kind: v.engine_kind.into(),
+            endpoint: v.endpoint.into(),
+            credential: EphemeralCredential::new(v.password),
+            database: v.database,
+            schema: v.schema,
+            ssh_credential: v.ssh_password.map(EphemeralCredential::new),
+            safety_profile: v.safety_profile.into(),
+            purpose: v.purpose.into(),
+            timezone_policy: v.timezone_policy,
+        }
     }
 }
 

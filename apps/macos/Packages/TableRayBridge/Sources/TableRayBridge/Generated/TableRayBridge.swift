@@ -635,6 +635,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func listDatabases(sessionId: UInt64) async throws  -> [FfiDatabaseEntry]
     
+    func listEngineCatalog()  -> [FfiEngineCatalogEntry]
+    
     func listObjects(sessionId: UInt64, connectionId: String, configRevision: UInt64, database: String, schema: String?) async throws  -> [FfiObjectSummary]
     
     func listOpenVerifications() throws  -> [FfiVerificationItem]
@@ -673,6 +675,8 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     func nextEvents(runId: UInt64, lastSeq: UInt64) async throws  -> [FfiRunEvent]
     
     func openSession(req: FfiSessionConnectRequest) async throws  -> FfiSessionHandle
+    
+    func parseConnectionUri(uri: String) throws  -> FfiParsedConnectionUri
     
     func ping()  -> String
     
@@ -1196,6 +1200,13 @@ open func listDatabases(sessionId: UInt64)async throws  -> [FfiDatabaseEntry] {
         )
 }
     
+open func listEngineCatalog() -> [FfiEngineCatalogEntry] {
+    return try!  FfiConverterSequenceTypeFfiEngineCatalogEntry.lift(try! rustCall() {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_list_engine_catalog(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
 open func listObjects(sessionId: UInt64, connectionId: String, configRevision: UInt64, database: String, schema: String?)async throws  -> [FfiObjectSummary] {
     return
         try  await uniffiRustCallAsync(
@@ -1407,6 +1418,14 @@ open func openSession(req: FfiSessionConnectRequest)async throws  -> FfiSessionH
             liftFunc: FfiConverterTypeFfiSessionHandle.lift,
             errorHandler: FfiConverterTypeFfiError.lift
         )
+}
+    
+open func parseConnectionUri(uri: String)throws  -> FfiParsedConnectionUri {
+    return try  FfiConverterTypeFfiParsedConnectionUri.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_tableray_ffi_fn_method_coreenginehandle_parse_connection_uri(self.uniffiClonePointer(),
+        FfiConverterString.lower(uri),$0
+    )
+})
 }
     
 open func ping() -> String {
@@ -3076,34 +3095,28 @@ public struct FfiConnectionProfile {
     public let environmentTag: FfiEnvironmentTag
     public let safetyProfile: FfiSafetyProfile
     public let engineKind: FfiEngineKind
-    public let host: String
-    public let port: UInt16
-    public let username: String
+    public let endpoint: FfiConnectionEndpoint
+    public let endpointSummary: String
+    public let accountContext: String
     public let defaultDatabase: String?
     public let timezonePolicy: String?
-    public let tlsPolicy: FfiTlsPolicy
-    public let sshPolicy: FfiSshPolicy
-    public let credentialRef: String?
     public let configRevision: UInt64
     public let updatedAt: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connectionId: String, name: String, groupName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile, engineKind: FfiEngineKind, host: String, port: UInt16, username: String, defaultDatabase: String?, timezonePolicy: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, credentialRef: String?, configRevision: UInt64, updatedAt: String) {
+    public init(connectionId: String, name: String, groupName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile, engineKind: FfiEngineKind, endpoint: FfiConnectionEndpoint, endpointSummary: String, accountContext: String, defaultDatabase: String?, timezonePolicy: String?, configRevision: UInt64, updatedAt: String) {
         self.connectionId = connectionId
         self.name = name
         self.groupName = groupName
         self.environmentTag = environmentTag
         self.safetyProfile = safetyProfile
         self.engineKind = engineKind
-        self.host = host
-        self.port = port
-        self.username = username
+        self.endpoint = endpoint
+        self.endpointSummary = endpointSummary
+        self.accountContext = accountContext
         self.defaultDatabase = defaultDatabase
         self.timezonePolicy = timezonePolicy
-        self.tlsPolicy = tlsPolicy
-        self.sshPolicy = sshPolicy
-        self.credentialRef = credentialRef
         self.configRevision = configRevision
         self.updatedAt = updatedAt
     }
@@ -3131,28 +3144,19 @@ extension FfiConnectionProfile: Equatable, Hashable {
         if lhs.engineKind != rhs.engineKind {
             return false
         }
-        if lhs.host != rhs.host {
+        if lhs.endpoint != rhs.endpoint {
             return false
         }
-        if lhs.port != rhs.port {
+        if lhs.endpointSummary != rhs.endpointSummary {
             return false
         }
-        if lhs.username != rhs.username {
+        if lhs.accountContext != rhs.accountContext {
             return false
         }
         if lhs.defaultDatabase != rhs.defaultDatabase {
             return false
         }
         if lhs.timezonePolicy != rhs.timezonePolicy {
-            return false
-        }
-        if lhs.tlsPolicy != rhs.tlsPolicy {
-            return false
-        }
-        if lhs.sshPolicy != rhs.sshPolicy {
-            return false
-        }
-        if lhs.credentialRef != rhs.credentialRef {
             return false
         }
         if lhs.configRevision != rhs.configRevision {
@@ -3171,14 +3175,11 @@ extension FfiConnectionProfile: Equatable, Hashable {
         hasher.combine(environmentTag)
         hasher.combine(safetyProfile)
         hasher.combine(engineKind)
-        hasher.combine(host)
-        hasher.combine(port)
-        hasher.combine(username)
+        hasher.combine(endpoint)
+        hasher.combine(endpointSummary)
+        hasher.combine(accountContext)
         hasher.combine(defaultDatabase)
         hasher.combine(timezonePolicy)
-        hasher.combine(tlsPolicy)
-        hasher.combine(sshPolicy)
-        hasher.combine(credentialRef)
         hasher.combine(configRevision)
         hasher.combine(updatedAt)
     }
@@ -3198,14 +3199,11 @@ public struct FfiConverterTypeFfiConnectionProfile: FfiConverterRustBuffer {
                 environmentTag: FfiConverterTypeFfiEnvironmentTag.read(from: &buf), 
                 safetyProfile: FfiConverterTypeFfiSafetyProfile.read(from: &buf), 
                 engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
-                host: FfiConverterString.read(from: &buf), 
-                port: FfiConverterUInt16.read(from: &buf), 
-                username: FfiConverterString.read(from: &buf), 
+                endpoint: FfiConverterTypeFfiConnectionEndpoint.read(from: &buf), 
+                endpointSummary: FfiConverterString.read(from: &buf), 
+                accountContext: FfiConverterString.read(from: &buf), 
                 defaultDatabase: FfiConverterOptionString.read(from: &buf), 
                 timezonePolicy: FfiConverterOptionString.read(from: &buf), 
-                tlsPolicy: FfiConverterTypeFfiTlsPolicy.read(from: &buf), 
-                sshPolicy: FfiConverterTypeFfiSshPolicy.read(from: &buf), 
-                credentialRef: FfiConverterOptionString.read(from: &buf), 
                 configRevision: FfiConverterUInt64.read(from: &buf), 
                 updatedAt: FfiConverterString.read(from: &buf)
         )
@@ -3218,14 +3216,11 @@ public struct FfiConverterTypeFfiConnectionProfile: FfiConverterRustBuffer {
         FfiConverterTypeFfiEnvironmentTag.write(value.environmentTag, into: &buf)
         FfiConverterTypeFfiSafetyProfile.write(value.safetyProfile, into: &buf)
         FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
-        FfiConverterString.write(value.host, into: &buf)
-        FfiConverterUInt16.write(value.port, into: &buf)
-        FfiConverterString.write(value.username, into: &buf)
+        FfiConverterTypeFfiConnectionEndpoint.write(value.endpoint, into: &buf)
+        FfiConverterString.write(value.endpointSummary, into: &buf)
+        FfiConverterString.write(value.accountContext, into: &buf)
         FfiConverterOptionString.write(value.defaultDatabase, into: &buf)
         FfiConverterOptionString.write(value.timezonePolicy, into: &buf)
-        FfiConverterTypeFfiTlsPolicy.write(value.tlsPolicy, into: &buf)
-        FfiConverterTypeFfiSshPolicy.write(value.sshPolicy, into: &buf)
-        FfiConverterOptionString.write(value.credentialRef, into: &buf)
         FfiConverterUInt64.write(value.configRevision, into: &buf)
         FfiConverterString.write(value.updatedAt, into: &buf)
     }
@@ -4930,6 +4925,200 @@ public func FfiConverterTypeFfiEditDraftSubmission_lift(_ buf: RustBuffer) throw
 #endif
 public func FfiConverterTypeFfiEditDraftSubmission_lower(_ value: FfiEditDraftSubmission) -> RustBuffer {
     return FfiConverterTypeFfiEditDraftSubmission.lower(value)
+}
+
+
+public struct FfiEngineCatalogEntry {
+    public let engineKind: FfiEngineKind
+    public let displayName: String
+    public let shortLabel: String
+    public let category: FfiEngineCategory
+    public let supportedEndpoints: [FfiEndpointKind]
+    public let defaultEndpoint: FfiEndpointKind
+    public let defaultPort: UInt16?
+    public let usesSchemaNamespace: Bool
+    public let defaultSchemaName: String?
+    public let requiresReconnectOnDatabaseSwitch: Bool
+    public let supportsTimezonePolicy: Bool
+    public let isAnalyticalReadOnlyFirst: Bool
+    public let targetServerBaseline: String
+    public let capabilitySummary: String
+    public let searchAliases: [String]
+    public let uriSchemes: [String]
+    public let isCompiledEnabled: Bool
+    public let unavailableHint: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(engineKind: FfiEngineKind, displayName: String, shortLabel: String, category: FfiEngineCategory, supportedEndpoints: [FfiEndpointKind], defaultEndpoint: FfiEndpointKind, defaultPort: UInt16?, usesSchemaNamespace: Bool, defaultSchemaName: String?, requiresReconnectOnDatabaseSwitch: Bool, supportsTimezonePolicy: Bool, isAnalyticalReadOnlyFirst: Bool, targetServerBaseline: String, capabilitySummary: String, searchAliases: [String], uriSchemes: [String], isCompiledEnabled: Bool, unavailableHint: String?) {
+        self.engineKind = engineKind
+        self.displayName = displayName
+        self.shortLabel = shortLabel
+        self.category = category
+        self.supportedEndpoints = supportedEndpoints
+        self.defaultEndpoint = defaultEndpoint
+        self.defaultPort = defaultPort
+        self.usesSchemaNamespace = usesSchemaNamespace
+        self.defaultSchemaName = defaultSchemaName
+        self.requiresReconnectOnDatabaseSwitch = requiresReconnectOnDatabaseSwitch
+        self.supportsTimezonePolicy = supportsTimezonePolicy
+        self.isAnalyticalReadOnlyFirst = isAnalyticalReadOnlyFirst
+        self.targetServerBaseline = targetServerBaseline
+        self.capabilitySummary = capabilitySummary
+        self.searchAliases = searchAliases
+        self.uriSchemes = uriSchemes
+        self.isCompiledEnabled = isCompiledEnabled
+        self.unavailableHint = unavailableHint
+    }
+}
+
+
+
+extension FfiEngineCatalogEntry: Equatable, Hashable {
+    public static func ==(lhs: FfiEngineCatalogEntry, rhs: FfiEngineCatalogEntry) -> Bool {
+        if lhs.engineKind != rhs.engineKind {
+            return false
+        }
+        if lhs.displayName != rhs.displayName {
+            return false
+        }
+        if lhs.shortLabel != rhs.shortLabel {
+            return false
+        }
+        if lhs.category != rhs.category {
+            return false
+        }
+        if lhs.supportedEndpoints != rhs.supportedEndpoints {
+            return false
+        }
+        if lhs.defaultEndpoint != rhs.defaultEndpoint {
+            return false
+        }
+        if lhs.defaultPort != rhs.defaultPort {
+            return false
+        }
+        if lhs.usesSchemaNamespace != rhs.usesSchemaNamespace {
+            return false
+        }
+        if lhs.defaultSchemaName != rhs.defaultSchemaName {
+            return false
+        }
+        if lhs.requiresReconnectOnDatabaseSwitch != rhs.requiresReconnectOnDatabaseSwitch {
+            return false
+        }
+        if lhs.supportsTimezonePolicy != rhs.supportsTimezonePolicy {
+            return false
+        }
+        if lhs.isAnalyticalReadOnlyFirst != rhs.isAnalyticalReadOnlyFirst {
+            return false
+        }
+        if lhs.targetServerBaseline != rhs.targetServerBaseline {
+            return false
+        }
+        if lhs.capabilitySummary != rhs.capabilitySummary {
+            return false
+        }
+        if lhs.searchAliases != rhs.searchAliases {
+            return false
+        }
+        if lhs.uriSchemes != rhs.uriSchemes {
+            return false
+        }
+        if lhs.isCompiledEnabled != rhs.isCompiledEnabled {
+            return false
+        }
+        if lhs.unavailableHint != rhs.unavailableHint {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(engineKind)
+        hasher.combine(displayName)
+        hasher.combine(shortLabel)
+        hasher.combine(category)
+        hasher.combine(supportedEndpoints)
+        hasher.combine(defaultEndpoint)
+        hasher.combine(defaultPort)
+        hasher.combine(usesSchemaNamespace)
+        hasher.combine(defaultSchemaName)
+        hasher.combine(requiresReconnectOnDatabaseSwitch)
+        hasher.combine(supportsTimezonePolicy)
+        hasher.combine(isAnalyticalReadOnlyFirst)
+        hasher.combine(targetServerBaseline)
+        hasher.combine(capabilitySummary)
+        hasher.combine(searchAliases)
+        hasher.combine(uriSchemes)
+        hasher.combine(isCompiledEnabled)
+        hasher.combine(unavailableHint)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiEngineCatalogEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiEngineCatalogEntry {
+        return
+            try FfiEngineCatalogEntry(
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
+                displayName: FfiConverterString.read(from: &buf), 
+                shortLabel: FfiConverterString.read(from: &buf), 
+                category: FfiConverterTypeFfiEngineCategory.read(from: &buf), 
+                supportedEndpoints: FfiConverterSequenceTypeFfiEndpointKind.read(from: &buf), 
+                defaultEndpoint: FfiConverterTypeFfiEndpointKind.read(from: &buf), 
+                defaultPort: FfiConverterOptionUInt16.read(from: &buf), 
+                usesSchemaNamespace: FfiConverterBool.read(from: &buf), 
+                defaultSchemaName: FfiConverterOptionString.read(from: &buf), 
+                requiresReconnectOnDatabaseSwitch: FfiConverterBool.read(from: &buf), 
+                supportsTimezonePolicy: FfiConverterBool.read(from: &buf), 
+                isAnalyticalReadOnlyFirst: FfiConverterBool.read(from: &buf), 
+                targetServerBaseline: FfiConverterString.read(from: &buf), 
+                capabilitySummary: FfiConverterString.read(from: &buf), 
+                searchAliases: FfiConverterSequenceString.read(from: &buf), 
+                uriSchemes: FfiConverterSequenceString.read(from: &buf), 
+                isCompiledEnabled: FfiConverterBool.read(from: &buf), 
+                unavailableHint: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiEngineCatalogEntry, into buf: inout [UInt8]) {
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
+        FfiConverterString.write(value.displayName, into: &buf)
+        FfiConverterString.write(value.shortLabel, into: &buf)
+        FfiConverterTypeFfiEngineCategory.write(value.category, into: &buf)
+        FfiConverterSequenceTypeFfiEndpointKind.write(value.supportedEndpoints, into: &buf)
+        FfiConverterTypeFfiEndpointKind.write(value.defaultEndpoint, into: &buf)
+        FfiConverterOptionUInt16.write(value.defaultPort, into: &buf)
+        FfiConverterBool.write(value.usesSchemaNamespace, into: &buf)
+        FfiConverterOptionString.write(value.defaultSchemaName, into: &buf)
+        FfiConverterBool.write(value.requiresReconnectOnDatabaseSwitch, into: &buf)
+        FfiConverterBool.write(value.supportsTimezonePolicy, into: &buf)
+        FfiConverterBool.write(value.isAnalyticalReadOnlyFirst, into: &buf)
+        FfiConverterString.write(value.targetServerBaseline, into: &buf)
+        FfiConverterString.write(value.capabilitySummary, into: &buf)
+        FfiConverterSequenceString.write(value.searchAliases, into: &buf)
+        FfiConverterSequenceString.write(value.uriSchemes, into: &buf)
+        FfiConverterBool.write(value.isCompiledEnabled, into: &buf)
+        FfiConverterOptionString.write(value.unavailableHint, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiEngineCatalogEntry_lift(_ buf: RustBuffer) throws -> FfiEngineCatalogEntry {
+    return try FfiConverterTypeFfiEngineCatalogEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiEngineCatalogEntry_lower(_ value: FfiEngineCatalogEntry) -> RustBuffer {
+    return FfiConverterTypeFfiEngineCatalogEntry.lower(value)
 }
 
 
@@ -7127,6 +7316,96 @@ public func FfiConverterTypeFfiObjectSummary_lower(_ value: FfiObjectSummary) ->
 }
 
 
+public struct FfiParsedConnectionUri {
+    public let engineKind: FfiEngineKind
+    public let endpoint: FfiConnectionEndpoint
+    public let suggestedName: String
+    public let defaultDatabase: String?
+    public let password: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(engineKind: FfiEngineKind, endpoint: FfiConnectionEndpoint, suggestedName: String, defaultDatabase: String?, password: String?) {
+        self.engineKind = engineKind
+        self.endpoint = endpoint
+        self.suggestedName = suggestedName
+        self.defaultDatabase = defaultDatabase
+        self.password = password
+    }
+}
+
+
+
+extension FfiParsedConnectionUri: Equatable, Hashable {
+    public static func ==(lhs: FfiParsedConnectionUri, rhs: FfiParsedConnectionUri) -> Bool {
+        if lhs.engineKind != rhs.engineKind {
+            return false
+        }
+        if lhs.endpoint != rhs.endpoint {
+            return false
+        }
+        if lhs.suggestedName != rhs.suggestedName {
+            return false
+        }
+        if lhs.defaultDatabase != rhs.defaultDatabase {
+            return false
+        }
+        if lhs.password != rhs.password {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(engineKind)
+        hasher.combine(endpoint)
+        hasher.combine(suggestedName)
+        hasher.combine(defaultDatabase)
+        hasher.combine(password)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiParsedConnectionUri: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiParsedConnectionUri {
+        return
+            try FfiParsedConnectionUri(
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
+                endpoint: FfiConverterTypeFfiConnectionEndpoint.read(from: &buf), 
+                suggestedName: FfiConverterString.read(from: &buf), 
+                defaultDatabase: FfiConverterOptionString.read(from: &buf), 
+                password: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiParsedConnectionUri, into buf: inout [UInt8]) {
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
+        FfiConverterTypeFfiConnectionEndpoint.write(value.endpoint, into: &buf)
+        FfiConverterString.write(value.suggestedName, into: &buf)
+        FfiConverterOptionString.write(value.defaultDatabase, into: &buf)
+        FfiConverterOptionString.write(value.password, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiParsedConnectionUri_lift(_ buf: RustBuffer) throws -> FfiParsedConnectionUri {
+    return try FfiConverterTypeFfiParsedConnectionUri.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiParsedConnectionUri_lower(_ value: FfiParsedConnectionUri) -> RustBuffer {
+    return FfiConverterTypeFfiParsedConnectionUri.lower(value)
+}
+
+
 public struct FfiPrecheckItem {
     public let id: String
     public let title: String
@@ -7232,32 +7511,22 @@ public struct FfiProfileDraft {
     public let environmentTag: FfiEnvironmentTag
     public let safetyProfile: FfiSafetyProfile
     public let engineKind: FfiEngineKind
-    public let host: String
-    public let port: UInt16
-    public let username: String
+    public let endpoint: FfiConnectionEndpoint
     public let defaultDatabase: String?
     public let timezonePolicy: String?
-    public let tlsPolicy: FfiTlsPolicy
-    public let sshPolicy: FfiSshPolicy
-    public let credentialRef: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connectionId: String?, name: String, groupName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile, engineKind: FfiEngineKind, host: String, port: UInt16, username: String, defaultDatabase: String?, timezonePolicy: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, credentialRef: String?) {
+    public init(connectionId: String?, name: String, groupName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile, engineKind: FfiEngineKind, endpoint: FfiConnectionEndpoint, defaultDatabase: String?, timezonePolicy: String?) {
         self.connectionId = connectionId
         self.name = name
         self.groupName = groupName
         self.environmentTag = environmentTag
         self.safetyProfile = safetyProfile
         self.engineKind = engineKind
-        self.host = host
-        self.port = port
-        self.username = username
+        self.endpoint = endpoint
         self.defaultDatabase = defaultDatabase
         self.timezonePolicy = timezonePolicy
-        self.tlsPolicy = tlsPolicy
-        self.sshPolicy = sshPolicy
-        self.credentialRef = credentialRef
     }
 }
 
@@ -7283,28 +7552,13 @@ extension FfiProfileDraft: Equatable, Hashable {
         if lhs.engineKind != rhs.engineKind {
             return false
         }
-        if lhs.host != rhs.host {
-            return false
-        }
-        if lhs.port != rhs.port {
-            return false
-        }
-        if lhs.username != rhs.username {
+        if lhs.endpoint != rhs.endpoint {
             return false
         }
         if lhs.defaultDatabase != rhs.defaultDatabase {
             return false
         }
         if lhs.timezonePolicy != rhs.timezonePolicy {
-            return false
-        }
-        if lhs.tlsPolicy != rhs.tlsPolicy {
-            return false
-        }
-        if lhs.sshPolicy != rhs.sshPolicy {
-            return false
-        }
-        if lhs.credentialRef != rhs.credentialRef {
             return false
         }
         return true
@@ -7317,14 +7571,9 @@ extension FfiProfileDraft: Equatable, Hashable {
         hasher.combine(environmentTag)
         hasher.combine(safetyProfile)
         hasher.combine(engineKind)
-        hasher.combine(host)
-        hasher.combine(port)
-        hasher.combine(username)
+        hasher.combine(endpoint)
         hasher.combine(defaultDatabase)
         hasher.combine(timezonePolicy)
-        hasher.combine(tlsPolicy)
-        hasher.combine(sshPolicy)
-        hasher.combine(credentialRef)
     }
 }
 
@@ -7342,14 +7591,9 @@ public struct FfiConverterTypeFfiProfileDraft: FfiConverterRustBuffer {
                 environmentTag: FfiConverterTypeFfiEnvironmentTag.read(from: &buf), 
                 safetyProfile: FfiConverterTypeFfiSafetyProfile.read(from: &buf), 
                 engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
-                host: FfiConverterString.read(from: &buf), 
-                port: FfiConverterUInt16.read(from: &buf), 
-                username: FfiConverterString.read(from: &buf), 
+                endpoint: FfiConverterTypeFfiConnectionEndpoint.read(from: &buf), 
                 defaultDatabase: FfiConverterOptionString.read(from: &buf), 
-                timezonePolicy: FfiConverterOptionString.read(from: &buf), 
-                tlsPolicy: FfiConverterTypeFfiTlsPolicy.read(from: &buf), 
-                sshPolicy: FfiConverterTypeFfiSshPolicy.read(from: &buf), 
-                credentialRef: FfiConverterOptionString.read(from: &buf)
+                timezonePolicy: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -7360,14 +7604,9 @@ public struct FfiConverterTypeFfiProfileDraft: FfiConverterRustBuffer {
         FfiConverterTypeFfiEnvironmentTag.write(value.environmentTag, into: &buf)
         FfiConverterTypeFfiSafetyProfile.write(value.safetyProfile, into: &buf)
         FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
-        FfiConverterString.write(value.host, into: &buf)
-        FfiConverterUInt16.write(value.port, into: &buf)
-        FfiConverterString.write(value.username, into: &buf)
+        FfiConverterTypeFfiConnectionEndpoint.write(value.endpoint, into: &buf)
         FfiConverterOptionString.write(value.defaultDatabase, into: &buf)
         FfiConverterOptionString.write(value.timezonePolicy, into: &buf)
-        FfiConverterTypeFfiTlsPolicy.write(value.tlsPolicy, into: &buf)
-        FfiConverterTypeFfiSshPolicy.write(value.sshPolicy, into: &buf)
-        FfiConverterOptionString.write(value.credentialRef, into: &buf)
     }
 }
 
@@ -10155,14 +10394,10 @@ public struct FfiSessionConnectRequest {
     public let connectionId: String
     public let configRevision: UInt64
     public let engineKind: FfiEngineKind
-    public let host: String
-    public let port: UInt16
-    public let username: String
+    public let endpoint: FfiConnectionEndpoint
     public let password: String
     public let database: String?
     public let schema: String?
-    public let tlsPolicy: FfiTlsPolicy
-    public let sshPolicy: FfiSshPolicy
     public let sshPassword: String?
     public let safetyProfile: FfiSafetyProfile
     public let purpose: FfiSessionPurpose
@@ -10170,18 +10405,14 @@ public struct FfiSessionConnectRequest {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connectionId: String, configRevision: UInt64, engineKind: FfiEngineKind, host: String, port: UInt16, username: String, password: String, database: String?, schema: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, sshPassword: String?, safetyProfile: FfiSafetyProfile, purpose: FfiSessionPurpose, timezonePolicy: String?) {
+    public init(connectionId: String, configRevision: UInt64, engineKind: FfiEngineKind, endpoint: FfiConnectionEndpoint, password: String, database: String?, schema: String?, sshPassword: String?, safetyProfile: FfiSafetyProfile, purpose: FfiSessionPurpose, timezonePolicy: String?) {
         self.connectionId = connectionId
         self.configRevision = configRevision
         self.engineKind = engineKind
-        self.host = host
-        self.port = port
-        self.username = username
+        self.endpoint = endpoint
         self.password = password
         self.database = database
         self.schema = schema
-        self.tlsPolicy = tlsPolicy
-        self.sshPolicy = sshPolicy
         self.sshPassword = sshPassword
         self.safetyProfile = safetyProfile
         self.purpose = purpose
@@ -10202,13 +10433,7 @@ extension FfiSessionConnectRequest: Equatable, Hashable {
         if lhs.engineKind != rhs.engineKind {
             return false
         }
-        if lhs.host != rhs.host {
-            return false
-        }
-        if lhs.port != rhs.port {
-            return false
-        }
-        if lhs.username != rhs.username {
+        if lhs.endpoint != rhs.endpoint {
             return false
         }
         if lhs.password != rhs.password {
@@ -10218,12 +10443,6 @@ extension FfiSessionConnectRequest: Equatable, Hashable {
             return false
         }
         if lhs.schema != rhs.schema {
-            return false
-        }
-        if lhs.tlsPolicy != rhs.tlsPolicy {
-            return false
-        }
-        if lhs.sshPolicy != rhs.sshPolicy {
             return false
         }
         if lhs.sshPassword != rhs.sshPassword {
@@ -10245,14 +10464,10 @@ extension FfiSessionConnectRequest: Equatable, Hashable {
         hasher.combine(connectionId)
         hasher.combine(configRevision)
         hasher.combine(engineKind)
-        hasher.combine(host)
-        hasher.combine(port)
-        hasher.combine(username)
+        hasher.combine(endpoint)
         hasher.combine(password)
         hasher.combine(database)
         hasher.combine(schema)
-        hasher.combine(tlsPolicy)
-        hasher.combine(sshPolicy)
         hasher.combine(sshPassword)
         hasher.combine(safetyProfile)
         hasher.combine(purpose)
@@ -10271,14 +10486,10 @@ public struct FfiConverterTypeFfiSessionConnectRequest: FfiConverterRustBuffer {
                 connectionId: FfiConverterString.read(from: &buf), 
                 configRevision: FfiConverterUInt64.read(from: &buf), 
                 engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
-                host: FfiConverterString.read(from: &buf), 
-                port: FfiConverterUInt16.read(from: &buf), 
-                username: FfiConverterString.read(from: &buf), 
+                endpoint: FfiConverterTypeFfiConnectionEndpoint.read(from: &buf), 
                 password: FfiConverterString.read(from: &buf), 
                 database: FfiConverterOptionString.read(from: &buf), 
                 schema: FfiConverterOptionString.read(from: &buf), 
-                tlsPolicy: FfiConverterTypeFfiTlsPolicy.read(from: &buf), 
-                sshPolicy: FfiConverterTypeFfiSshPolicy.read(from: &buf), 
                 sshPassword: FfiConverterOptionString.read(from: &buf), 
                 safetyProfile: FfiConverterTypeFfiSafetyProfile.read(from: &buf), 
                 purpose: FfiConverterTypeFfiSessionPurpose.read(from: &buf), 
@@ -10290,14 +10501,10 @@ public struct FfiConverterTypeFfiSessionConnectRequest: FfiConverterRustBuffer {
         FfiConverterString.write(value.connectionId, into: &buf)
         FfiConverterUInt64.write(value.configRevision, into: &buf)
         FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
-        FfiConverterString.write(value.host, into: &buf)
-        FfiConverterUInt16.write(value.port, into: &buf)
-        FfiConverterString.write(value.username, into: &buf)
+        FfiConverterTypeFfiConnectionEndpoint.write(value.endpoint, into: &buf)
         FfiConverterString.write(value.password, into: &buf)
         FfiConverterOptionString.write(value.database, into: &buf)
         FfiConverterOptionString.write(value.schema, into: &buf)
-        FfiConverterTypeFfiTlsPolicy.write(value.tlsPolicy, into: &buf)
-        FfiConverterTypeFfiSshPolicy.write(value.sshPolicy, into: &buf)
         FfiConverterOptionString.write(value.sshPassword, into: &buf)
         FfiConverterTypeFfiSafetyProfile.write(value.safetyProfile, into: &buf)
         FfiConverterTypeFfiSessionPurpose.write(value.purpose, into: &buf)
@@ -13221,6 +13428,99 @@ extension FfiConflictKind: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum FfiConnectionEndpoint {
+    
+    case tcp(host: String, port: UInt16, username: String, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, credentialRef: String?
+    )
+    case localFile(filePath: String, openReadOnly: Bool, createIfMissing: Bool, enableForeignKeys: Bool, busyTimeoutMs: UInt32
+    )
+    case cloudHttp(endpointUrl: String, username: String?, tlsPolicy: FfiTlsPolicy, credentialRef: String?, extraParams: [String: String]
+    )
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiConnectionEndpoint: FfiConverterRustBuffer {
+    typealias SwiftType = FfiConnectionEndpoint
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiConnectionEndpoint {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .tcp(host: try FfiConverterString.read(from: &buf), port: try FfiConverterUInt16.read(from: &buf), username: try FfiConverterString.read(from: &buf), tlsPolicy: try FfiConverterTypeFfiTlsPolicy.read(from: &buf), sshPolicy: try FfiConverterTypeFfiSshPolicy.read(from: &buf), credentialRef: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 2: return .localFile(filePath: try FfiConverterString.read(from: &buf), openReadOnly: try FfiConverterBool.read(from: &buf), createIfMissing: try FfiConverterBool.read(from: &buf), enableForeignKeys: try FfiConverterBool.read(from: &buf), busyTimeoutMs: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 3: return .cloudHttp(endpointUrl: try FfiConverterString.read(from: &buf), username: try FfiConverterOptionString.read(from: &buf), tlsPolicy: try FfiConverterTypeFfiTlsPolicy.read(from: &buf), credentialRef: try FfiConverterOptionString.read(from: &buf), extraParams: try FfiConverterDictionaryStringString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiConnectionEndpoint, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .tcp(host,port,username,tlsPolicy,sshPolicy,credentialRef):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(host, into: &buf)
+            FfiConverterUInt16.write(port, into: &buf)
+            FfiConverterString.write(username, into: &buf)
+            FfiConverterTypeFfiTlsPolicy.write(tlsPolicy, into: &buf)
+            FfiConverterTypeFfiSshPolicy.write(sshPolicy, into: &buf)
+            FfiConverterOptionString.write(credentialRef, into: &buf)
+            
+        
+        case let .localFile(filePath,openReadOnly,createIfMissing,enableForeignKeys,busyTimeoutMs):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(filePath, into: &buf)
+            FfiConverterBool.write(openReadOnly, into: &buf)
+            FfiConverterBool.write(createIfMissing, into: &buf)
+            FfiConverterBool.write(enableForeignKeys, into: &buf)
+            FfiConverterUInt32.write(busyTimeoutMs, into: &buf)
+            
+        
+        case let .cloudHttp(endpointUrl,username,tlsPolicy,credentialRef,extraParams):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(endpointUrl, into: &buf)
+            FfiConverterOptionString.write(username, into: &buf)
+            FfiConverterTypeFfiTlsPolicy.write(tlsPolicy, into: &buf)
+            FfiConverterOptionString.write(credentialRef, into: &buf)
+            FfiConverterDictionaryStringString.write(extraParams, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiConnectionEndpoint_lift(_ buf: RustBuffer) throws -> FfiConnectionEndpoint {
+    return try FfiConverterTypeFfiConnectionEndpoint.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiConnectionEndpoint_lower(_ value: FfiConnectionEndpoint) -> RustBuffer {
+    return FfiConverterTypeFfiConnectionEndpoint.lower(value)
+}
+
+
+
+extension FfiConnectionEndpoint: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum FfiConnectionTestFailureKind {
     
     case network
@@ -14255,10 +14555,160 @@ extension FfiDiffSignificance: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum FfiEndpointKind {
+    
+    case tcp
+    case localFile
+    case cloudHttp
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiEndpointKind: FfiConverterRustBuffer {
+    typealias SwiftType = FfiEndpointKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiEndpointKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .tcp
+        
+        case 2: return .localFile
+        
+        case 3: return .cloudHttp
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiEndpointKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .tcp:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .localFile:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .cloudHttp:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiEndpointKind_lift(_ buf: RustBuffer) throws -> FfiEndpointKind {
+    return try FfiConverterTypeFfiEndpointKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiEndpointKind_lower(_ value: FfiEndpointKind) -> RustBuffer {
+    return FfiConverterTypeFfiEndpointKind.lower(value)
+}
+
+
+
+extension FfiEndpointKind: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiEngineCategory {
+    
+    case relational
+    case embedded
+    case analytical
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiEngineCategory: FfiConverterRustBuffer {
+    typealias SwiftType = FfiEngineCategory
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiEngineCategory {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .relational
+        
+        case 2: return .embedded
+        
+        case 3: return .analytical
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiEngineCategory, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .relational:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .embedded:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .analytical:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiEngineCategory_lift(_ buf: RustBuffer) throws -> FfiEngineCategory {
+    return try FfiConverterTypeFfiEngineCategory.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiEngineCategory_lower(_ value: FfiEngineCategory) -> RustBuffer {
+    return FfiConverterTypeFfiEngineCategory.lower(value)
+}
+
+
+
+extension FfiEngineCategory: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum FfiEngineKind {
     
     case mySql
     case postgres
+    case mariaDb
+    case sqlite
+    case duckDb
+    case libSql
+    case cockroachDb
+    case redshift
+    case clickHouse
+    case mssql
 }
 
 
@@ -14276,6 +14726,22 @@ public struct FfiConverterTypeFfiEngineKind: FfiConverterRustBuffer {
         
         case 2: return .postgres
         
+        case 3: return .mariaDb
+        
+        case 4: return .sqlite
+        
+        case 5: return .duckDb
+        
+        case 6: return .libSql
+        
+        case 7: return .cockroachDb
+        
+        case 8: return .redshift
+        
+        case 9: return .clickHouse
+        
+        case 10: return .mssql
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -14290,6 +14756,38 @@ public struct FfiConverterTypeFfiEngineKind: FfiConverterRustBuffer {
         
         case .postgres:
             writeInt(&buf, Int32(2))
+        
+        
+        case .mariaDb:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .sqlite:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .duckDb:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .libSql:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .cockroachDb:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .redshift:
+            writeInt(&buf, Int32(8))
+        
+        
+        case .clickHouse:
+            writeInt(&buf, Int32(9))
+        
+        
+        case .mssql:
+            writeInt(&buf, Int32(10))
         
         }
     }
@@ -18039,6 +18537,30 @@ extension FfiVerificationStatus: Equatable, Hashable {}
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
+    typealias SwiftType = UInt16?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt16.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt16.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
     typealias SwiftType = UInt32?
 
@@ -18862,6 +19384,31 @@ fileprivate struct FfiConverterSequenceTypeFfiDriverDescriptor: FfiConverterRust
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFfiDriverDescriptor.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFfiEngineCatalogEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiEngineCatalogEntry]
+
+    public static func write(_ value: [FfiEngineCatalogEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiEngineCatalogEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiEngineCatalogEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiEngineCatalogEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiEngineCatalogEntry.read(from: &buf))
         }
         return seq
     }
@@ -19795,6 +20342,31 @@ fileprivate struct FfiConverterSequenceTypeFfiVerificationRowProbeDetail: FfiCon
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeFfiEndpointKind: FfiConverterRustBuffer {
+    typealias SwiftType = [FfiEndpointKind]
+
+    public static func write(_ value: [FfiEndpointKind], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFfiEndpointKind.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FfiEndpointKind] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FfiEndpointKind]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFfiEndpointKind.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeFfiRowPlanStep: FfiConverterRustBuffer {
     typealias SwiftType = [FfiRowPlanStep]
 
@@ -19864,6 +20436,32 @@ fileprivate struct FfiConverterSequenceSequenceTypeFfiTypedValue: FfiConverterRu
             seq.append(try FfiConverterSequenceTypeFfiTypedValue.read(from: &buf))
         }
         return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
+    public static func write(_ value: [String: String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterString.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: String] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: String]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
     }
 }
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
@@ -20024,6 +20622,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_databases() != 7450) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_engine_catalog() != 36140) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_objects() != 10763) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -20076,6 +20677,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_open_session() != 13358) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_parse_connection_uri() != 47608) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_ping() != 5990) {

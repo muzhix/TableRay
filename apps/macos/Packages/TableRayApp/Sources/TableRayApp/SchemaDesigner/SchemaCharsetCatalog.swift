@@ -106,12 +106,14 @@ public enum SchemaCharsetCatalog {
             .map(String.init)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch dialect {
-        case .mysql:
+        case .mysql, .mariadb:
             let base = normalized.split(separator: " ").first.map(String.init) ?? ""
             return ["char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set"].contains(base)
-        case .postgres:
+        case .postgres, .cockroachdb, .redshift:
             return ["text", "varchar", "character varying", "character", "char", "bpchar", "citext"]
                 .contains(normalized)
+        case .sqlite, .duckdb, .libsql, .clickhouse, .mssql:
+            return ["text", "varchar", "nvarchar", "char", "nchar"].contains(normalized)
         }
     }
 
