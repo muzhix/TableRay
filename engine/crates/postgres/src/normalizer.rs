@@ -54,6 +54,13 @@ impl DialectNormalizer for PostgresNormalizer {
                 row_format: row_format.clone(),
                 is_partitioned: *is_partitioned,
             },
+            DialectTableMeta::Generic {
+                storage_engine,
+                summary,
+            } => NormalizedTableMeta::Generic {
+                storage_engine: storage_engine.clone(),
+                summary: summary.clone(),
+            },
         };
 
         let mut uncovered = snapshot.uncovered_items.clone();
@@ -127,6 +134,18 @@ impl DialectNormalizer for PostgresNormalizer {
                     },
                     generation_expression.is_some() || generation_kind.is_some(),
                 ),
+                DialectColumnMeta::Generic {
+                    extra,
+                    generation_expression,
+                    generation_kind,
+                } => (
+                    NormalizedColumnMeta::Generic {
+                        extra: extra.clone(),
+                        generation_expression: generation_expression.clone(),
+                        generation_kind: generation_kind.clone(),
+                    },
+                    generation_expression.is_some() || generation_kind.is_some(),
+                ),
             };
 
             columns.push(NormalizedColumnSpec {
@@ -175,7 +194,9 @@ impl DialectNormalizer for PostgresNormalizer {
                         .map(|p| strip_pg_schema_prefix(p.trim(), schema_name)),
                     tablespace.clone(),
                 ),
-                DialectIndexMeta::MySql { .. } => (true, None, None),
+                DialectIndexMeta::MySql { .. } | DialectIndexMeta::Generic { .. } => {
+                    (true, None, None)
+                }
             };
 
             let (is_supported, unsupported_reason) = if idx.kind == IndexKind::Primary {

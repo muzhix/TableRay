@@ -56,6 +56,8 @@ enum EngineSchemaBridgeMapper {
                 hasRls: hasRls,
                 isPartitioned: isPartitioned
             )
+        case let .generic(storageEngine, summary):
+            .generic(storageEngine: storageEngine, summary: summary)
         }
     }
 
@@ -84,6 +86,12 @@ enum EngineSchemaBridgeMapper {
                 generationExpression: genExpr,
                 storage: storage
             )
+        case let .generic(extra, genExpr, genKind):
+            .generic(
+                extra: extra,
+                generationExpression: genExpr,
+                generationKind: genKind
+            )
         }
         return AppColumnSchemaSpec(
             ordinal: col.ordinal,
@@ -110,6 +118,8 @@ enum EngineSchemaBridgeMapper {
             .mysql(isVisible: isVisible)
         case let .postgres(isValid, partialPredicate, tablespace):
             .postgres(isValid: isValid, partialPredicate: partialPredicate, tablespace: tablespace)
+        case let .generic(isUnique, partialPredicate):
+            .generic(isUnique: isUnique, partialPredicate: partialPredicate)
         }
         return AppIndexSchemaSpec(
             name: idx.name,

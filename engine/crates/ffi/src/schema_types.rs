@@ -26,6 +26,10 @@ pub enum FfiDialectTableMeta {
         has_rls: bool,
         is_partitioned: bool,
     },
+    Generic {
+        storage_engine: Option<String>,
+        summary: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -52,6 +56,11 @@ pub enum FfiDialectColumnMeta {
         identity: Option<String>,
         generation_expression: Option<String>,
         storage: Option<String>,
+    },
+    Generic {
+        extra: Option<String>,
+        generation_expression: Option<String>,
+        generation_kind: Option<String>,
     },
 }
 
@@ -101,6 +110,10 @@ pub enum FfiDialectIndexMeta {
         is_valid: bool,
         partial_predicate: Option<String>,
         tablespace: Option<String>,
+    },
+    Generic {
+        is_unique: bool,
+        partial_predicate: Option<String>,
     },
 }
 
@@ -359,6 +372,13 @@ impl From<DialectTableMeta> for FfiDialectTableMeta {
                 has_rls,
                 is_partitioned,
             },
+            DialectTableMeta::Generic {
+                storage_engine,
+                summary,
+            } => Self::Generic {
+                storage_engine,
+                summary,
+            },
         }
     }
 }
@@ -415,6 +435,15 @@ impl From<DialectColumnMeta> for FfiDialectColumnMeta {
                 identity,
                 generation_expression,
                 storage,
+            },
+            DialectColumnMeta::Generic {
+                extra,
+                generation_expression,
+                generation_kind,
+            } => Self::Generic {
+                extra,
+                generation_expression,
+                generation_kind,
             },
         }
     }
@@ -502,6 +531,13 @@ impl From<DialectIndexMeta> for FfiDialectIndexMeta {
                 is_valid,
                 partial_predicate,
                 tablespace,
+            },
+            DialectIndexMeta::Generic {
+                is_unique,
+                partial_predicate,
+            } => Self::Generic {
+                is_unique,
+                partial_predicate,
             },
         }
     }

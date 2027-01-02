@@ -14119,6 +14119,8 @@ public enum FfiDialectColumnMeta {
     )
     case postgres(collation: String?, identity: String?, generationExpression: String?, storage: String?
     )
+    case generic(extra: String?, generationExpression: String?, generationKind: String?
+    )
 }
 
 
@@ -14136,6 +14138,9 @@ public struct FfiConverterTypeFfiDialectColumnMeta: FfiConverterRustBuffer {
         )
         
         case 2: return .postgres(collation: try FfiConverterOptionString.read(from: &buf), identity: try FfiConverterOptionString.read(from: &buf), generationExpression: try FfiConverterOptionString.read(from: &buf), storage: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 3: return .generic(extra: try FfiConverterOptionString.read(from: &buf), generationExpression: try FfiConverterOptionString.read(from: &buf), generationKind: try FfiConverterOptionString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -14163,6 +14168,13 @@ public struct FfiConverterTypeFfiDialectColumnMeta: FfiConverterRustBuffer {
             FfiConverterOptionString.write(identity, into: &buf)
             FfiConverterOptionString.write(generationExpression, into: &buf)
             FfiConverterOptionString.write(storage, into: &buf)
+            
+        
+        case let .generic(extra,generationExpression,generationKind):
+            writeInt(&buf, Int32(3))
+            FfiConverterOptionString.write(extra, into: &buf)
+            FfiConverterOptionString.write(generationExpression, into: &buf)
+            FfiConverterOptionString.write(generationKind, into: &buf)
             
         }
     }
@@ -14198,6 +14210,8 @@ public enum FfiDialectIndexMeta {
     )
     case postgres(isValid: Bool, partialPredicate: String?, tablespace: String?
     )
+    case generic(isUnique: Bool, partialPredicate: String?
+    )
 }
 
 
@@ -14215,6 +14229,9 @@ public struct FfiConverterTypeFfiDialectIndexMeta: FfiConverterRustBuffer {
         )
         
         case 2: return .postgres(isValid: try FfiConverterBool.read(from: &buf), partialPredicate: try FfiConverterOptionString.read(from: &buf), tablespace: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 3: return .generic(isUnique: try FfiConverterBool.read(from: &buf), partialPredicate: try FfiConverterOptionString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -14235,6 +14252,12 @@ public struct FfiConverterTypeFfiDialectIndexMeta: FfiConverterRustBuffer {
             FfiConverterBool.write(isValid, into: &buf)
             FfiConverterOptionString.write(partialPredicate, into: &buf)
             FfiConverterOptionString.write(tablespace, into: &buf)
+            
+        
+        case let .generic(isUnique,partialPredicate):
+            writeInt(&buf, Int32(3))
+            FfiConverterBool.write(isUnique, into: &buf)
+            FfiConverterOptionString.write(partialPredicate, into: &buf)
             
         }
     }
@@ -14270,6 +14293,8 @@ public enum FfiDialectTableMeta {
     )
     case postgres(tablespace: String?, relkind: String, hasRls: Bool, isPartitioned: Bool
     )
+    case generic(storageEngine: String?, summary: String?
+    )
 }
 
 
@@ -14287,6 +14312,9 @@ public struct FfiConverterTypeFfiDialectTableMeta: FfiConverterRustBuffer {
         )
         
         case 2: return .postgres(tablespace: try FfiConverterOptionString.read(from: &buf), relkind: try FfiConverterString.read(from: &buf), hasRls: try FfiConverterBool.read(from: &buf), isPartitioned: try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 3: return .generic(storageEngine: try FfiConverterOptionString.read(from: &buf), summary: try FfiConverterOptionString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -14313,6 +14341,12 @@ public struct FfiConverterTypeFfiDialectTableMeta: FfiConverterRustBuffer {
             FfiConverterString.write(relkind, into: &buf)
             FfiConverterBool.write(hasRls, into: &buf)
             FfiConverterBool.write(isPartitioned, into: &buf)
+            
+        
+        case let .generic(storageEngine,summary):
+            writeInt(&buf, Int32(3))
+            FfiConverterOptionString.write(storageEngine, into: &buf)
+            FfiConverterOptionString.write(summary, into: &buf)
             
         }
     }

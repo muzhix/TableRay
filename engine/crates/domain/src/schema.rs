@@ -41,6 +41,10 @@ pub enum DialectTableMeta {
         has_rls: bool,
         is_partitioned: bool,
     },
+    Generic {
+        storage_engine: Option<String>,
+        summary: Option<String>,
+    },
 }
 
 /// Explicit distinction between no default, SQL `NULL`, literal default, and expression default.
@@ -82,6 +86,11 @@ pub enum DialectColumnMeta {
         identity: Option<String>,
         generation_expression: Option<String>,
         storage: Option<String>,
+    },
+    Generic {
+        extra: Option<String>,
+        generation_expression: Option<String>,
+        generation_kind: Option<String>,
     },
 }
 
@@ -135,6 +144,10 @@ pub enum DialectIndexMeta {
         is_valid: bool,
         partial_predicate: Option<String>,
         tablespace: Option<String>,
+    },
+    Generic {
+        is_unique: bool,
+        partial_predicate: Option<String>,
     },
 }
 
@@ -464,6 +477,18 @@ pub fn compute_schema_snapshot_digest(
             }
             feed(relkind.as_bytes());
             feed(&[u8::from(*has_rls), u8::from(*is_partitioned)]);
+        }
+        DialectTableMeta::Generic {
+            storage_engine,
+            summary,
+        } => {
+            feed(b"META:GENERIC");
+            if let Some(v) = storage_engine {
+                feed(v.as_bytes());
+            }
+            if let Some(v) = summary {
+                feed(v.as_bytes());
+            }
         }
     }
 

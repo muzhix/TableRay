@@ -65,6 +65,17 @@ impl DialectNormalizer for MySqlNormalizer {
                     is_partitioned: *is_partitioned,
                 },
             ),
+            DialectTableMeta::Generic {
+                storage_engine,
+                summary,
+            } => (
+                None,
+                None,
+                NormalizedTableMeta::Generic {
+                    storage_engine: storage_engine.clone(),
+                    summary: summary.clone(),
+                },
+            ),
         };
 
         let mut uncovered = snapshot.uncovered_items.clone();
@@ -150,6 +161,18 @@ impl DialectNormalizer for MySqlNormalizer {
                     },
                     generation_expression.is_some(),
                 ),
+                DialectColumnMeta::Generic {
+                    extra,
+                    generation_expression,
+                    generation_kind,
+                } => (
+                    NormalizedColumnMeta::Generic {
+                        extra: extra.clone(),
+                        generation_expression: generation_expression.clone(),
+                        generation_kind: generation_kind.clone(),
+                    },
+                    generation_expression.is_some() || generation_kind.is_some(),
+                ),
             };
 
             columns.push(NormalizedColumnSpec {
@@ -231,6 +254,13 @@ impl DialectNormalizer for MySqlNormalizer {
                     is_valid: *is_valid,
                     partial_predicate: partial_predicate.clone(),
                     tablespace: tablespace.clone(),
+                },
+                DialectIndexMeta::Generic {
+                    is_unique,
+                    partial_predicate,
+                } => NormalizedIndexMeta::Generic {
+                    is_unique: *is_unique,
+                    partial_predicate: partial_predicate.clone(),
                 },
             };
 

@@ -31,8 +31,9 @@ allowed_internal_deps = {
     "tableray-runtime": {"tableray-domain"},
     "tableray-mysql": {"tableray-domain", "tableray-transport"},
     "tableray-postgres": {"tableray-domain", "tableray-transport"},
-    "tableray-ffi": {"tableray-domain", "tableray-runtime", "tableray-mysql", "tableray-postgres"},
-    "tableray-acceptance": {"tableray-domain", "tableray-runtime", "tableray-mysql", "tableray-postgres"},
+    "tableray-sqlite": {"tableray-domain"},
+    "tableray-ffi": {"tableray-domain", "tableray-runtime", "tableray-mysql", "tableray-postgres", "tableray-sqlite"},
+    "tableray-acceptance": {"tableray-domain", "tableray-runtime", "tableray-mysql", "tableray-postgres", "tableray-sqlite"},
 }
 
 errors = []

@@ -704,7 +704,7 @@ flowchart LR
 | `ME2-00` | `2-Base` | 上游权威文档同步与 `ADR-0015` 立项 | `已完成` | [ADR-0015](adr/0015-polymorphic-connection-endpoint-and-two-step-engine-picker.md) · [GLOSSARY.md](../GLOSSARY.md) · [blueprint.md](../blueprint.md) · [DESIGN.md](../DESIGN.md) · [dev-landing.md](../dev-landing.md) 全部同步 | 编码前置门禁已清空 |
 | `ME2-01` | `2-Base` | 多态 `ConnectionEndpoint`、引擎目录、URI 解析与 `V007` 迁移 | `已完成` | `cargo clippy --workspace --all-targets -- -D warnings` · `./scripts/check-boundaries.sh`（通用 `EngineKind::[A-Z]` 零分支守卫）· `cargo test --workspace`（`domain` 32/32、`runtime` 42/42 含 `v1/v4/v5/v6 -> v7` 与 `v99` 拒写、`schema_v=1/2/3` 互操作）全绿 | FFI 与 Swift 绑定留在 `ME2-02` 同步升级 |
 | `ME2-02` | `2-Base` | macOS 新建连接两步流（引擎选择页 + 动态配置弹窗 + 图标资产） | `已完成` | `./scripts/gen-bindings.sh` 零漂移 · `swiftformat --lint`（0/229）· `swiftlint lint --strict`（0 违规/228）· `swift test`（34 XCTest 含 `MultiEnginePhase2Tests` 5/5 + 91 Swift Testing 全绿） | 桌面三断点 × 四外观真机截图目视审查待人工 GUI 核验 |
-| `ME2-03` | `2A` | `tableray-sqlite` 驱动与本地文件端到端闭环（Tier 1 默认） | `待启动` | — | 依赖 `ME2-02` |
+| `ME2-03` | `2A` | `tableray-sqlite` 驱动与本地文件端到端闭环（Tier 1 默认） | `已完成` | `tableray-sqlite`（`rusqlite 0.44` 独立线程 actor + `sqlite3_interrupt` 原语取消 + `BEGIN IMMEDIATE` 行级并发复核 + `ReadOnlyGuard` 双重只读锁 + 完整 6-SPI）· `Dialect*Meta::Generic` 扩展 · `cargo clippy --workspace --all-targets -- -D warnings` · `./scripts/check-boundaries.sh` · `cargo test --workspace`（`tableray-sqlite` 4/4 全绿）· Swift FFI 端到端闭环全绿 | 无阻断项；默认启用 `engine-sqlite` feature |
 | `ME2-04` | `2A` | `tableray-duckdb` 嵌入式分析驱动（Feature · Tier 2） | `待启动` | — | 依赖 `ME2-03` |
 | `ME2-05` | `2A` | `tableray-libsql` 驱动（Feature · 本地文件 & Turso HTTP） | `待启动` | — | 依赖 `ME2-03` |
 | `ME2-06` | `2B` | MariaDB 专属适配（MySQL 协议复用 · Tier 1/2） | `待启动` | — | 依赖 `ME2-02` |

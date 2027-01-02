@@ -174,6 +174,87 @@ final class MultiEnginePhase2Tests: XCTestCase {
         XCTAssertEqual(listed[0].endpoint, saved.profile.endpoint)
     }
 
+    func testLiveSqliteDriverEndToEndViaEngineClient() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tableray-me2-sqlite-e2e-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fixture = try await openSampleSqliteSession(in: dir)
+        XCTAssertEqual(fixture.session.engineKind, .sqlite)
+
+        let sql = "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL); "
+            + "INSERT INTO notes (id, title) VALUES (1, 'hello'); SELECT id, title FROM notes;"
+        let report = try await fixture.client.executeSqlMulti(
+            sessionId: fixture.session.sessionId,
+            engineKind: .sqlite,
+            fullSql: sql,
+            scope: .allStatements,
+            rowCap: 100
+        )
+        XCTAssertNil(report.errorMessage)
+        XCTAssertEqual(report.resultSets.count, 3)
+        XCTAssertEqual(report.resultSets[2].rows.count, 1)
+
+        let objs = try await fixture.client.listObjects(
+            sessionId: fixture.session.sessionId,
+            connectionId: fixture.profile.connectionId,
+            configRevision: fixture.profile.configRevision,
+            database: "main",
+            schema: nil
+        )
+        let notesId = try XCTUnwrap(objs.first { $0.identity.objectName == "notes" }?.identity)
+        let snapshot = try await fixture.client.captureTableSchema(
+            sessionId: fixture.session.sessionId,
+            target: notesId
+        )
+        XCTAssertEqual(snapshot.engineKind, .sqlite)
+        XCTAssertEqual(snapshot.columns.count, 2)
+        _ = try await fixture.client.closeSession(sessionId: fixture.session.sessionId)
+    }
+
+    private struct SqliteTestFixture {
+        let client: EngineClient
+        let profile: AppConnectionProfile
+        let session: AppSessionHandle
+    }
+
+    private func openSampleSqliteSession(in dir: URL) async throws -> SqliteTestFixture {
+        let client = try EngineClient(dataDir: dir)
+        let sqliteEntry = try XCTUnwrap(client.listEngineCatalog().first { $0.engineKind == .sqlite })
+        XCTAssertTrue(sqliteEntry.isCompiledEnabled)
+
+        let endpoint = AppConnectionEndpoint.localFile(
+            filePath: dir.appendingPathComponent("sample.sqlite").path,
+            openReadOnly: false,
+            createIfMissing: true,
+            enableForeignKeys: true,
+            busyTimeoutMs: 5000
+        )
+        let saved = try client.saveProfile(AppProfileDraft(
+            name: "端到端 SQLite",
+            groupName: "测试",
+            environmentTag: .dev,
+            safetyProfile: .standard,
+            engineKind: .sqlite,
+            endpoint: endpoint
+        ))
+        let req = AppSessionConnectRequest(
+            connectionId: saved.profile.connectionId,
+            configRevision: saved.profile.configRevision,
+            engineKind: .sqlite,
+            endpoint: endpoint,
+            password: "",
+            database: "main",
+            schema: nil,
+            sshPassword: nil,
+            safetyProfile: .standard,
+            purpose: .query
+        )
+        let session = try await client.openSession(req)
+        return SqliteTestFixture(client: client, profile: saved.profile, session: session)
+    }
+
     private func makeSampleProfile(id: String, kind: AppEngineKind) -> AppConnectionProfile {
         AppConnectionProfile(
             connectionId: id,

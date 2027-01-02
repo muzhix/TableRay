@@ -14,10 +14,17 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi_bindgen.rs"
 
+[features]
+default = ["engine-mysql", "engine-postgres", "engine-sqlite"]
+engine-mysql = ["dep:tableray-mysql"]
+engine-postgres = ["dep:tableray-postgres"]
+engine-sqlite = ["dep:tableray-sqlite"]
+
 [dependencies]
 tableray-domain.workspace = true
-tableray-mysql.workspace = true
-tableray-postgres.workspace = true
+tableray-mysql = { workspace = true, optional = true }
+tableray-postgres = { workspace = true, optional = true }
+tableray-sqlite = { workspace = true, optional = true }
 tableray-runtime.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

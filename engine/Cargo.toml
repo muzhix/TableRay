@@ -6,6 +6,7 @@ members = [
     "crates/runtime",
     "crates/mysql",
     "crates/postgres",
+    "crates/sqlite",
     "crates/ffi",
     "crates/acceptance",
 ]
@@ -23,6 +24,7 @@ tableray-transport = { path = "crates/transport" }
 tableray-runtime = { path = "crates/runtime" }
 tableray-mysql = { path = "crates/mysql" }
 tableray-postgres = { path = "crates/postgres" }
+tableray-sqlite = { path = "crates/sqlite" }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

@@ -17,6 +17,10 @@ public enum AppDialectTableMeta: Sendable, Equatable {
         hasRls: Bool,
         isPartitioned: Bool
     )
+    case generic(
+        storageEngine: String?,
+        summary: String?
+    )
 }
 
 public enum AppColumnDefaultKind: Sendable, Equatable, Hashable {
@@ -56,6 +60,11 @@ public enum AppDialectColumnMeta: Sendable, Equatable {
         generationExpression: String?,
         storage: String?
     )
+    case generic(
+        extra: String?,
+        generationExpression: String?,
+        generationKind: String?
+    )
 }
 
 public struct AppColumnSchemaSpec: Sendable, Equatable, Identifiable {
@@ -87,6 +96,11 @@ public struct AppColumnSchemaSpec: Sendable, Equatable, Identifiable {
             if let identity { parts.append("IDENTITY (\(identity))") }
             if genExpr != nil { parts.append("GENERATED STORED") }
             return parts.joined(separator: " · ")
+        case let .generic(extra, _, genKind):
+            var parts: [String] = []
+            if let genKind, !genKind.isEmpty { parts.append(genKind) }
+            if let extra, !extra.isEmpty { parts.append(extra) }
+            return parts.joined(separator: " · ")
         }
     }
 
@@ -101,6 +115,8 @@ public struct AppColumnSchemaSpec: Sendable, Equatable, Identifiable {
             }
         case let .postgres(collation, _, _, _):
             collation ?? "—"
+        case .generic:
+            "—"
         }
     }
 
@@ -184,6 +200,7 @@ public struct AppIndexKeyPart: Sendable, Equatable, Identifiable {
 public enum AppDialectIndexMeta: Sendable, Equatable {
     case mysql(isVisible: Bool)
     case postgres(isValid: Bool, partialPredicate: String?, tablespace: String?)
+    case generic(isUnique: Bool, partialPredicate: String?)
 }
 
 public struct AppIndexSchemaSpec: Sendable, Equatable, Identifiable {
@@ -206,6 +223,9 @@ public struct AppIndexSchemaSpec: Sendable, Equatable, Identifiable {
             if !isValid { parts.append("INVALID") }
             if let partial, !partial.isEmpty { parts.append("WHERE \(partial)") }
             return parts.isEmpty ? "VALID" : parts.joined(separator: " · ")
+        case let .generic(_, partial):
+            if let partial, !partial.isEmpty { return "WHERE \(partial)" }
+            return "ACTIVE"
         }
     }
 
@@ -300,6 +320,9 @@ public struct AppTableSchemaSnapshot: Sendable, Equatable {
             if let tablespace, !tablespace.isEmpty { parts.append(tablespace) }
             if isPartitioned { parts.append("分区表") }
             if hasRls { parts.append("RLS") }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        case let .generic(storageEngine, summary):
+            let parts = [storageEngine, summary].compactMap(\.self).filter { !$0.isEmpty }
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
     }

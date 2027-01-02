@@ -386,12 +386,18 @@ pub struct CoreEngineHandle {
 impl CoreEngineHandle {
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>, FfiError> {
+        let registrations = vec![
+            #[cfg(feature = "engine-mysql")]
+            tableray_mysql::registration(),
+            #[cfg(feature = "engine-postgres")]
+            tableray_postgres::registration(),
+            #[cfg(feature = "engine-sqlite")]
+            tableray_sqlite::registration(),
+        ];
+
         let facade = CoreEngineFacade::initialize_with_engines(
             CoreEngineConfig::with_data_dir(data_dir),
-            vec![
-                tableray_mysql::registration(),
-                tableray_postgres::registration(),
-            ],
+            registrations,
         )
         .map_err(FfiError::from)?;
         Ok(Arc::new(Self { facade }))

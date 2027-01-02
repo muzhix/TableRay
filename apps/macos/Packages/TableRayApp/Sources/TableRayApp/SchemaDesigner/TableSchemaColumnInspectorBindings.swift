@@ -160,6 +160,7 @@ extension TableSchemaColumnInspectorForm {
         switch col.dialectMeta {
         case let .mysql(_, collation, _, _, _, _, _): return collation
         case let .postgres(collation, _, _, _): return collation
+        case .generic: return nil
         }
     }
 

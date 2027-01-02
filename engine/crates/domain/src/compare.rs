@@ -112,6 +112,11 @@ pub enum NormalizedColumnMeta {
         generation_expression: Option<String>,
         storage: Option<String>,
     },
+    Generic {
+        extra: Option<String>,
+        generation_expression: Option<String>,
+        generation_kind: Option<String>,
+    },
 }
 
 /// Coarse type family used for rename candidate compatibility checks.
@@ -170,6 +175,10 @@ pub enum NormalizedIndexMeta {
         partial_predicate: Option<String>,
         tablespace: Option<String>,
     },
+    Generic {
+        is_unique: bool,
+        partial_predicate: Option<String>,
+    },
 }
 
 /// Deterministically normalized index specification.
@@ -202,6 +211,10 @@ pub enum NormalizedTableMeta {
         relkind: String,
         has_rls: bool,
         is_partitioned: bool,
+    },
+    Generic {
+        storage_engine: Option<String>,
+        summary: Option<String>,
     },
 }
 

@@ -130,6 +130,20 @@ public struct AppDraftAlterColumn: Sendable, Equatable, Identifiable {
                 preserveOnUpdate: nil,
                 isGeneratedColumn: genExpr != nil
             )
+        case let .generic(_, genExpr, genKind):
+            AppDraftAlterColumn(
+                originalName: column.name,
+                newName: column.name,
+                dataType: column.dataType,
+                nullable: column.nullable,
+                defaultValue: column.defaultValue,
+                charset: nil,
+                collation: nil,
+                comment: column.comment,
+                preserveAutoIncrement: false,
+                preserveOnUpdate: nil,
+                isGeneratedColumn: genExpr != nil || genKind != nil
+            )
         }
     }
 
@@ -145,6 +159,10 @@ public struct AppDraftAlterColumn: Sendable, Equatable, Identifiable {
         case let .postgres(collation, _, _, _):
             origCharset = nil
             origCollation = collation
+            isPostgres = true
+        case .generic:
+            origCharset = nil
+            origCollation = nil
             isPostgres = true
         }
         let charsetDiff = !isPostgres && (charset ?? "") != (origCharset ?? "")
@@ -166,6 +184,9 @@ public struct AppDraftAlterColumn: Sendable, Equatable, Identifiable {
         case let .postgres(collation, _, _, _):
             origCharset = nil
             origCollation = collation
+        case .generic:
+            origCharset = nil
+            origCollation = nil
         }
         return newName == original.name
             && dataType.trimmingCharacters(in: .whitespacesAndNewlines) == original.dataType

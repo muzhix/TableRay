@@ -581,6 +581,9 @@ pub(crate) fn build_add_column_diff_item(
     let is_auto_or_identity = match &d_norm.dialect_meta {
         NormalizedColumnMeta::MySql { auto_increment, .. } => *auto_increment,
         NormalizedColumnMeta::Postgres { identity, .. } => identity.is_some(),
+        NormalizedColumnMeta::Generic { extra, .. } => extra
+            .as_deref()
+            .is_some_and(|e| e.to_ascii_lowercase().contains("autoincrement")),
     };
     let not_null_no_default = !d_norm.nullable
         && matches!(d_norm.default_value, NormalizedDefaultKind::None)
@@ -1288,6 +1291,18 @@ fn diff_column_dialect_meta(a: &NormalizedColumnMeta, b: &NormalizedColumnMeta) 
                 ..
             },
         ) => (aco != bco, aid != bid),
+        (
+            NormalizedColumnMeta::Generic {
+                extra: aex,
+                generation_expression: agen,
+                generation_kind: akind,
+            },
+            NormalizedColumnMeta::Generic {
+                extra: bex,
+                generation_expression: bgen,
+                generation_kind: bkind,
+            },
+        ) => (false, aex != bex || agen != bgen || akind != bkind),
         _ => (false, true),
     }
 }
