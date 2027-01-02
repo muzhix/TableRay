@@ -65,19 +65,37 @@ impl DatabaseDriver for PostgresDriver {
     ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>> {
         Box::pin(async move {
             let purpose = req.purpose;
+            let tableray_domain::ConnectionEndpoint::Tcp {
+                host,
+                port,
+                username,
+                tls_policy,
+                ssh_policy,
+                ..
+            } = req.endpoint
+            else {
+                return Err(EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Connect,
+                    KnownEffect::None,
+                    false,
+                    "PostgreSQL 驱动仅支持 TCP 网络连接端点。",
+                    "请检查连接配置端点类型是否为 TCP。",
+                ));
+            };
             let params = PostgresConnectParams {
                 connection_id: req.connection_id,
                 config_revision: req.config_revision,
-                host: req.host,
-                port: req.port,
-                user: req.username,
+                host,
+                port,
+                user: username,
                 password: req.credential,
                 database: req
                     .database
                     .filter(|db| !db.trim().is_empty())
                     .unwrap_or_else(|| "postgres".to_owned()),
-                tls_policy: req.tls_policy,
-                ssh_policy: req.ssh_policy,
+                tls_policy,
+                ssh_policy,
                 ssh_credential: req.ssh_credential,
                 safety_profile: req.safety_profile,
             };

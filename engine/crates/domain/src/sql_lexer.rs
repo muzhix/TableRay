@@ -55,10 +55,66 @@ impl SqlLexerProfile {
     }
 
     #[must_use]
+    pub const fn sqlite_default() -> Self {
+        Self {
+            supports_backtick_ident: true,
+            supports_hash_line_comment: false,
+            supports_mysql_conditional_comment: false,
+            supports_nested_block_comments: false,
+            supports_dollar_quoting: false,
+            supports_e_escape_string: false,
+            allow_backslash_escape_in_single_quotes: false,
+            allow_backslash_escape_in_double_quotes: false,
+            reject_mysql_delimiter_meta: false,
+            reject_psql_backslash_meta: false,
+            require_whitespace_after_dash_comment: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn clickhouse_default() -> Self {
+        Self {
+            supports_backtick_ident: true,
+            supports_hash_line_comment: false,
+            supports_mysql_conditional_comment: false,
+            supports_nested_block_comments: false,
+            supports_dollar_quoting: false,
+            supports_e_escape_string: false,
+            allow_backslash_escape_in_single_quotes: true,
+            allow_backslash_escape_in_double_quotes: true,
+            reject_mysql_delimiter_meta: false,
+            reject_psql_backslash_meta: false,
+            require_whitespace_after_dash_comment: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn mssql_default() -> Self {
+        Self {
+            supports_backtick_ident: false,
+            supports_hash_line_comment: false,
+            supports_mysql_conditional_comment: false,
+            supports_nested_block_comments: true,
+            supports_dollar_quoting: false,
+            supports_e_escape_string: false,
+            allow_backslash_escape_in_single_quotes: false,
+            allow_backslash_escape_in_double_quotes: false,
+            reject_mysql_delimiter_meta: false,
+            reject_psql_backslash_meta: false,
+            require_whitespace_after_dash_comment: false,
+        }
+    }
+
+    #[must_use]
     pub const fn for_engine(engine_kind: EngineKind) -> Self {
         match engine_kind {
-            EngineKind::MySql => Self::mysql_default(),
-            EngineKind::Postgres => Self::postgres_default(),
+            EngineKind::MySql | EngineKind::MariaDb => Self::mysql_default(),
+            EngineKind::Postgres | EngineKind::CockroachDb | EngineKind::Redshift => {
+                Self::postgres_default()
+            }
+            EngineKind::Sqlite | EngineKind::DuckDb | EngineKind::LibSql => Self::sqlite_default(),
+            EngineKind::ClickHouse => Self::clickhouse_default(),
+            EngineKind::Mssql => Self::mssql_default(),
         }
     }
 }

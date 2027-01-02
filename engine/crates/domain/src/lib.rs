@@ -17,6 +17,7 @@ pub(crate) mod session;
 pub(crate) mod spi;
 pub(crate) mod sql_lexer;
 pub(crate) mod task;
+pub(crate) mod uri;
 pub(crate) mod value;
 pub(crate) mod verification;
 pub(crate) mod version;
@@ -41,8 +42,9 @@ pub use compare::{
     quote_sql_string, validate_compare_compatibility, validate_dialect_token,
 };
 pub use connection::{
-    ConnectionProfile, EnvironmentTag, ProfileDraft, SanitizedProfileBundle,
-    SanitizedProfileExport, SaveProfileResult, SemanticColorToken, SshPolicy,
+    ConnectionEndpoint, ConnectionProfile, DEFAULT_LOCAL_FILE_BUSY_TIMEOUT_MS, EnvironmentTag,
+    ProfileDraft, SanitizedProfileBundle, SanitizedProfileExport, SaveProfileResult,
+    SemanticColorToken, SshPolicy,
 };
 pub use edit::{
     ColumnEditInfo, ColumnEditMode, ConflictKind, ConflictRecord, EditDraftSubmission,
@@ -58,8 +60,8 @@ pub use export::{
     TextFileEncoding, UnloadedCellLocator,
 };
 pub use identity::{
-    CapabilityLevel, ConnectionId, EngineKind, EphemeralCredential, ObjectIdentity, ObjectType,
-    SafetyProfile, ServerFlavor, SessionGeneration, TlsPolicy,
+    CapabilityLevel, ConnectionId, EndpointKind, EngineCategory, EngineKind, EphemeralCredential,
+    ObjectIdentity, ObjectType, SafetyProfile, ServerFlavor, SessionGeneration, TlsPolicy,
 };
 pub use import::{
     CsvFormatOptions, DEFAULT_IMPORT_BATCH_ROWS, ImportColumnMapping, ImportConflictStrategy,
@@ -82,8 +84,9 @@ pub use schema::{
     compute_schema_snapshot_digest,
 };
 pub use session::{
-    DriverDescriptor, RunEvent, RunState, ScriptFailedStatement, ScriptRunReport,
-    ScriptSkippedStatement, ScriptStatementOutcome, SessionPurpose, TransactionState,
+    DriverDescriptor, EngineCatalogEntry, RunEvent, RunState, ScriptFailedStatement,
+    ScriptRunReport, ScriptSkippedStatement, ScriptStatementOutcome, SessionPurpose,
+    TransactionState, build_engine_catalog,
 };
 pub use spi::{
     BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome, CompiledDdlSteps,
@@ -102,6 +105,7 @@ pub use task::{
     VerificationProbeResult, VerificationProbeVerdict, VerificationRowProbeDetail,
     VerificationRowProbeStatus,
 };
+pub use uri::{ParsedConnectionUri, parse_connection_uri};
 pub use value::{ColumnMeta, DEFAULT_PREVIEW_THRESHOLD_BYTES, TypedBatch, TypedRow, TypedValue};
 pub use verification::{
     QueryHistoryEntry, QueryHistoryPage, RecentSqlFileEntry, SavedQueryDraft, SavedQueryEntry,

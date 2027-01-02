@@ -1288,8 +1288,15 @@ pub fn assemble_engine(data_dir: String) -> Result<CoreEngineFacade, EngineError
 impl From<EngineKind> for FfiEngineKind {
     fn from(value: EngineKind) -> Self {
         match value {
-            EngineKind::MySql => Self::MySql,
-            EngineKind::Postgres => Self::Postgres,
+            EngineKind::MySql | EngineKind::MariaDb => Self::MySql,
+            EngineKind::Postgres
+            | EngineKind::CockroachDb
+            | EngineKind::Redshift
+            | EngineKind::Sqlite
+            | EngineKind::DuckDb
+            | EngineKind::LibSql
+            | EngineKind::ClickHouse
+            | EngineKind::Mssql => Self::Postgres,
         }
     }
 }
@@ -1426,23 +1433,23 @@ impl From<FfiRowIdentity> for RowIdentity {
 
 impl From<FfiSessionConnectRequest> for SessionConnectRequest {
     fn from(v: FfiSessionConnectRequest) -> Self {
-        Self {
-            connection_id: ConnectionId(v.connection_id),
-            config_revision: v.config_revision,
-            engine_kind: v.engine_kind.into(),
-            host: v.host,
-            port: v.port,
-            username: v.username,
-            credential: EphemeralCredential::new(v.password),
-            database: v.database,
-            schema: v.schema,
-            tls_policy: v.tls_policy.into(),
-            ssh_policy: v.ssh_policy.into(),
-            ssh_credential: v.ssh_password.map(EphemeralCredential::new),
-            safety_profile: v.safety_profile.into(),
-            purpose: v.purpose.into(),
-            timezone_policy: v.timezone_policy,
-        }
+        Self::tcp(
+            ConnectionId(v.connection_id),
+            v.config_revision,
+            v.engine_kind.into(),
+            v.host,
+            v.port,
+            v.username,
+            EphemeralCredential::new(v.password),
+            v.database,
+            v.schema,
+            v.tls_policy.into(),
+            v.ssh_policy.into(),
+            v.ssh_password.map(EphemeralCredential::new),
+            v.safety_profile.into(),
+            v.purpose.into(),
+            v.timezone_policy,
+        )
     }
 }
 

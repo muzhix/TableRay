@@ -33,13 +33,44 @@ impl ServerVersion {
     }
 }
 
-/// Parses a raw server version string according to `EngineKind` (`plan-multi-engine-phase1.md §3.2.1`).
+/// Parses a raw server version string according to `EngineKind` (`ADR-0014`, `ADR-0015`).
 #[must_use]
 pub fn parse_server_version(engine_kind: EngineKind, raw: &str) -> Option<ServerVersion> {
     match engine_kind {
-        EngineKind::MySql => parse_mysql_server_version(raw),
-        EngineKind::Postgres => parse_postgres_server_version(None, raw, None),
+        EngineKind::MySql | EngineKind::MariaDb => parse_mysql_server_version(raw),
+        EngineKind::Postgres | EngineKind::CockroachDb | EngineKind::Redshift => {
+            parse_postgres_server_version(None, raw, None)
+        }
+        EngineKind::Sqlite => parse_simple_semver(raw, ServerFlavor::Sqlite),
+        EngineKind::DuckDb => parse_simple_semver(raw, ServerFlavor::DuckDb),
+        EngineKind::LibSql => parse_simple_semver(raw, ServerFlavor::LibSql),
+        EngineKind::ClickHouse => parse_simple_semver(raw, ServerFlavor::ClickHouse),
+        EngineKind::Mssql => {
+            let lower = raw.to_ascii_lowercase();
+            let flavor = if lower.contains("azure") {
+                ServerFlavor::AzureSql
+            } else {
+                ServerFlavor::SqlServer
+            };
+            parse_simple_semver(raw, flavor)
+        }
     }
+}
+
+fn parse_simple_semver(raw: &str, flavor: ServerFlavor) -> Option<ServerVersion> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (major, minor, patch) = extract_semver_triplet(trimmed)?;
+    Some(ServerVersion {
+        major,
+        minor,
+        patch,
+        numeric_code: None,
+        raw: trimmed.to_owned(),
+        flavor,
+    })
 }
 
 /// Parses a MySQL / MariaDB / TiDB / SingleStore `VERSION()` string.
@@ -211,7 +242,7 @@ fn extract_semver_triplet(raw: &str) -> Option<(u32, u32, u32)> {
 }
 
 /// Deterministic derivation of `SupportTier`, `EngineFeatureFlags`, and structured degraded reasons
-/// from `EngineKind` and parsed `ServerVersion` (`ADR-0014`, `plan-multi-engine-phase1.md §3.2.2 & §3.5`).
+/// from `EngineKind` and parsed `ServerVersion` (`ADR-0014`, `ADR-0015`).
 #[must_use]
 pub fn probe_support_tier_and_features(
     engine_kind: EngineKind,
@@ -220,6 +251,229 @@ pub fn probe_support_tier_and_features(
     match engine_kind {
         EngineKind::MySql => probe_mysql_tier_and_features(version),
         EngineKind::Postgres => probe_postgres_tier_and_features(version),
+        EngineKind::MariaDb => probe_mariadb_tier_and_features(version),
+        EngineKind::Sqlite => probe_sqlite_tier_and_features(version),
+        EngineKind::DuckDb => probe_duckdb_tier_and_features(version),
+        EngineKind::LibSql => probe_libsql_tier_and_features(version),
+        EngineKind::CockroachDb => probe_cockroach_tier_and_features(version),
+        EngineKind::Redshift => probe_redshift_tier_and_features(version),
+        EngineKind::ClickHouse => probe_clickhouse_tier_and_features(version),
+        EngineKind::Mssql => probe_mssql_tier_and_features(version),
+    }
+}
+
+fn probe_mariadb_tier_and_features(
+    version: Option<&ServerVersion>,
+) -> (SupportTier, EngineFeatureFlags, Vec<String>) {
+    let Some(v) = version else {
+        return (
+            SupportTier::Tier3ReadOnlyFallback,
+            EngineFeatureFlags {
+                supports_server_cancel_handle: true,
+                ..EngineFeatureFlags::default()
+            },
+            vec!["未能解析 MariaDB 版本信息，已降级为只读兜底模式。".to_owned()],
+        );
+    };
+    let triplet = (v.major, v.minor, v.patch);
+    let features = EngineFeatureFlags {
+        uses_schema_namespace: false,
+        supports_row_level_for_update: true,
+        supports_transactional_ddl: false,
+        supports_check_constraints_catalog: triplet >= (10, 2, 1),
+        supports_generated_columns: true,
+        supports_virtual_generated_columns: true,
+        supports_expression_indexes: false,
+        supports_invisible_indexes: false,
+        supports_include_indexes: false,
+        supports_identity_columns: false,
+        supports_rls_metadata: false,
+        supports_server_cancel_handle: true,
+        supports_consistent_read_snapshot: true,
+    };
+    if matches!((v.major, v.minor), (10, 11) | (11, 4)) {
+        (SupportTier::Tier1Verified, features, Vec::new())
+    } else if triplet >= (10, 6, 0) {
+        (
+            SupportTier::Tier2CompatibleDegraded,
+            features,
+            vec![format!(
+                "MariaDB {} 处于兼容降级模式（Tier 2）：单表 DDL 封顶为仅计划，行编辑与导出导入可用。",
+                v.short_version()
+            )],
+        )
+    } else {
+        (
+            SupportTier::Tier3ReadOnlyFallback,
+            EngineFeatureFlags {
+                supports_server_cancel_handle: true,
+                ..EngineFeatureFlags::default()
+            },
+            vec![format!(
+                "MariaDB {} 低于受支持可写基线（10.6+），已降级为只读兜底模式。",
+                v.short_version()
+            )],
+        )
+    }
+}
+
+fn probe_sqlite_tier_and_features(
+    version: Option<&ServerVersion>,
+) -> (SupportTier, EngineFeatureFlags, Vec<String>) {
+    let features = EngineFeatureFlags {
+        uses_schema_namespace: false,
+        supports_row_level_for_update: true,
+        supports_transactional_ddl: true,
+        supports_check_constraints_catalog: false,
+        supports_generated_columns: true,
+        supports_virtual_generated_columns: true,
+        supports_expression_indexes: true,
+        supports_invisible_indexes: false,
+        supports_include_indexes: false,
+        supports_identity_columns: false,
+        supports_rls_metadata: false,
+        supports_server_cancel_handle: true,
+        supports_consistent_read_snapshot: true,
+    };
+    if version.is_some_and(|v| (v.major, v.minor) >= (3, 35)) {
+        (SupportTier::Tier1Verified, features, Vec::new())
+    } else {
+        (
+            SupportTier::Tier2CompatibleDegraded,
+            features,
+            vec!["SQLite 运行时版本低于 3.35，单表 DDL 封顶为仅计划模式。".to_owned()],
+        )
+    }
+}
+
+fn probe_duckdb_tier_and_features(
+    _version: Option<&ServerVersion>,
+) -> (SupportTier, EngineFeatureFlags, Vec<String>) {
+    (
+        SupportTier::Tier2CompatibleDegraded,
+        EngineFeatureFlags {
+            uses_schema_namespace: true,
+            supports_row_level_for_update: false,
+            supports_transactional_ddl: true,
+            supports_server_cancel_handle: true,
+            supports_consistent_read_snapshot: true,
+            ..EngineFeatureFlags::default()
+        },
+        vec!["DuckDB 为分析型列存引擎（OLAP）：默认禁用图形行编辑（ReadOnly），单表 DDL 封顶为仅计划。".to_owned()],
+    )
+}
+
+fn probe_libsql_tier_and_features(
+    _version: Option<&ServerVersion>,
+) -> (SupportTier, EngineFeatureFlags, Vec<String>) {
+    (
+        SupportTier::Tier2CompatibleDegraded,
+        EngineFeatureFlags {
+            uses_schema_namespace: false,
+            supports_row_level_for_update: false,
+            supports_transactional_ddl: true,
+            supports_generated_columns: true,
+            supports_virtual_generated_columns: true,
+            supports_server_cancel_handle: true,
+            supports_consistent_read_snapshot: false,
+            ..EngineFeatureFlags::default()
+        },
+        vec!["LibSQL / Turso 处于兼容模式（Tier 2）：远端 HTTP 通道不支持交互式锁复核，图形行编辑默认只读，单表 DDL 封顶为仅计划。".to_owned()],
+    )
+}
+
+fn probe_cockroach_tier_and_features(
+    version: Option<&ServerVersion>,
+) -> (SupportTier, EngineFeatureFlags, Vec<String>) {
+    let label = version
+        .map(ServerVersion::short_version)
+        .unwrap_or_else(|| "unknown".to_owned());
+    (
+        SupportTier::Tier2CompatibleDegraded,
+        EngineFeatureFlags {
+            uses_schema_namespace: true,
+            supports_row_level_for_update: true,
+            supports_transactional_ddl: false,
+            supports_check_constraints_catalog: true,
+            supports_generated_columns: true,
+            supports_virtual_generated_columns: true,
+            supports_expression_indexes: true,
+            supports_invisible_indexes: false,
+            supports_include_indexes: true,
+            supports_identity_columns: false,
+            supports_rls_metadata: false,
+            supports_server_cancel_handle: true,
+            supports_consistent_read_snapshot: true,
+        },
+        vec![format!(
+            "CockroachDB {label} 处于兼容降级模式（Tier 2）：支持受控行编辑（遇 SQLSTATE 40001 请手动重试），单表 DDL 与结构比较封顶为仅计划。"
+        )],
+    )
+}
+
+fn probe_redshift_tier_and_features(
+    _version: Option<&ServerVersion>,
+) -> (SupportTier, EngineFeatureFlags, Vec<String>) {
+    (
+        SupportTier::Tier2CompatibleDegraded,
+        EngineFeatureFlags {
+            uses_schema_namespace: true,
+            supports_row_level_for_update: false,
+            supports_transactional_ddl: true,
+            supports_server_cancel_handle: true,
+            supports_consistent_read_snapshot: false,
+            ..EngineFeatureFlags::default()
+        },
+        vec!["Amazon Redshift 为云端分析数仓：行编辑固定只读（无行级 FOR UPDATE 锁），单表 DDL 封顶为仅计划，跨环境比较与导入不可用。".to_owned()],
+    )
+}
+
+fn probe_clickhouse_tier_and_features(
+    _version: Option<&ServerVersion>,
+) -> (SupportTier, EngineFeatureFlags, Vec<String>) {
+    (
+        SupportTier::Tier2CompatibleDegraded,
+        EngineFeatureFlags {
+            uses_schema_namespace: false,
+            supports_row_level_for_update: false,
+            supports_transactional_ddl: false,
+            supports_server_cancel_handle: true,
+            supports_consistent_read_snapshot: false,
+            ..EngineFeatureFlags::default()
+        },
+        vec!["ClickHouse 为 OLAP 列式分析引擎：行编辑固定只读（禁止隐式下发 ALTER UPDATE mutation），单表 DDL 封顶为仅计划。".to_owned()],
+    )
+}
+
+fn probe_mssql_tier_and_features(
+    version: Option<&ServerVersion>,
+) -> (SupportTier, EngineFeatureFlags, Vec<String>) {
+    let features = EngineFeatureFlags {
+        uses_schema_namespace: true,
+        supports_row_level_for_update: true,
+        supports_transactional_ddl: true,
+        supports_check_constraints_catalog: true,
+        supports_generated_columns: true,
+        supports_virtual_generated_columns: true,
+        supports_expression_indexes: false,
+        supports_invisible_indexes: false,
+        supports_include_indexes: true,
+        supports_identity_columns: true,
+        supports_rls_metadata: false,
+        supports_server_cancel_handle: true,
+        supports_consistent_read_snapshot: true,
+    };
+    if let Some(v) = version
+        && v.flavor == ServerFlavor::SqlServer
+        && v.major >= 15
+    {
+        (SupportTier::Tier1Verified, features, Vec::new())
+    } else {
+        (
+            SupportTier::Tier2CompatibleDegraded,
+            features,
+            vec!["SQL Server / Azure SQL 处于兼容模式（Tier 2）：支持 WITH (UPDLOCK, ROWLOCK) 行级并发复核，单表 DDL 封顶为仅计划。".to_owned()],
+        )
     }
 }
 

@@ -44,8 +44,9 @@ async fn run_dialect_d07(dialect: EngineKind, upstream_port: u16) -> Result<(), 
     let facade = make_facade(data_dir.path())?;
 
     let (db_name, schema_name) = match dialect {
-        EngineKind::MySql => ("tableray_m3".to_owned(), None),
+        EngineKind::MySql | EngineKind::MariaDb => ("tableray_m3".to_owned(), None),
         EngineKind::Postgres => ("tableray_m0".to_owned(), Some("tableray_m3".to_owned())),
+        other => return Err(format!("D07 does not target engine {other:?}")),
     };
 
     let saved = facade
@@ -56,14 +57,16 @@ async fn run_dialect_d07(dialect: EngineKind, upstream_port: u16) -> Result<(), 
             environment_tag: EnvironmentTag::test(),
             safety_profile: SafetyProfile::Standard,
             engine_kind: dialect,
-            host: "127.0.0.1".to_owned(),
-            port: proxy.port(),
-            username: "tableray_rw".to_owned(),
+            endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                host: "127.0.0.1".to_owned(),
+                port: proxy.port(),
+                username: "tableray_rw".to_owned(),
+                tls_policy: TlsPolicy::Disabled,
+                ssh_policy: SshPolicy::None,
+                credential_ref: None,
+            },
             default_database: Some(db_name.clone()),
             timezone_policy: None,
-            tls_policy: TlsPolicy::Disabled,
-            ssh_policy: SshPolicy::None,
-            credential_ref: None,
         })
         .map_err(|e| format!("save profile: {e}"))?;
     let profile = saved.profile;
@@ -584,8 +587,8 @@ async fn run_dialect_d07(dialect: EngineKind, upstream_port: u16) -> Result<(), 
     }
 
     let special_table = match dialect {
-        EngineKind::MySql => "orders_myisam",
-        EngineKind::Postgres => "orders_partitioned",
+        EngineKind::MySql | EngineKind::MariaDb => "orders_myisam",
+        _ => "orders_partitioned",
     };
     let special_cap = restarted
         .describe_table_edit_capability(
@@ -629,8 +632,8 @@ fn default_approval(profile: &ConnectionProfile) -> WriteApproval {
 
 fn pk_val(dialect: EngineKind, id: i64) -> TypedValue {
     match dialect {
-        EngineKind::MySql => TypedValue::UInt64(id as u64),
-        EngineKind::Postgres => TypedValue::Int64(id),
+        EngineKind::MySql | EngineKind::MariaDb => TypedValue::UInt64(id as u64),
+        _ => TypedValue::Int64(id),
     }
 }
 
@@ -646,8 +649,10 @@ fn mk_row_id(dialect: EngineKind, target: &ObjectIdentity, id: i64) -> RowIdenti
 
 fn qual_table(dialect: EngineKind, target: &ObjectIdentity) -> String {
     match dialect {
-        EngineKind::MySql => format!("`{}`.`{}`", target.database, target.object_name),
-        EngineKind::Postgres => format!(
+        EngineKind::MySql | EngineKind::MariaDb => {
+            format!("`{}`.`{}`", target.database, target.object_name)
+        }
+        _ => format!(
             "\"{}\".\"{}\"",
             target.schema.as_deref().unwrap_or("public"),
             target.object_name

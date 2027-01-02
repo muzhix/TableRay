@@ -132,7 +132,11 @@ pub struct SqlExportOptions {
 impl SqlExportOptions {
     #[must_use]
     pub fn quick_dump(engine_kind: EngineKind, content: SqlDumpContent) -> Self {
-        Self::quick_dump_with_fk_default(engine_kind, content, engine_kind == EngineKind::MySql)
+        Self::quick_dump_with_fk_default(
+            engine_kind,
+            content,
+            matches!(engine_kind, EngineKind::MySql | EngineKind::MariaDb),
+        )
     }
 
     #[must_use]

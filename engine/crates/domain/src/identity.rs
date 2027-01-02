@@ -23,7 +23,7 @@ impl SessionGeneration {
     }
 }
 
-/// Stable database engine family identifier (never embeds concrete version numbers; `ADR-0014`).
+/// Stable database engine family identifier (never embeds concrete version numbers; `ADR-0014`, `ADR-0015`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum EngineKind {
     #[serde(
@@ -42,24 +42,109 @@ pub enum EngineKind {
         alias = "postgresql"
     )]
     Postgres,
+    #[serde(rename = "mariadb", alias = "MariaDb", alias = "maria_db")]
+    MariaDb,
+    #[serde(rename = "sqlite", alias = "Sqlite", alias = "sqlite3")]
+    Sqlite,
+    #[serde(rename = "duckdb", alias = "DuckDb", alias = "duck_db")]
+    DuckDb,
+    #[serde(
+        rename = "libsql",
+        alias = "LibSql",
+        alias = "lib_sql",
+        alias = "turso"
+    )]
+    LibSql,
+    #[serde(rename = "cockroachdb", alias = "CockroachDb", alias = "cockroach_db")]
+    CockroachDb,
+    #[serde(rename = "redshift", alias = "Redshift", alias = "amazon_redshift")]
+    Redshift,
+    #[serde(rename = "clickhouse", alias = "ClickHouse", alias = "click_house")]
+    ClickHouse,
+    #[serde(
+        rename = "mssql",
+        alias = "Mssql",
+        alias = "sqlserver",
+        alias = "sql_server"
+    )]
+    Mssql,
+}
+
+/// Physical transport endpoint shape supported by a database engine (`ADR-0015`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointKind {
+    Tcp,
+    LocalFile,
+    CloudHttp,
+}
+
+impl EndpointKind {
+    #[must_use]
+    pub const fn as_slug(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::LocalFile => "local_file",
+            Self::CloudHttp => "cloud_http",
+        }
+    }
+}
+
+/// High-level visual grouping for the New Connection engine picker (`ADR-0015`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineCategory {
+    Relational,
+    Embedded,
+    Analytical,
 }
 
 impl EngineKind {
-    /// Canonical persistence and transport slug (`"mysql"`, `"postgres"`).
+    /// Complete ordered list of all Phase 1 & Phase 2 engine families.
+    pub const ALL: &'static [Self] = &[
+        Self::MySql,
+        Self::Postgres,
+        Self::MariaDb,
+        Self::Mssql,
+        Self::CockroachDb,
+        Self::Sqlite,
+        Self::DuckDb,
+        Self::LibSql,
+        Self::ClickHouse,
+        Self::Redshift,
+    ];
+
+    /// Canonical persistence and transport slug (`"mysql"`, `"postgres"`, `"sqlite"`, ...).
     #[must_use]
     pub const fn as_slug(self) -> &'static str {
         match self {
             Self::MySql => "mysql",
             Self::Postgres => "postgres",
+            Self::MariaDb => "mariadb",
+            Self::Sqlite => "sqlite",
+            Self::DuckDb => "duckdb",
+            Self::LibSql => "libsql",
+            Self::CockroachDb => "cockroachdb",
+            Self::Redshift => "redshift",
+            Self::ClickHouse => "clickhouse",
+            Self::Mssql => "mssql",
         }
     }
 
-    /// Parses both canonical slugs (`"mysql"`, `"postgres"`) and legacy V001–V005 slugs (`"mysql84"`, `"postgres17"`).
+    /// Parses canonical slugs and legacy V001–V005 slugs (`"mysql84"`, `"postgres17"`).
     #[must_use]
     pub fn from_slug_compat(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "mysql" | "mysql84" | "my_sql" => Some(Self::MySql),
-            "postgres" | "postgres17" | "postgresql" => Some(Self::Postgres),
+            "postgres" | "postgres17" | "postgresql" | "pg" => Some(Self::Postgres),
+            "mariadb" | "maria_db" => Some(Self::MariaDb),
+            "sqlite" | "sqlite3" => Some(Self::Sqlite),
+            "duckdb" | "duck_db" => Some(Self::DuckDb),
+            "libsql" | "lib_sql" | "turso" => Some(Self::LibSql),
+            "cockroachdb" | "cockroach_db" | "cockroach" | "crdb" => Some(Self::CockroachDb),
+            "redshift" | "amazon_redshift" => Some(Self::Redshift),
+            "clickhouse" | "click_house" => Some(Self::ClickHouse),
+            "mssql" | "sqlserver" | "sql_server" => Some(Self::Mssql),
             _ => None,
         }
     }
@@ -70,11 +155,36 @@ impl EngineKind {
         match self {
             Self::MySql => "MySQL",
             Self::Postgres => "PostgreSQL",
+            Self::MariaDb => "MariaDB",
+            Self::Sqlite => "SQLite",
+            Self::DuckDb => "DuckDB",
+            Self::LibSql => "LibSQL",
+            Self::CockroachDb => "CockroachDB",
+            Self::Redshift => "Amazon Redshift",
+            Self::ClickHouse => "ClickHouse",
+            Self::Mssql => "SQL Server",
+        }
+    }
+
+    /// Compact abbreviation for dense pills and toolbar badges.
+    #[must_use]
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::MySql => "MySQL",
+            Self::Postgres => "PG",
+            Self::MariaDb => "MariaDB",
+            Self::Sqlite => "SQLite",
+            Self::DuckDb => "DuckDB",
+            Self::LibSql => "LibSQL",
+            Self::CockroachDb => "CRDB",
+            Self::Redshift => "Redshift",
+            Self::ClickHouse => "CH",
+            Self::Mssql => "MSSQL",
         }
     }
 }
 
-/// Server distribution flavor dynamically probed at handshake (`ADR-0014`).
+/// Server distribution flavor dynamically probed at handshake (`ADR-0014`, `ADR-0015`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ServerFlavor {
     #[serde(rename = "mysql_official")]
@@ -93,6 +203,18 @@ pub enum ServerFlavor {
     AmazonRedshift,
     #[serde(rename = "greenplum")]
     Greenplum,
+    #[serde(rename = "sqlite")]
+    Sqlite,
+    #[serde(rename = "duckdb")]
+    DuckDb,
+    #[serde(rename = "libsql")]
+    LibSql,
+    #[serde(rename = "clickhouse")]
+    ClickHouse,
+    #[serde(rename = "sql_server")]
+    SqlServer,
+    #[serde(rename = "azure_sql")]
+    AzureSql,
     #[serde(rename = "unknown")]
     Unknown(String),
 }
@@ -109,6 +231,12 @@ impl ServerFlavor {
             Self::CockroachDb => "CockroachDB".to_owned(),
             Self::AmazonRedshift => "Amazon Redshift".to_owned(),
             Self::Greenplum => "Greenplum".to_owned(),
+            Self::Sqlite => "SQLite".to_owned(),
+            Self::DuckDb => "DuckDB".to_owned(),
+            Self::LibSql => "LibSQL".to_owned(),
+            Self::ClickHouse => "ClickHouse".to_owned(),
+            Self::SqlServer => "SQL Server".to_owned(),
+            Self::AzureSql => "Azure SQL".to_owned(),
             Self::Unknown(raw) => format!("未知变体（{raw}）"),
         }
     }
@@ -124,6 +252,12 @@ impl ServerFlavor {
             Self::CockroachDb => "cockroachdb".to_owned(),
             Self::AmazonRedshift => "amazon_redshift".to_owned(),
             Self::Greenplum => "greenplum".to_owned(),
+            Self::Sqlite => "sqlite".to_owned(),
+            Self::DuckDb => "duckdb".to_owned(),
+            Self::LibSql => "libsql".to_owned(),
+            Self::ClickHouse => "clickhouse".to_owned(),
+            Self::SqlServer => "sql_server".to_owned(),
+            Self::AzureSql => "azure_sql".to_owned(),
             Self::Unknown(raw) => format!("unknown:{raw}"),
         }
     }

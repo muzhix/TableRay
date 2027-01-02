@@ -587,14 +587,16 @@ mod tests {
                 environment_tag: EnvironmentTag::dev(),
                 safety_profile: SafetyProfile::Standard,
                 engine_kind: EngineKind::MySql,
-                host: "127.0.0.1".to_owned(),
-                port: 13306,
-                username: "dev".to_owned(),
+                endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                    host: "127.0.0.1".to_owned(),
+                    port: 13306,
+                    username: "dev".to_owned(),
+                    tls_policy: TlsPolicy::Disabled,
+                    ssh_policy: SshPolicy::None,
+                    credential_ref: None,
+                },
                 default_database: Some("sales_dev".to_owned()),
                 timezone_policy: None,
-                tls_policy: TlsPolicy::Disabled,
-                ssh_policy: SshPolicy::None,
-                credential_ref: None,
             })
             .unwrap();
 

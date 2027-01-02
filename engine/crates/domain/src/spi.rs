@@ -6,15 +6,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BrowsePageResult, BrowseSpec, CapabilityMatrix, ColumnMeta, CompareEndpointDisplay,
-    CompareEndpointIdentity, ConnectionId, CreateTableDraft, DEFAULT_PREVIEW_THRESHOLD_BYTES,
-    DatabaseEntry, DatabaseSchemaSnapshot, DdlPlanStep, DialectNormalizer, DialectSqlEmitter,
-    DialectTableMeta, DriverDescriptor, EngineError, EngineFeatureFlags, EngineKind,
-    EphemeralCredential, ErrorCategory, ExecutionPhase, ImportConflictStrategy, KnownEffect,
-    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, SafetyProfile, SchemaNamespaceEntry,
-    ServerVersion, SessionGeneration, SessionPurpose, SnapshotScopeKind, SqlDumpHeaderContext,
-    SqlExportOptions, SqlLexerProfile, SqlStatementSpan, SshPolicy, TableEditCapability,
-    TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch,
-    TypedValue, UncoveredSchemaItem,
+    CompareEndpointIdentity, ConnectionEndpoint, ConnectionId, CreateTableDraft,
+    DEFAULT_PREVIEW_THRESHOLD_BYTES, DatabaseEntry, DatabaseSchemaSnapshot, DdlPlanStep,
+    DialectNormalizer, DialectSqlEmitter, DialectTableMeta, DriverDescriptor, EngineError,
+    EngineFeatureFlags, EngineKind, EphemeralCredential, ErrorCategory, ExecutionPhase,
+    ImportConflictStrategy, KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary,
+    SafetyProfile, SchemaNamespaceEntry, ServerVersion, SessionGeneration, SessionPurpose,
+    SnapshotScopeKind, SqlDumpHeaderContext, SqlExportOptions, SqlLexerProfile, SqlStatementSpan,
+    SshPolicy, TableEditCapability, TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot, TlsPolicy,
+    TransactionState, TypedBatch, TypedValue, UncoveredSchemaItem,
 };
 
 /// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
@@ -71,24 +71,64 @@ pub trait TunnelProvider: Send + Sync {
     fn release_lease<'a>(&'a self, lease_id: &'a str) -> BoxFuture<'a, Result<(), EngineError>>;
 }
 
-/// Single-handshake physical session connection parameters.
+/// Single-handshake physical session connection parameters (`ADR-0015`).
 #[derive(Debug, Clone)]
 pub struct SessionConnectRequest {
     pub connection_id: ConnectionId,
     pub config_revision: u64,
     pub engine_kind: EngineKind,
-    pub host: String,
-    pub port: u16,
-    pub username: String,
+    pub endpoint: ConnectionEndpoint,
     pub credential: EphemeralCredential,
     pub database: Option<String>,
     pub schema: Option<String>,
-    pub tls_policy: TlsPolicy,
-    pub ssh_policy: SshPolicy,
     pub ssh_credential: Option<EphemeralCredential>,
     pub safety_profile: SafetyProfile,
     pub purpose: SessionPurpose,
     pub timezone_policy: Option<String>,
+}
+
+impl SessionConnectRequest {
+    /// Convenience constructor for TCP endpoints (used by MySQL, PostgreSQL, MariaDB, CRDB, Redshift, MSSQL).
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn tcp(
+        connection_id: ConnectionId,
+        config_revision: u64,
+        engine_kind: EngineKind,
+        host: impl Into<String>,
+        port: u16,
+        username: impl Into<String>,
+        credential: EphemeralCredential,
+        database: Option<String>,
+        schema: Option<String>,
+        tls_policy: TlsPolicy,
+        ssh_policy: SshPolicy,
+        ssh_credential: Option<EphemeralCredential>,
+        safety_profile: SafetyProfile,
+        purpose: SessionPurpose,
+        timezone_policy: Option<String>,
+    ) -> Self {
+        Self {
+            connection_id,
+            config_revision,
+            engine_kind,
+            endpoint: ConnectionEndpoint::Tcp {
+                host: host.into(),
+                port,
+                username: username.into(),
+                tls_policy,
+                ssh_policy,
+                credential_ref: None,
+            },
+            credential,
+            database,
+            schema,
+            ssh_credential,
+            safety_profile,
+            purpose,
+            timezone_policy,
+        }
+    }
 }
 
 /// Streaming batch and preview limits enforced uniformly across drivers.

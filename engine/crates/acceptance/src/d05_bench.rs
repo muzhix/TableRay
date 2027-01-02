@@ -112,25 +112,25 @@ async fn run_single_dialect_1m(
     let target_csv = export_dir.path().join("export_1m.csv");
 
     let session = facade
-        .open_session(SessionConnectRequest {
-            connection_id: ConnectionId::generate(),
-            config_revision: 1,
-            engine_kind: dialect,
-            host: "localhost".to_owned(),
+        .open_session(SessionConnectRequest::tcp(
+            ConnectionId::generate(),
+            1,
+            dialect,
+            "localhost",
             port,
-            username: "tableray_ro".to_owned(),
-            credential: EphemeralCredential::new("tableray_m0_ro_pass"),
-            database: Some(database.to_owned()),
-            schema: None,
-            tls_policy: TlsPolicy::VerifyFull {
+            "tableray_ro",
+            EphemeralCredential::new("tableray_m0_ro_pass"),
+            Some(database.to_owned()),
+            None,
+            TlsPolicy::VerifyFull {
                 custom_ca_pem: Some(ca_pem.to_owned()),
             },
-            ssh_policy: tableray_domain::SshPolicy::None,
-            ssh_credential: None,
-            safety_profile: SafetyProfile::ReadOnlyGuard,
-            purpose: SessionPurpose::Browse,
-            timezone_policy: None,
-        })
+            tableray_domain::SshPolicy::None,
+            None,
+            SafetyProfile::ReadOnlyGuard,
+            SessionPurpose::Browse,
+            None,
+        ))
         .await
         .map_err(|e| format!("[D05 {label}] open session failed: {e}"))?;
 
@@ -331,25 +331,25 @@ pub async fn run_d05_wide_suite(
         let label = dialect.display_name();
         let conn_id = ConnectionId::generate();
         let sess = facade
-            .open_session(SessionConnectRequest {
-                connection_id: conn_id.clone(),
-                config_revision: 1,
-                engine_kind: dialect,
-                host: "localhost".to_owned(),
+            .open_session(SessionConnectRequest::tcp(
+                conn_id.clone(),
+                1,
+                dialect,
+                "localhost",
                 port,
-                username: "tableray_ro".to_owned(),
-                credential: EphemeralCredential::new("tableray_m0_ro_pass"),
-                database: Some(db.to_owned()),
-                schema: schema.map(str::to_owned),
-                tls_policy: TlsPolicy::VerifyFull {
+                "tableray_ro",
+                EphemeralCredential::new("tableray_m0_ro_pass"),
+                Some(db.to_owned()),
+                schema.map(str::to_owned),
+                TlsPolicy::VerifyFull {
                     custom_ca_pem: Some(ca_pem.clone()),
                 },
-                ssh_policy: tableray_domain::SshPolicy::None,
-                ssh_credential: None,
-                safety_profile: SafetyProfile::ReadOnlyGuard,
-                purpose: SessionPurpose::Browse,
-                timezone_policy: None,
-            })
+                tableray_domain::SshPolicy::None,
+                None,
+                SafetyProfile::ReadOnlyGuard,
+                SessionPurpose::Browse,
+                None,
+            ))
             .await
             .map_err(|e| format!("[D05-Wide {label}] connect failed: {e}"))?;
 
@@ -386,8 +386,8 @@ pub async fn run_d05_wide_suite(
 
         // Measure 128 KiB on-demand cell reload
         let pk = match dialect {
-            EngineKind::MySql => TypedValue::UInt64(u64::MAX),
-            EngineKind::Postgres => TypedValue::Int64(i64::MAX),
+            EngineKind::MySql | EngineKind::MariaDb => TypedValue::UInt64(u64::MAX),
+            _ => TypedValue::Int64(i64::MAX),
         };
         let t_cell = Instant::now();
         let full = facade

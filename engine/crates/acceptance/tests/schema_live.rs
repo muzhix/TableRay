@@ -38,14 +38,16 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
             engine_kind: EngineKind::MySql,
-            host: "127.0.0.1".to_owned(),
-            port: 13306,
-            username: "tableray_rw".to_owned(),
+            endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                host: "127.0.0.1".to_owned(),
+                port: 13306,
+                username: "tableray_rw".to_owned(),
+                tls_policy: TlsPolicy::Disabled,
+                ssh_policy: SshPolicy::None,
+                credential_ref: Some("test-mysql".to_owned()),
+            },
             default_database: Some("tableray_m0".to_owned()),
             timezone_policy: None,
-            tls_policy: TlsPolicy::Disabled,
-            ssh_policy: SshPolicy::None,
-            credential_ref: Some("test-mysql".to_owned()),
         })
         .expect("save mysql profile");
 
@@ -356,14 +358,16 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
             engine_kind: EngineKind::Postgres,
-            host: "127.0.0.1".to_owned(),
-            port: 15432,
-            username: "tableray_rw".to_owned(),
+            endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                host: "127.0.0.1".to_owned(),
+                port: 15432,
+                username: "tableray_rw".to_owned(),
+                tls_policy: TlsPolicy::Disabled,
+                ssh_policy: SshPolicy::None,
+                credential_ref: Some("test-pg".to_owned()),
+            },
             default_database: Some("tableray_m0".to_owned()),
             timezone_policy: None,
-            tls_policy: TlsPolicy::Disabled,
-            ssh_policy: SshPolicy::None,
-            credential_ref: Some("test-pg".to_owned()),
         })
         .expect("save pg profile");
 
@@ -612,14 +616,16 @@ async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
             engine_kind: EngineKind::MySql,
-            host: "127.0.0.1".to_owned(),
-            port: 13306,
-            username: "tableray_rw".to_owned(),
+            endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                host: "127.0.0.1".to_owned(),
+                port: 13306,
+                username: "tableray_rw".to_owned(),
+                tls_policy: TlsPolicy::Disabled,
+                ssh_policy: SshPolicy::None,
+                credential_ref: Some("test-mysql".to_owned()),
+            },
             default_database: Some("sales_dev".to_owned()),
             timezone_policy: None,
-            tls_policy: TlsPolicy::Disabled,
-            ssh_policy: SshPolicy::None,
-            credential_ref: Some("test-mysql".to_owned()),
         })
         .expect("save mysql profile");
 
@@ -763,14 +769,16 @@ async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
             engine_kind: EngineKind::Postgres,
-            host: "127.0.0.1".to_owned(),
-            port: 15432,
-            username: "tableray_rw".to_owned(),
+            endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                host: "127.0.0.1".to_owned(),
+                port: 15432,
+                username: "tableray_rw".to_owned(),
+                tls_policy: TlsPolicy::Disabled,
+                ssh_policy: SshPolicy::None,
+                credential_ref: Some("test-pg".to_owned()),
+            },
             default_database: Some("tableray_m0".to_owned()),
             timezone_policy: None,
-            tls_policy: TlsPolicy::Disabled,
-            ssh_policy: SshPolicy::None,
-            credential_ref: Some("test-pg".to_owned()),
         })
         .expect("save pg profile");
 

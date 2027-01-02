@@ -26,16 +26,18 @@ use tableray_domain::{
     ConnectionTestResult, CopyAsRequest, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver,
     DatabaseEntry, DatabaseSchemaSnapshot, DdlApplyOutcome, DialectDdlPlanner, DialectNormalizer,
     DialectSqlDumpEmitter, DialectSqlEmitter, DialectSyntax, DriverDescriptor, EditDraftSubmission,
-    EngineError, EngineKind, EngineRegistration, EphemeralCredential, ErrorCategory, ExecScope,
-    ExecutionPhase, ExecutionReceiptRecord, ExportFormat, ExportOutcome, ExportPreviewSample,
-    ExportSpec, KnownEffect, MigrationBundleMode, MigrationBundleReceipt, MigrationPlan,
-    MigrationPlanRequest, MigrationRenderOptions, MultiResultExecutionReport, ObjectIdentity,
-    ObjectSummary, PlanBindingMode, RowApplyOutcome, RowChangePlan, RowIdentity, RunEvent,
-    SafetyProfile, SchemaCompareOptions, SchemaDiff, SchemaNamespaceEntry, SessionConnectRequest,
-    SessionGeneration, SessionPurpose, SingleTableDdlPlan, SnapshotScopeKind, SqlLexerProfile,
-    TableEditCapability, TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot, TaskJobRecord,
-    TransactionState, TypedBatch, TypedValue, VerificationItem, VerificationProbeResult,
-    WriteApproval, compare_endpoints_forbid_local_persistence, split_sql_statements_with_profile,
+    EngineCatalogEntry, EngineError, EngineKind, EngineRegistration, EphemeralCredential,
+    ErrorCategory, ExecScope, ExecutionPhase, ExecutionReceiptRecord, ExportFormat, ExportOutcome,
+    ExportPreviewSample, ExportSpec, KnownEffect, MigrationBundleMode, MigrationBundleReceipt,
+    MigrationPlan, MigrationPlanRequest, MigrationRenderOptions, MultiResultExecutionReport,
+    ObjectIdentity, ObjectSummary, ParsedConnectionUri, PlanBindingMode, RowApplyOutcome,
+    RowChangePlan, RowIdentity, RunEvent, SafetyProfile, SchemaCompareOptions, SchemaDiff,
+    SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
+    SingleTableDdlPlan, SnapshotScopeKind, SqlLexerProfile, TableEditCapability, TableKeyInfo,
+    TableSchemaDraft, TableSchemaSnapshot, TaskJobRecord, TransactionState, TypedBatch, TypedValue,
+    VerificationItem, VerificationProbeResult, WriteApproval, build_engine_catalog,
+    compare_endpoints_forbid_local_persistence, parse_connection_uri,
+    split_sql_statements_with_profile,
 };
 
 use crate::query::RunRegistry;
@@ -317,6 +319,17 @@ impl CoreEngineFacade {
             data_dir: self.config.data_dir.display().to_string(),
             drivers: self.drivers.clone(),
         }
+    }
+
+    /// Returns the full engine catalog merged with compile-time registered drivers (`ADR-0015`).
+    #[must_use]
+    pub fn list_engine_catalog(&self) -> Vec<EngineCatalogEntry> {
+        build_engine_catalog(&self.drivers)
+    }
+
+    /// Parses a standard database connection URI into an engine, polymorphic endpoint, and ephemeral secret.
+    pub fn parse_connection_uri(uri: &str) -> Result<ParsedConnectionUri, EngineError> {
+        parse_connection_uri(uri)
     }
 
     #[must_use]
@@ -1474,7 +1487,7 @@ impl CoreEngineFacade {
         let endpoint = CompareEndpointIdentity {
             connection_id: profile.connection_id.clone(),
             config_revision: profile.config_revision,
-            account_context: format!("{}@{}:{}", profile.username, profile.host, profile.port),
+            account_context: profile.account_context(),
             engine_kind: profile.engine_kind,
             server_version: String::new(),
             database: database.to_owned(),

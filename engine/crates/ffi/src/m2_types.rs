@@ -507,6 +507,38 @@ impl From<ObjectIdentity> for FfiObjectIdentity {
 
 impl From<ConnectionProfile> for FfiConnectionProfile {
     fn from(v: ConnectionProfile) -> Self {
+        let (host, port, username, tls_policy, ssh_policy, credential_ref) = match v.endpoint {
+            tableray_domain::ConnectionEndpoint::Tcp {
+                host,
+                port,
+                username,
+                tls_policy,
+                ssh_policy,
+                credential_ref,
+            } => (host, port, username, tls_policy, ssh_policy, credential_ref),
+            tableray_domain::ConnectionEndpoint::LocalFile { file_path, .. } => (
+                file_path,
+                0,
+                String::new(),
+                tableray_domain::TlsPolicy::Disabled,
+                tableray_domain::SshPolicy::None,
+                None,
+            ),
+            tableray_domain::ConnectionEndpoint::CloudHttp {
+                endpoint_url,
+                username,
+                tls_policy,
+                credential_ref,
+                ..
+            } => (
+                endpoint_url,
+                443,
+                username.unwrap_or_default(),
+                tls_policy,
+                tableray_domain::SshPolicy::None,
+                credential_ref,
+            ),
+        };
         Self {
             connection_id: v.connection_id.0,
             name: v.name,
@@ -514,14 +546,14 @@ impl From<ConnectionProfile> for FfiConnectionProfile {
             environment_tag: v.environment_tag.into(),
             safety_profile: v.safety_profile.into(),
             engine_kind: v.engine_kind.into(),
-            host: v.host,
-            port: v.port,
-            username: v.username,
+            host,
+            port,
+            username,
             default_database: v.default_database,
             timezone_policy: v.timezone_policy,
-            tls_policy: v.tls_policy.into(),
-            ssh_policy: v.ssh_policy.into(),
-            credential_ref: v.credential_ref,
+            tls_policy: tls_policy.into(),
+            ssh_policy: ssh_policy.into(),
+            credential_ref,
             config_revision: v.config_revision,
             updated_at: v.updated_at,
         }
@@ -537,14 +569,16 @@ impl From<FfiProfileDraft> for ProfileDraft {
             environment_tag: v.environment_tag.into(),
             safety_profile: v.safety_profile.into(),
             engine_kind: v.engine_kind.into(),
-            host: v.host,
-            port: v.port,
-            username: v.username,
+            endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                host: v.host,
+                port: v.port,
+                username: v.username,
+                tls_policy: v.tls_policy.into(),
+                ssh_policy: v.ssh_policy.into(),
+                credential_ref: v.credential_ref,
+            },
             default_database: v.default_database,
             timezone_policy: v.timezone_policy,
-            tls_policy: v.tls_policy.into(),
-            ssh_policy: v.ssh_policy.into(),
-            credential_ref: v.credential_ref,
         }
     }
 }

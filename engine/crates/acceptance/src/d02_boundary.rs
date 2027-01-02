@@ -89,25 +89,25 @@ async fn run_dialect_d02(
     // 1. Connect RO session via unified DatabaseDriver SPI
     let mut ro_session = driver
         .connect(
-            SessionConnectRequest {
-                connection_id: conn_id.clone(),
-                config_revision: 1,
-                engine_kind: dialect,
-                host: "localhost".to_owned(),
+            SessionConnectRequest::tcp(
+                conn_id.clone(),
+                1,
+                dialect,
+                "localhost",
                 port,
-                username: "tableray_ro".to_owned(),
-                credential: EphemeralCredential::new("tableray_m0_ro_pass"),
-                database: Some(database.to_owned()),
-                schema: schema.map(str::to_owned),
-                tls_policy: TlsPolicy::VerifyFull {
+                "tableray_ro",
+                EphemeralCredential::new("tableray_m0_ro_pass"),
+                Some(database.to_owned()),
+                schema.map(str::to_owned),
+                TlsPolicy::VerifyFull {
                     custom_ca_pem: Some(ca_pem.clone()),
                 },
-                ssh_policy: tableray_domain::SshPolicy::None,
-                ssh_credential: None,
-                safety_profile: SafetyProfile::ReadOnlyGuard,
-                purpose: SessionPurpose::Browse,
-                timezone_policy: None,
-            },
+                tableray_domain::SshPolicy::None,
+                None,
+                SafetyProfile::ReadOnlyGuard,
+                SessionPurpose::Browse,
+                None,
+            ),
             SessionGeneration(1),
         )
         .await
@@ -234,25 +234,25 @@ async fn run_dialect_d02(
     let run_tag = format!("m1_d02_{}", ulid::Ulid::new());
     let mut rw_session = driver
         .connect(
-            SessionConnectRequest {
-                connection_id: ConnectionId::generate(),
-                config_revision: 1,
-                engine_kind: dialect,
-                host: "localhost".to_owned(),
+            SessionConnectRequest::tcp(
+                ConnectionId::generate(),
+                1,
+                dialect,
+                "localhost",
                 port,
-                username: "tableray_rw".to_owned(),
-                credential: EphemeralCredential::new("tableray_m0_rw_pass"),
-                database: Some(database.to_owned()),
-                schema: schema.map(str::to_owned),
-                tls_policy: TlsPolicy::VerifyFull {
+                "tableray_rw",
+                EphemeralCredential::new("tableray_m0_rw_pass"),
+                Some(database.to_owned()),
+                schema.map(str::to_owned),
+                TlsPolicy::VerifyFull {
                     custom_ca_pem: Some(ca_pem),
                 },
-                ssh_policy: tableray_domain::SshPolicy::None,
-                ssh_credential: None,
-                safety_profile: SafetyProfile::Standard,
-                purpose: SessionPurpose::Query,
-                timezone_policy: None,
-            },
+                tableray_domain::SshPolicy::None,
+                None,
+                SafetyProfile::Standard,
+                SessionPurpose::Query,
+                None,
+            ),
             SessionGeneration(2),
         )
         .await

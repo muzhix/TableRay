@@ -1142,16 +1142,18 @@ fn register_profile(
             environment_tag: env_tag,
             safety_profile: safety,
             engine_kind: dialect,
-            host: "127.0.0.1".to_owned(),
-            port,
-            username: username.to_owned(),
+            endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                host: "127.0.0.1".to_owned(),
+                port,
+                username: username.to_owned(),
+                tls_policy: TlsPolicy::VerifyCa {
+                    custom_ca_pem: Some(ca_pem.to_owned()),
+                },
+                ssh_policy: SshPolicy::None,
+                credential_ref: None,
+            },
             default_database: Some(database.to_owned()),
             timezone_policy: None,
-            tls_policy: TlsPolicy::VerifyCa {
-                custom_ca_pem: Some(ca_pem.to_owned()),
-            },
-            ssh_policy: SshPolicy::None,
-            credential_ref: None,
         })
         .map(|saved| saved.profile)
         .map_err(|e| format!("save_profile {name}: {e}"))
@@ -1204,23 +1206,23 @@ fn mysql_req(
     safety: SafetyProfile,
     purpose: SessionPurpose,
 ) -> SessionConnectRequest {
-    SessionConnectRequest {
-        connection_id: conn_id.clone(),
-        config_revision: 1,
-        engine_kind: EngineKind::MySql,
-        host: "127.0.0.1".to_owned(),
+    SessionConnectRequest::tcp(
+        conn_id.clone(),
+        1,
+        EngineKind::MySql,
+        "127.0.0.1",
         port,
-        username: user.to_owned(),
-        database: db.map(ToOwned::to_owned),
-        schema: None,
-        timezone_policy: None,
-        tls_policy: tls,
-        ssh_policy: SshPolicy::None,
-        safety_profile: safety,
+        user,
+        EphemeralCredential::new(pass),
+        db.map(ToOwned::to_owned),
+        None,
+        tls,
+        SshPolicy::None,
+        None,
+        safety,
         purpose,
-        credential: EphemeralCredential::new(pass),
-        ssh_credential: None,
-    }
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1234,21 +1236,21 @@ fn pg_req(
     safety: SafetyProfile,
     purpose: SessionPurpose,
 ) -> SessionConnectRequest {
-    SessionConnectRequest {
-        connection_id: conn_id.clone(),
-        config_revision: 1,
-        engine_kind: EngineKind::Postgres,
-        host: "127.0.0.1".to_owned(),
+    SessionConnectRequest::tcp(
+        conn_id.clone(),
+        1,
+        EngineKind::Postgres,
+        "127.0.0.1",
         port,
-        username: user.to_owned(),
-        database: db.map(ToOwned::to_owned),
-        schema: None,
-        timezone_policy: None,
-        tls_policy: tls,
-        ssh_policy: SshPolicy::None,
-        safety_profile: safety,
+        user,
+        EphemeralCredential::new(pass),
+        db.map(ToOwned::to_owned),
+        None,
+        tls,
+        SshPolicy::None,
+        None,
+        safety,
         purpose,
-        credential: EphemeralCredential::new(pass),
-        ssh_credential: None,
-    }
+        None,
+    )
 }

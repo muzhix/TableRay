@@ -1825,23 +1825,23 @@ mod tests {
         connection_id: ConnectionId,
         purpose: SessionPurpose,
     ) -> SessionConnectRequest {
-        SessionConnectRequest {
+        SessionConnectRequest::tcp(
             connection_id,
-            config_revision: 1,
-            engine_kind: EngineKind::Postgres,
-            host: "127.0.0.1".to_owned(),
-            port: 5432,
-            username: "evidnex".to_owned(),
-            credential: EphemeralCredential::new("secret"),
-            database: None,
-            schema: None,
-            tls_policy: TlsPolicy::Disabled,
-            ssh_policy: tableray_domain::SshPolicy::None,
-            ssh_credential: None,
-            safety_profile: SafetyProfile::Standard,
-            timezone_policy: None,
+            1,
+            EngineKind::Postgres,
+            "127.0.0.1",
+            5432,
+            "evidnex",
+            EphemeralCredential::new("secret"),
+            None,
+            None,
+            TlsPolicy::Disabled,
+            tableray_domain::SshPolicy::None,
+            None,
+            SafetyProfile::Standard,
             purpose,
-        }
+            None,
+        )
     }
 
     #[tokio::test]

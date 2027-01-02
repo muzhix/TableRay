@@ -214,8 +214,11 @@ pub(crate) fn client_chunk_contains_fragment(
 
 fn extract_client_sql_queries(dialect: EngineKind, chunk: &[u8]) -> Vec<String> {
     match dialect {
-        EngineKind::MySql => extract_mysql_com_queries(chunk),
-        EngineKind::Postgres => extract_pg_client_queries(chunk),
+        EngineKind::MySql | EngineKind::MariaDb => extract_mysql_com_queries(chunk),
+        EngineKind::Postgres | EngineKind::CockroachDb | EngineKind::Redshift => {
+            extract_pg_client_queries(chunk)
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -287,8 +290,10 @@ fn extract_pg_client_queries(chunk: &[u8]) -> Vec<String> {
 /// Detects server acknowledgement packets (`OK 0x00` in MySQL; `C` CommandComplete / `Z` ReadyForQuery in PG).
 pub(crate) fn server_chunk_contains_ack(dialect: EngineKind, chunk: &[u8]) -> bool {
     match dialect {
-        EngineKind::MySql => chunk.len() >= 5 && (chunk[4] == 0x00 || chunk[4] == 0xfe),
-        EngineKind::Postgres => {
+        EngineKind::MySql | EngineKind::MariaDb => {
+            chunk.len() >= 5 && (chunk[4] == 0x00 || chunk[4] == 0xfe)
+        }
+        EngineKind::Postgres | EngineKind::CockroachDb | EngineKind::Redshift => {
             let mut pos = 0;
             while pos + 5 <= chunk.len() {
                 let tag = chunk[pos];
@@ -308,6 +313,7 @@ pub(crate) fn server_chunk_contains_ack(dialect: EngineKind, chunk: &[u8]) -> bo
             }
             false
         }
+        _ => false,
     }
 }
 

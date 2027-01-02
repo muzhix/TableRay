@@ -10,14 +10,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use tableray_domain::{
-    ConnectionId, ConnectionProfile, EngineError, EngineKind, EnvironmentTag, ErrorCategory,
-    ExecutionPhase, KnownEffect, ProfileDraft, QueryHistoryEntry, QueryHistoryPage,
+    ConnectionEndpoint, ConnectionId, ConnectionProfile, EngineError, EngineKind, EnvironmentTag,
+    ErrorCategory, ExecutionPhase, KnownEffect, ProfileDraft, QueryHistoryEntry, QueryHistoryPage,
     RecentSqlFileEntry, SafetyProfile, SaveProfileResult, SavedQueryDraft, SavedQueryEntry,
-    SshPolicy, TlsPolicy, VerificationItem, VerificationScope, VerificationSourceKind,
-    VerificationStatus, WorkspaceLayoutRecord,
+    VerificationItem, VerificationScope, VerificationSourceKind, VerificationStatus,
+    WorkspaceLayoutRecord,
 };
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 7;
 pub(super) const MIGRATION_V001_SQL: &str = include_str!("../../migrations/V001__init.sql");
 pub(super) const MIGRATION_V002_SQL: &str =
     include_str!("../../migrations/V002__sidebar_queries_and_history_enrichment.sql");
@@ -28,6 +28,8 @@ const MIGRATION_V004_SQL: &str =
 const MIGRATION_V005_SQL: &str =
     include_str!("../../migrations/V005__m5_schema_compare_indexes.sql");
 const MIGRATION_V006_SQL: &str = include_str!("../../migrations/V006__multi_engine_dialect.sql");
+const MIGRATION_V007_SQL: &str =
+    include_str!("../../migrations/V007__polymorphic_connection_endpoint.sql");
 const MAX_HISTORY_ROWS_PER_CONNECTION: i64 = 1000;
 const DEFAULT_MAX_RECENT_SQL_FILES: i64 = 10;
 
@@ -1026,10 +1028,10 @@ fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
             None
         };
 
-        // SQLite 12-step table rebuild rule (ADR-0014): PRAGMA foreign_keys = OFF MUST be issued
-        // outside the transaction when applying V006 so rebuilding `connection_profiles` never
-        // triggers `ON DELETE CASCADE` on `workspace_layouts`, `saved_queries`, or `recent_sql_files`.
-        let needs_fk_off = db_version < 6;
+        // SQLite 12-step table rebuild rule (ADR-0014 / ADR-0015): PRAGMA foreign_keys = OFF MUST be
+        // issued outside the transaction when applying V006 or V007 so rebuilding `connection_profiles`
+        // never triggers `ON DELETE CASCADE` on `workspace_layouts`, `saved_queries`, or `recent_sql_files`.
+        let needs_fk_off = db_version < 7;
         if needs_fk_off {
             conn.execute_batch("PRAGMA foreign_keys = OFF;")
                 .map_err(|err| {
@@ -1216,6 +1218,64 @@ fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
                 }
             }
 
+            if db_version < 7 {
+                tx.execute_batch(MIGRATION_V007_SQL).map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to apply V007__polymorphic_connection_endpoint.sql: {err}"),
+                    )
+                })?;
+                let checksum = sha256_hex(MIGRATION_V007_SQL.as_bytes());
+                tx.execute(
+                    "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![7_i64, utc_rfc3339_now(), backup_uri, checksum],
+                )
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to record V007 migration metadata: {err}"),
+                    )
+                })?;
+
+                let mut fk_stmt = tx.prepare("PRAGMA foreign_key_check;").map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to run PRAGMA foreign_key_check after V007: {err}"),
+                    )
+                })?;
+                let fk_violations: Vec<String> = fk_stmt
+                    .query_map([], |row| {
+                        let table: String = row.get(0)?;
+                        let rowid: i64 = row.get(1)?;
+                        let parent: String = row.get(2)?;
+                        Ok(format!("{table}(rowid={rowid}) -> {parent}"))
+                    })
+                    .map_err(|err| {
+                        storage_err(
+                            ExecutionPhase::Connect,
+                            format!("Failed to inspect V007 foreign_key_check rows: {err}"),
+                        )
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| {
+                        storage_err(
+                            ExecutionPhase::Connect,
+                            format!("Failed to collect V007 foreign_key_check rows: {err}"),
+                        )
+                    })?;
+                drop(fk_stmt);
+                if !fk_violations.is_empty() {
+                    return Err(storage_err(
+                        ExecutionPhase::Connect,
+                        format!(
+                            "SQLite V007 migration aborted due to foreign key violations: {}",
+                            fk_violations.join(", ")
+                        ),
+                    ));
+                }
+            }
+
             tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
                 .map_err(|err| {
                     storage_err(
@@ -1291,8 +1351,8 @@ fn list_profiles_inner(conn: &mut Connection) -> Result<Vec<ConnectionProfile>, 
     let mut stmt = conn
         .prepare(
             "SELECT connection_id, name, group_name, environment_tag_json, safety_profile, engine_kind,
-                    host, port, username, default_database, timezone_policy, tls_policy_json,
-                    ssh_policy_json, credential_ref, config_revision, updated_at
+                    endpoint_kind, endpoint_json, default_database, timezone_policy,
+                    config_revision, updated_at
              FROM connection_profiles
              ORDER BY group_name ASC, name ASC",
         )
@@ -1315,8 +1375,8 @@ fn get_profile_inner(
     let raw = conn
         .query_row(
             "SELECT connection_id, name, group_name, environment_tag_json, safety_profile, engine_kind,
-                    host, port, username, default_database, timezone_policy, tls_policy_json,
-                    ssh_policy_json, credential_ref, config_revision, updated_at
+                    endpoint_kind, endpoint_json, default_database, timezone_policy,
+                    config_revision, updated_at
              FROM connection_profiles WHERE connection_id = ?1",
             params![connection_id],
             extract_profile_raw,
@@ -1330,19 +1390,17 @@ fn save_profile_inner(
     conn: &mut Connection,
     draft: ProfileDraft,
 ) -> Result<SaveProfileResult, EngineError> {
-    if draft.name.trim().is_empty()
-        || draft.host.trim().is_empty()
-        || draft.username.trim().is_empty()
-    {
+    if draft.name.trim().is_empty() {
         return Err(EngineError::new(
             ErrorCategory::Constraint,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
-            "连接名称、主机地址与用户名均不能为空。",
-            "请填写完整的连接信息后再保存。",
+            "连接名称不能为空。",
+            "请填写连接名称后再保存。",
         ));
     }
+    draft.endpoint.validate()?;
 
     let now = utc_rfc3339_now();
     let existing = match &draft.connection_id {
@@ -1371,33 +1429,30 @@ fn save_profile_inner(
 
     let env_json = serde_json::to_string(&draft.environment_tag)
         .map_err(|e| storage_err(ExecutionPhase::Prepare, e.to_string()))?;
-    let tls_json = serde_json::to_string(&draft.tls_policy)
+    let endpoint_json = serde_json::to_string(&draft.endpoint)
         .map_err(|e| storage_err(ExecutionPhase::Prepare, e.to_string()))?;
-    let ssh_json = serde_json::to_string(&draft.ssh_policy)
-        .map_err(|e| storage_err(ExecutionPhase::Prepare, e.to_string()))?;
+    let endpoint_kind_str = draft.endpoint.kind().as_slug();
+    let endpoint_summary = draft.endpoint.summary_label();
     let safety_str = safety_to_str(draft.safety_profile);
     let engine_kind_str = draft.engine_kind.as_slug();
 
     conn.execute(
         "INSERT INTO connection_profiles (
             connection_id, name, group_name, environment_tag_json, safety_profile, engine_kind,
-            host, port, username, default_database, timezone_policy, tls_policy_json,
-            ssh_policy_json, credential_ref, config_revision, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            endpoint_kind, endpoint_json, endpoint_summary,
+            default_database, timezone_policy, config_revision, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(connection_id) DO UPDATE SET
             name = excluded.name,
             group_name = excluded.group_name,
             environment_tag_json = excluded.environment_tag_json,
             safety_profile = excluded.safety_profile,
             engine_kind = excluded.engine_kind,
-            host = excluded.host,
-            port = excluded.port,
-            username = excluded.username,
+            endpoint_kind = excluded.endpoint_kind,
+            endpoint_json = excluded.endpoint_json,
+            endpoint_summary = excluded.endpoint_summary,
             default_database = excluded.default_database,
             timezone_policy = excluded.timezone_policy,
-            tls_policy_json = excluded.tls_policy_json,
-            ssh_policy_json = excluded.ssh_policy_json,
-            credential_ref = excluded.credential_ref,
             config_revision = excluded.config_revision,
             updated_at = excluded.updated_at",
         params![
@@ -1407,14 +1462,11 @@ fn save_profile_inner(
             env_json,
             safety_str,
             engine_kind_str,
-            draft.host,
-            i64::from(draft.port),
-            draft.username,
+            endpoint_kind_str,
+            endpoint_json,
+            endpoint_summary,
             draft.default_database,
             draft.timezone_policy,
-            tls_json,
-            ssh_json,
-            draft.credential_ref,
             config_revision as i64,
             now
         ],
@@ -1434,14 +1486,9 @@ fn save_profile_inner(
             environment_tag: draft.environment_tag,
             safety_profile: draft.safety_profile,
             engine_kind: draft.engine_kind,
-            host: draft.host,
-            port: draft.port,
-            username: draft.username,
+            endpoint: draft.endpoint,
             default_database: draft.default_database,
             timezone_policy: draft.timezone_policy,
-            tls_policy: draft.tls_policy,
-            ssh_policy: draft.ssh_policy,
-            credential_ref: draft.credential_ref,
             config_revision,
             updated_at: now,
         },
@@ -1456,14 +1503,10 @@ struct RawProfileRow {
     env_json: String,
     safety_str: String,
     engine_kind_str: String,
-    host: String,
-    port: i64,
-    username: String,
+    endpoint_kind_str: String,
+    endpoint_json: String,
     default_database: Option<String>,
     timezone_policy: Option<String>,
-    tls_json: String,
-    ssh_json: String,
-    credential_ref: Option<String>,
     config_revision: i64,
     updated_at: String,
 }
@@ -1476,16 +1519,12 @@ fn extract_profile_raw(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawProfileRo
         env_json: row.get(3)?,
         safety_str: row.get(4)?,
         engine_kind_str: row.get(5)?,
-        host: row.get(6)?,
-        port: row.get(7)?,
-        username: row.get(8)?,
-        default_database: row.get(9)?,
-        timezone_policy: row.get(10)?,
-        tls_json: row.get(11)?,
-        ssh_json: row.get(12)?,
-        credential_ref: row.get(13)?,
-        config_revision: row.get(14)?,
-        updated_at: row.get(15)?,
+        endpoint_kind_str: row.get(6)?,
+        endpoint_json: row.get(7)?,
+        default_database: row.get(8)?,
+        timezone_policy: row.get(9)?,
+        config_revision: row.get(10)?,
+        updated_at: row.get(11)?,
     })
 }
 
@@ -1509,8 +1548,19 @@ fn decode_profile_raw(raw: RawProfileRow) -> Result<ConnectionProfile, EngineErr
     )?;
     let environment_tag: EnvironmentTag =
         serde_json::from_str(&raw.env_json).unwrap_or_else(|_| EnvironmentTag::dev());
-    let tls_policy: TlsPolicy = serde_json::from_str(&raw.tls_json).unwrap_or(TlsPolicy::Disabled);
-    let ssh_policy: SshPolicy = serde_json::from_str(&raw.ssh_json).unwrap_or_default();
+    let endpoint: ConnectionEndpoint = serde_json::from_str(&raw.endpoint_json).map_err(|err| {
+        EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Readback,
+            KnownEffect::None,
+            false,
+            format!(
+                "本地存储连接 `{}` 的端点定义（{}）无法解析：{err}",
+                raw.connection_id, raw.endpoint_kind_str
+            ),
+            "请检查本地 SQLite 数据完整性或从备份恢复。",
+        )
+    })?;
 
     Ok(ConnectionProfile {
         connection_id: ConnectionId(raw.connection_id),
@@ -1519,14 +1569,9 @@ fn decode_profile_raw(raw: RawProfileRow) -> Result<ConnectionProfile, EngineErr
         environment_tag,
         safety_profile: str_to_safety(&raw.safety_str),
         engine_kind,
-        host: raw.host,
-        port: raw.port as u16,
-        username: raw.username,
+        endpoint,
         default_database: raw.default_database,
         timezone_policy: raw.timezone_policy,
-        tls_policy,
-        ssh_policy,
-        credential_ref: raw.credential_ref,
         config_revision: raw.config_revision as u64,
         updated_at: raw.updated_at,
     })
@@ -1794,14 +1839,16 @@ mod tests {
                 environment_tag: EnvironmentTag::dev(),
                 safety_profile: SafetyProfile::Standard,
                 engine_kind: EngineKind::MySql,
-                host: "127.0.0.1".to_owned(),
-                port: 13306,
-                username: "tableray_ro".to_owned(),
+                endpoint: ConnectionEndpoint::Tcp {
+                    host: "127.0.0.1".to_owned(),
+                    port: 13306,
+                    username: "tableray_ro".to_owned(),
+                    tls_policy: tableray_domain::TlsPolicy::Disabled,
+                    ssh_policy: tableray_domain::SshPolicy::None,
+                    credential_ref: Some("cred_1".to_owned()),
+                },
                 default_database: Some("sales_dev".to_owned()),
                 timezone_policy: None,
-                tls_policy: TlsPolicy::Disabled,
-                ssh_policy: SshPolicy::None,
-                credential_ref: Some("cred_1".to_owned()),
             })
             .expect("create profile");
         assert_eq!(saved.profile.config_revision, 1);
@@ -1816,14 +1863,9 @@ mod tests {
                 environment_tag: EnvironmentTag::test(),
                 safety_profile: saved.profile.safety_profile,
                 engine_kind: saved.profile.engine_kind,
-                host: saved.profile.host.clone(),
-                port: saved.profile.port,
-                username: saved.profile.username.clone(),
+                endpoint: saved.profile.endpoint.clone(),
                 default_database: saved.profile.default_database.clone(),
                 timezone_policy: saved.profile.timezone_policy.clone(),
-                tls_policy: saved.profile.tls_policy.clone(),
-                ssh_policy: saved.profile.ssh_policy.clone(),
-                credential_ref: saved.profile.credential_ref.clone(),
             })
             .expect("rename profile");
         assert_eq!(renamed.profile.config_revision, 1);
@@ -1838,14 +1880,9 @@ mod tests {
                 environment_tag: renamed.profile.environment_tag.clone(),
                 safety_profile: SafetyProfile::Protected,
                 engine_kind: renamed.profile.engine_kind,
-                host: renamed.profile.host.clone(),
-                port: renamed.profile.port,
-                username: renamed.profile.username.clone(),
+                endpoint: renamed.profile.endpoint.clone(),
                 default_database: renamed.profile.default_database.clone(),
                 timezone_policy: renamed.profile.timezone_policy.clone(),
-                tls_policy: renamed.profile.tls_policy.clone(),
-                ssh_policy: renamed.profile.ssh_policy.clone(),
-                credential_ref: renamed.profile.credential_ref.clone(),
             })
             .expect("harden profile");
         assert_eq!(hardened.profile.config_revision, 2);
@@ -1974,14 +2011,16 @@ mod tests {
                 environment_tag: EnvironmentTag::dev(),
                 safety_profile: SafetyProfile::Standard,
                 engine_kind: EngineKind::MySql,
-                host: "127.0.0.1".to_owned(),
-                port: 3306,
-                username: "root".to_owned(),
+                endpoint: ConnectionEndpoint::Tcp {
+                    host: "127.0.0.1".to_owned(),
+                    port: 3306,
+                    username: "root".to_owned(),
+                    tls_policy: tableray_domain::TlsPolicy::Disabled,
+                    ssh_policy: tableray_domain::SshPolicy::None,
+                    credential_ref: None,
+                },
                 default_database: Some("yantoo".to_owned()),
                 timezone_policy: None,
-                tls_policy: TlsPolicy::Disabled,
-                ssh_policy: SshPolicy::None,
-                credential_ref: None,
             })
             .expect("save profile");
         let conn_id = p1.profile.connection_id.clone();
@@ -2426,30 +2465,134 @@ mod tests {
             .unwrap();
         assert_eq!(pg_sq.len(), 2); // postgres + any
 
-        // 5. Verify SQLite open CHECK accepts future engine slugs (e.g. 'sqlite'), while Rust storage
+        // 5. Verify SQLite open CHECK accepts future engine slugs, while Rust storage
         // strictly returns ErrorCategory::Protocol rather than silently falling back to MySQL.
         store
             .exec_sync(|conn| {
                 conn.execute(
                     "INSERT INTO connection_profiles (
                         connection_id, name, group_name, environment_tag_json, safety_profile, engine_kind,
-                        host, port, username, default_database, timezone_policy, tls_policy_json,
-                        ssh_policy_json, credential_ref, config_revision, updated_at
+                        endpoint_kind, endpoint_json, endpoint_summary,
+                        default_database, timezone_policy, config_revision, updated_at
                      ) VALUES (
-                        'conn_future_sqlite', 'Future SQLite', 'test', '{}', 'standard', 'sqlite',
-                        'localhost', 0, 'local', NULL, NULL, '\"Disabled\"', '{\"mode\":\"None\"}',
-                        NULL, 1, '2027-01-02T00:00:00Z'
+                        'conn_future_unknown', 'Future Engine', 'test', '{}', 'standard', 'future_unknown_db',
+                        'local_file', '{\"kind\":\"local_file\",\"file_path\":\"/tmp/future.db\"}', '/tmp/future.db',
+                        NULL, NULL, 1, '2027-01-02T00:00:00Z'
                      )",
                     [],
                 )
                 .map_err(|e| storage_err(ExecutionPhase::Execute, e.to_string()))?;
                 Ok(())
             })
-            .expect("SQLite V006 CHECK must accept arbitrary non-empty engine_kind");
+            .expect("SQLite V007 CHECK must accept arbitrary non-empty engine_kind");
 
         let unknown_err = store
-            .get_profile("conn_future_sqlite")
+            .get_profile("conn_future_unknown")
             .expect_err("Rust storage must reject unknown engine_kind slug");
         assert_eq!(unknown_err.category, ErrorCategory::Protocol);
+    }
+
+    #[test]
+    fn me2_upgrades_v6_fixture_to_v7_converting_tcp_endpoints_and_preserving_fk_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("tableray.db");
+        let seed_v6_sql = include_str!("../../../../../fixtures/sqlite/seed_v6.sql");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
+            conn.execute_batch(MIGRATION_V001_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V002_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V003_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V004_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V005_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V006_SQL).unwrap();
+            conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+            conn.execute_batch(seed_v6_sql).unwrap();
+            conn.pragma_update(None, "user_version", 6_u32).unwrap();
+        }
+
+        let store = LocalStore::open(dir.path()).expect("v6 -> v7 upgrade");
+
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("tableray.db.bak-v6-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+
+        let mysql_p = store
+            .get_profile("conn_seed_v6_mysql")
+            .unwrap()
+            .expect("v6 mysql");
+        assert_eq!(mysql_p.engine_kind, EngineKind::MySql);
+        assert_eq!(mysql_p.endpoint_summary(), "127.0.0.1:13306");
+        assert_eq!(mysql_p.credential_ref(), Some("cred_v6_mysql"));
+
+        let pg_p = store
+            .get_profile("conn_seed_v6_pg")
+            .unwrap()
+            .expect("v6 pg");
+        assert_eq!(pg_p.engine_kind, EngineKind::Postgres);
+        assert!(matches!(
+            pg_p.endpoint,
+            ConnectionEndpoint::Tcp {
+                ref host,
+                port: 5432,
+                tls_policy: tableray_domain::TlsPolicy::VerifyFull { custom_ca_pem: None },
+                ..
+            } if host == "db.example.internal"
+        ));
+
+        // Verify polymorphic LocalFile and CloudHttp profiles persist cleanly on V007.
+        let sqlite_saved = store
+            .save_profile(ProfileDraft {
+                connection_id: None,
+                name: "Local SQLite".to_owned(),
+                group_name: "Embedded".to_owned(),
+                environment_tag: EnvironmentTag::dev(),
+                safety_profile: SafetyProfile::Standard,
+                engine_kind: EngineKind::Sqlite,
+                endpoint: ConnectionEndpoint::LocalFile {
+                    file_path: "/tmp/tableray/sample.sqlite".to_owned(),
+                    open_read_only: false,
+                    create_if_missing: true,
+                    enable_foreign_keys: true,
+                    busy_timeout_ms: 5000,
+                },
+                default_database: None,
+                timezone_policy: None,
+            })
+            .expect("save sqlite profile");
+        assert_eq!(sqlite_saved.profile.engine_kind, EngineKind::Sqlite);
+        assert_eq!(
+            sqlite_saved.profile.endpoint_summary(),
+            "…/tableray/sample.sqlite"
+        );
+
+        let (ws_cnt, sq_cnt, rf_cnt, fk_enabled): (i64, i64, i64, i64) = store
+            .exec_sync(|conn| {
+                let ws = conn
+                    .query_row("SELECT COUNT(*) FROM workspace_layouts", [], |r| r.get(0))
+                    .unwrap();
+                let sq = conn
+                    .query_row("SELECT COUNT(*) FROM saved_queries", [], |r| r.get(0))
+                    .unwrap();
+                let rf = conn
+                    .query_row("SELECT COUNT(*) FROM recent_sql_files", [], |r| r.get(0))
+                    .unwrap();
+                let fk = conn
+                    .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+                    .unwrap();
+                Ok((ws, sq, rf, fk))
+            })
+            .unwrap();
+        assert_eq!(ws_cnt, 2);
+        assert_eq!(sq_cnt, 1);
+        assert_eq!(rf_cnt, 1);
+        assert_eq!(fk_enabled, 1);
     }
 }

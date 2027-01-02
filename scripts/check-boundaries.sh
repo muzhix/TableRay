@@ -138,11 +138,11 @@ if apps_macos.exists():
         if "TableRay.icon" in pbx_text and "Classic.xcassets" in pbx_text:
             errors.append("TableRay.xcodeproj must not reference both icon/TableRay.icon and icon/Classic.xcassets simultaneously (DESIGN.md §2.2)")
 
-# 4. Validate tableray-runtime contains zero EngineKind::MySql / EngineKind::Postgres branches in non-test source (ADR-0014)
+# 4. Validate tableray-runtime contains zero concrete EngineKind::<Variant> branches in non-test source (ADR-0014 / ADR-0015)
 runtime_src = repo_root / "engine" / "crates" / "runtime" / "src"
 if runtime_src.exists():
     import re
-    forbidden_engine_re = re.compile(r"\bEngineKind::(MySql|Postgres)\b")
+    forbidden_engine_re = re.compile(r"\bEngineKind::(?!ALL\b)[A-Z][A-Za-z0-9_]*\b")
     for rs_path in sorted(runtime_src.rglob("*.rs")):
         text = rs_path.read_text(encoding="utf-8", errors="ignore")
         # Stop scanning at `#[cfg(test)]` so unit tests remain free to construct concrete fixtures.

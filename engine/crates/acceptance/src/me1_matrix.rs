@@ -36,16 +36,16 @@ impl Me1TargetConfig {
             .ok_or_else(|| format!("Unsupported TABLERAY_ME1_ENGINE='{engine_raw}'"))?;
         let host = env::var("TABLERAY_ME1_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
         let default_port = match engine_kind {
-            EngineKind::MySql => 23306,
-            EngineKind::Postgres => 25432,
+            EngineKind::MySql | EngineKind::MariaDb => 23306,
+            _ => 25432,
         };
         let port: u16 = env::var("TABLERAY_ME1_PORT")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(default_port);
         let user = env::var("TABLERAY_ME1_USER").unwrap_or_else(|_| match engine_kind {
-            EngineKind::MySql => "root".to_owned(),
-            EngineKind::Postgres => "postgres".to_owned(),
+            EngineKind::MySql | EngineKind::MariaDb => "root".to_owned(),
+            _ => "postgres".to_owned(),
         });
         let password =
             env::var("TABLERAY_ME1_PASSWORD").unwrap_or_else(|_| "tableray_me1_root".to_owned());
@@ -55,8 +55,8 @@ impl Me1TargetConfig {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| match engine_kind {
-                EngineKind::MySql => None,
-                EngineKind::Postgres => Some("tableray_me1".to_owned()),
+                EngineKind::MySql | EngineKind::MariaDb => None,
+                _ => Some("tableray_me1".to_owned()),
             });
         let tier_raw = env::var("TABLERAY_ME1_EXPECTED_TIER")
             .map_err(|_| "Missing TABLERAY_ME1_EXPECTED_TIER (tier1|tier2|tier3)".to_owned())?;
@@ -116,34 +116,38 @@ pub async fn run_me1_matrix_suite() -> Result<(), String> {
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
             engine_kind: cfg.engine_kind,
-            host: cfg.host.clone(),
-            port: cfg.port,
-            username: cfg.user.clone(),
+            endpoint: tableray_domain::ConnectionEndpoint::Tcp {
+                host: cfg.host.clone(),
+                port: cfg.port,
+                username: cfg.user.clone(),
+                tls_policy: cfg.tls_policy.clone(),
+                ssh_policy: SshPolicy::None,
+                credential_ref: None,
+            },
             default_database: Some(cfg.database.clone()),
             timezone_policy: None,
-            tls_policy: cfg.tls_policy.clone(),
-            ssh_policy: SshPolicy::None,
-            credential_ref: None,
         })
         .map_err(|e| format!("save_profile: {e}"))?
         .profile;
 
-    let make_req = |safety: SafetyProfile, purpose: SessionPurpose| SessionConnectRequest {
-        connection_id: saved.connection_id.clone(),
-        config_revision: saved.config_revision,
-        engine_kind: cfg.engine_kind,
-        host: cfg.host.clone(),
-        port: cfg.port,
-        username: cfg.user.clone(),
-        credential: EphemeralCredential::new(cfg.password.clone()),
-        database: Some(cfg.database.clone()),
-        schema: cfg.schema.clone(),
-        tls_policy: cfg.tls_policy.clone(),
-        ssh_policy: SshPolicy::None,
-        ssh_credential: None,
-        safety_profile: safety,
-        purpose,
-        timezone_policy: None,
+    let make_req = |safety: SafetyProfile, purpose: SessionPurpose| {
+        SessionConnectRequest::tcp(
+            saved.connection_id.clone(),
+            saved.config_revision,
+            cfg.engine_kind,
+            cfg.host.clone(),
+            cfg.port,
+            cfg.user.clone(),
+            EphemeralCredential::new(cfg.password.clone()),
+            Some(cfg.database.clone()),
+            cfg.schema.clone(),
+            cfg.tls_policy.clone(),
+            SshPolicy::None,
+            None,
+            safety,
+            purpose,
+            None,
+        )
     };
 
     // 1. Handshake test_connection + SupportTier + ServerFlavor verification
@@ -321,8 +325,8 @@ pub async fn run_me1_matrix_suite() -> Result<(), String> {
     }
 
     let db_scope = match cfg.engine_kind {
-        EngineKind::MySql => SnapshotScopeKind::WholeDatabase,
-        EngineKind::Postgres => SnapshotScopeKind::SingleSchema {
+        EngineKind::MySql | EngineKind::MariaDb => SnapshotScopeKind::WholeDatabase,
+        _ => SnapshotScopeKind::SingleSchema {
             schema_name: cfg
                 .schema
                 .clone()
@@ -373,8 +377,8 @@ pub async fn run_me1_matrix_suite() -> Result<(), String> {
         .await
         .map_err(|e| format!("open cancel query session: {e}"))?;
     let sleep_sql = match cfg.engine_kind {
-        EngineKind::MySql => "SELECT SLEEP(5)",
-        EngineKind::Postgres => "SELECT pg_sleep(5)",
+        EngineKind::MySql | EngineKind::MariaDb => "SELECT SLEEP(5)",
+        _ => "SELECT pg_sleep(5)",
     };
     let run = facade
         .start_query(cancel_sess.session_id, sleep_sql.to_owned(), Some(10))
@@ -516,8 +520,8 @@ async fn verify_tier_specific_rules(
     db_snap: &tableray_domain::DatabaseSchemaSnapshot,
 ) -> Result<(), String> {
     let pk_val = match cfg.engine_kind {
-        EngineKind::MySql => TypedValue::UInt64(1001),
-        EngineKind::Postgres => TypedValue::Int64(1001),
+        EngineKind::MySql | EngineKind::MariaDb => TypedValue::UInt64(1001),
+        _ => TypedValue::Int64(1001),
     };
     let row_edit_cap = facade
         .describe_table_edit_capability(session_id, target.clone())

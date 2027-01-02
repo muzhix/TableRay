@@ -1770,6 +1770,7 @@ name = "tableray-domain"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "sha2 0.10.9",
  "thiserror 2.0.24",
  "ulid",
  "zeroize",

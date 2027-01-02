@@ -779,15 +779,17 @@ pub fn format_column_default_clause(
         ColumnDefaultKind::Literal(val) => {
             let trimmed = val.trim();
             let already_quoted = is_safely_single_quoted(trimmed);
-            let is_pg_cast_literal = engine_kind == EngineKind::Postgres
-                && trimmed.find("::").is_some_and(|idx| {
-                    let lhs = trimmed[..idx].trim();
-                    let rhs = trimmed[idx + 2..].trim();
-                    is_safely_single_quoted(lhs)
-                        && !rhs.is_empty()
-                        && !rhs.contains(';')
-                        && !rhs.contains("--")
-                });
+            let is_pg_cast_literal = matches!(
+                engine_kind,
+                EngineKind::Postgres | EngineKind::CockroachDb | EngineKind::Redshift
+            ) && trimmed.find("::").is_some_and(|idx| {
+                let lhs = trimmed[..idx].trim();
+                let rhs = trimmed[idx + 2..].trim();
+                is_safely_single_quoted(lhs)
+                    && !rhs.is_empty()
+                    && !rhs.contains(';')
+                    && !rhs.contains("--")
+            });
             let unquoted_numeric_or_bool = is_numeric_or_bool_type(data_type)
                 && (trimmed.eq_ignore_ascii_case("true")
                     || trimmed.eq_ignore_ascii_case("false")
@@ -801,7 +803,7 @@ pub fn format_column_default_clause(
         ColumnDefaultKind::Expression(expr) => {
             let trimmed = expr.trim();
             match engine_kind {
-                EngineKind::MySql => {
+                EngineKind::MySql | EngineKind::MariaDb => {
                     let upper = trimmed.to_ascii_uppercase();
                     if upper == "CURRENT_TIMESTAMP"
                         || upper.starts_with("CURRENT_TIMESTAMP(")
@@ -812,7 +814,23 @@ pub fn format_column_default_clause(
                         format!(" DEFAULT ({trimmed})")
                     }
                 }
-                EngineKind::Postgres => format!(" DEFAULT {trimmed}"),
+                EngineKind::Sqlite | EngineKind::DuckDb | EngineKind::LibSql => {
+                    let upper = trimmed.to_ascii_uppercase();
+                    if upper == "CURRENT_TIMESTAMP"
+                        || upper == "CURRENT_DATE"
+                        || upper == "CURRENT_TIME"
+                        || (trimmed.starts_with('(') && trimmed.ends_with(')'))
+                    {
+                        format!(" DEFAULT {trimmed}")
+                    } else {
+                        format!(" DEFAULT ({trimmed})")
+                    }
+                }
+                EngineKind::Postgres
+                | EngineKind::CockroachDb
+                | EngineKind::Redshift
+                | EngineKind::ClickHouse
+                | EngineKind::Mssql => format!(" DEFAULT {trimmed}"),
             }
         }
     }
@@ -831,8 +849,15 @@ pub fn parse_dialect_major_minor(engine_kind: EngineKind, raw_version: &str) -> 
         return None;
     }
     match engine_kind {
-        EngineKind::MySql => Some((parsed.major, parsed.minor)),
-        EngineKind::Postgres => Some((parsed.major, 0)),
+        EngineKind::MySql | EngineKind::MariaDb => Some((parsed.major, parsed.minor)),
+        EngineKind::Postgres
+        | EngineKind::CockroachDb
+        | EngineKind::Redshift
+        | EngineKind::Sqlite
+        | EngineKind::DuckDb
+        | EngineKind::LibSql
+        | EngineKind::ClickHouse
+        | EngineKind::Mssql => Some((parsed.major, 0)),
     }
 }
 
@@ -928,8 +953,15 @@ pub fn validate_compare_compatibility(
     }
 
     let same_family = match desired.engine_kind {
-        EngineKind::MySql => (dv.major, dv.minor) == (tv.major, tv.minor),
-        EngineKind::Postgres => dv.major == tv.major,
+        EngineKind::MySql | EngineKind::MariaDb => (dv.major, dv.minor) == (tv.major, tv.minor),
+        EngineKind::Postgres
+        | EngineKind::CockroachDb
+        | EngineKind::Redshift
+        | EngineKind::Sqlite
+        | EngineKind::DuckDb
+        | EngineKind::LibSql
+        | EngineKind::ClickHouse
+        | EngineKind::Mssql => dv.major == tv.major,
     };
     if !same_family {
         return Err(EngineError::new(
@@ -982,9 +1014,14 @@ pub fn compute_database_schema_digest(
 
     // ADR-0014 locked V1 domain tags: deliberately keep `MYSQL84`/`PG17` so existing M5 golden
     // fixtures and persisted V1 snapshots preserve byte-identical digests.
+    let dynamic_tag;
     feed(match endpoint.engine_kind {
         EngineKind::MySql => b"MYSQL84",
         EngineKind::Postgres => b"PG17",
+        other => {
+            dynamic_tag = other.as_slug().to_ascii_uppercase();
+            dynamic_tag.as_bytes()
+        }
     });
     feed(endpoint.database.as_bytes());
     if let Some(schema) = &endpoint.schema {

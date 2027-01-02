@@ -1008,23 +1008,23 @@ fn mysql_req(
     safety: SafetyProfile,
     purpose: SessionPurpose,
 ) -> SessionConnectRequest {
-    SessionConnectRequest {
-        connection_id: conn_id.clone(),
-        config_revision: 1,
-        engine_kind: EngineKind::MySql,
-        host: "127.0.0.1".to_owned(),
+    SessionConnectRequest::tcp(
+        conn_id.clone(),
+        1,
+        EngineKind::MySql,
+        "127.0.0.1",
         port,
-        username: user.to_owned(),
-        credential: EphemeralCredential::new(pass),
-        database: db.map(ToOwned::to_owned),
-        schema: None,
-        tls_policy: tls,
-        ssh_policy: tableray_domain::SshPolicy::None,
-        ssh_credential: None,
-        safety_profile: safety,
+        user,
+        EphemeralCredential::new(pass),
+        db.map(ToOwned::to_owned),
+        None,
+        tls,
+        tableray_domain::SshPolicy::None,
+        None,
+        safety,
         purpose,
-        timezone_policy: None,
-    }
+        None,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1038,23 +1038,23 @@ fn pg_req(
     safety: SafetyProfile,
     purpose: SessionPurpose,
 ) -> SessionConnectRequest {
-    SessionConnectRequest {
-        connection_id: conn_id.clone(),
-        config_revision: 1,
-        engine_kind: EngineKind::Postgres,
-        host: "127.0.0.1".to_owned(),
+    SessionConnectRequest::tcp(
+        conn_id.clone(),
+        1,
+        EngineKind::Postgres,
+        "127.0.0.1",
         port,
-        username: user.to_owned(),
-        credential: EphemeralCredential::new(pass),
-        database: Some(db.to_owned()),
-        schema: None,
-        tls_policy: tls,
-        ssh_policy: tableray_domain::SshPolicy::None,
-        ssh_credential: None,
-        safety_profile: safety,
+        user,
+        EphemeralCredential::new(pass),
+        Some(db.to_owned()),
+        None,
+        tls,
+        tableray_domain::SshPolicy::None,
+        None,
+        safety,
         purpose,
-        timezone_policy: None,
-    }
+        None,
+    )
 }
 
 fn mysql_table_id(conn_id: &ConnectionId, db: &str, table: &str) -> ObjectIdentity {

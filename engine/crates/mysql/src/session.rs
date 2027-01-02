@@ -69,16 +69,34 @@ impl DatabaseDriver for MySqlDriver {
     ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>> {
         Box::pin(async move {
             let purpose = req.purpose;
+            let tableray_domain::ConnectionEndpoint::Tcp {
+                host,
+                port,
+                username,
+                tls_policy,
+                ssh_policy,
+                ..
+            } = req.endpoint
+            else {
+                return Err(EngineError::new(
+                    ErrorCategory::Protocol,
+                    ExecutionPhase::Connect,
+                    KnownEffect::None,
+                    false,
+                    "MySQL 驱动仅支持 TCP 网络连接端点。",
+                    "请检查连接配置端点类型是否为 TCP。",
+                ));
+            };
             let params = MySqlConnectParams {
                 connection_id: req.connection_id,
                 config_revision: req.config_revision,
-                host: req.host,
-                port: req.port,
-                user: req.username,
+                host,
+                port,
+                user: username,
                 password: req.credential,
                 database: req.database,
-                tls_policy: req.tls_policy,
-                ssh_policy: req.ssh_policy,
+                tls_policy,
+                ssh_policy,
                 ssh_credential: req.ssh_credential,
                 safety_profile: req.safety_profile,
             };

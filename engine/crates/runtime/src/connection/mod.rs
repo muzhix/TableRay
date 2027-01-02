@@ -34,7 +34,7 @@ pub async fn test_connection(
     };
 
     let safety_profile = req.safety_profile;
-    let tls_requested = !matches!(req.tls_policy, tableray_domain::TlsPolicy::Disabled);
+    let tls_requested = req.endpoint.is_tls_requested();
     let mut connect_req = req;
     connect_req.purpose = SessionPurpose::Metadata;
 
@@ -113,7 +113,7 @@ pub fn export_profiles_sanitized(
     };
 
     let bundle = SanitizedProfileBundle {
-        schema_v: 2,
+        schema_v: 3,
         exported_at: utc_rfc3339_now(),
         profiles: filtered,
     };
@@ -146,14 +146,14 @@ pub fn import_profiles_sanitized(
         )
     })?;
 
-    if bundle.schema_v != 1 && bundle.schema_v != 2 {
+    if !matches!(bundle.schema_v, 1..=3) {
         return Err(EngineError::new(
             ErrorCategory::Protocol,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
             format!("不支持的连接清单格式版本 schema_v={}。", bundle.schema_v),
-            "请升级 TableRay 或使用 v1 / v2 清单格式。",
+            "请升级 TableRay 或使用 v1 / v2 / v3 清单格式。",
         ));
     }
 
@@ -166,14 +166,9 @@ pub fn import_profiles_sanitized(
             environment_tag: entry.environment_tag,
             safety_profile: entry.safety_profile,
             engine_kind: entry.engine_kind,
-            host: entry.host,
-            port: entry.port,
-            username: entry.username,
+            endpoint: entry.endpoint.sanitized(),
             default_database: entry.default_database,
             timezone_policy: entry.timezone_policy,
-            tls_policy: entry.tls_policy,
-            ssh_policy: entry.ssh_policy.sanitized(),
-            credential_ref: None,
         })?;
         imported.push(saved.profile);
     }
@@ -214,14 +209,10 @@ pub fn connect_request_from_profile_with_ssh(
         connection_id: profile.connection_id.clone(),
         config_revision: profile.config_revision,
         engine_kind: profile.engine_kind,
-        host: profile.host.clone(),
-        port: profile.port,
-        username: profile.username.clone(),
+        endpoint: profile.endpoint.clone(),
         credential,
         database: database_override.or_else(|| profile.default_database.clone()),
         schema: schema_override,
-        tls_policy: profile.tls_policy.clone(),
-        ssh_policy: profile.ssh_policy.clone(),
         ssh_credential,
         safety_profile: profile.safety_profile,
         purpose,
@@ -290,7 +281,9 @@ fn map_connect_error_to_test_result(err: &EngineError) -> ConnectionTestResult {
 
 #[cfg(test)]
 mod tests {
-    use tableray_domain::{EnvironmentTag, SafetyProfile, SshPolicy, TlsPolicy};
+    use tableray_domain::{
+        ConnectionEndpoint, EnvironmentTag, SafetyProfile, SshPolicy, TlsPolicy,
+    };
 
     use super::*;
 
@@ -306,26 +299,28 @@ mod tests {
                 environment_tag: EnvironmentTag::prod(),
                 safety_profile: SafetyProfile::ReadOnlyGuard,
                 engine_kind: EngineKind::Postgres,
-                host: "127.0.0.1".to_owned(),
-                port: 15432,
-                username: "tableray_ro".to_owned(),
+                endpoint: ConnectionEndpoint::Tcp {
+                    host: "127.0.0.1".to_owned(),
+                    port: 15432,
+                    username: "tableray_ro".to_owned(),
+                    tls_policy: TlsPolicy::VerifyFull {
+                        custom_ca_pem: None,
+                    },
+                    ssh_policy: SshPolicy::None,
+                    credential_ref: Some("secret_keychain_ref_do_not_export".to_owned()),
+                },
                 default_database: Some("tableray_m0".to_owned()),
                 timezone_policy: Some("UTC".to_owned()),
-                tls_policy: TlsPolicy::VerifyFull {
-                    custom_ca_pem: None,
-                },
-                ssh_policy: SshPolicy::None,
-                credential_ref: Some("secret_keychain_ref_do_not_export".to_owned()),
             })
             .expect("save");
 
         let json = export_profiles_sanitized(&store, &[saved.profile.connection_id])
             .expect("export sanitized");
         assert!(!json.contains("secret_keychain_ref_do_not_export"));
-        assert!(!json.contains("credential_ref"));
         assert!(!json.contains("password"));
-        assert!(json.contains("\"schema_v\": 2"));
+        assert!(json.contains("\"schema_v\": 3"));
         assert!(json.contains("\"engine_kind\": \"postgres\""));
+        assert!(json.contains("\"kind\": \"tcp\""));
 
         let dir2 = tempfile::tempdir().expect("tempdir2");
         let store2 = LocalStore::open(dir2.path()).expect("store2");
@@ -335,7 +330,7 @@ mod tests {
         assert_eq!(imported[0].engine_kind, EngineKind::Postgres);
         assert_eq!(imported[0].safety_profile, SafetyProfile::ReadOnlyGuard);
         assert_eq!(imported[0].config_revision, 1);
-        assert!(imported[0].credential_ref.is_none());
+        assert!(imported[0].credential_ref().is_none());
 
         // Legacy schema_v=1 bundle compatibility (`"dialect": "MySql84"` / `"Postgres17"`).
         let legacy_v1_json = r#"{
