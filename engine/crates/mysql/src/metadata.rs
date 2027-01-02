@@ -20,6 +20,7 @@ use crate::session::{
 
 pub(crate) async fn inspect_capabilities(
     conn: &mut Conn,
+    engine_kind: EngineKind,
     safety_profile: SafetyProfile,
     cached_raw_version: &str,
     cached_parsed: Option<&ServerVersion>,
@@ -34,11 +35,11 @@ pub(crate) async fn inspect_capabilities(
         row.unwrap_or_else(|| (cached_raw_version.to_owned(), String::new(), 0));
     let parsed_version = cached_parsed
         .cloned()
-        .or_else(|| parse_server_version(EngineKind::MySql, &server_version));
+        .or_else(|| parse_server_version(engine_kind, &server_version));
     let server_read_only = ro_flag == 1;
 
     Ok(CapabilityMatrix::derive_from_probe(
-        EngineKind::MySql,
+        engine_kind,
         server_version,
         parsed_version,
         account_context,
@@ -292,7 +293,9 @@ pub(crate) async fn describe_table_edit_capability(
                     ColumnEditMode::ReadOnly {
                         reason: "主键列不允许在已有行上原位修改。".to_owned(),
                     }
-                } else if is_mysql_non_text_editable_type(&data_type) {
+                } else if !crate::adapter::is_mariadb_special_string_type(&data_type)
+                    && is_mysql_non_text_editable_type(&data_type)
+                {
                     ColumnEditMode::NullOnlyWhenNullable {
                         reason: format!(
                             "类型 {data_type} 不可原位文本编辑（可查看/导出；可空列允许置为 NULL）。"

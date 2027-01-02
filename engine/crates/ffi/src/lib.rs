@@ -389,6 +389,8 @@ impl CoreEngineHandle {
         let registrations = vec![
             #[cfg(feature = "engine-mysql")]
             tableray_mysql::registration(),
+            #[cfg(feature = "engine-mysql")]
+            tableray_mysql::mariadb_registration(),
             #[cfg(feature = "engine-postgres")]
             tableray_postgres::registration(),
             #[cfg(feature = "engine-sqlite")]

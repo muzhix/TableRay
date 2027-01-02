@@ -707,7 +707,7 @@ flowchart LR
 | `ME2-03` | `2A` | `tableray-sqlite` 驱动与本地文件端到端闭环（Tier 1 默认） | `已完成` | `tableray-sqlite`（`rusqlite 0.44` 独立线程 actor + `sqlite3_interrupt` 原语取消 + `BEGIN IMMEDIATE` 行级并发复核 + `ReadOnlyGuard` 双重只读锁 + 完整 6-SPI）· `Dialect*Meta::Generic` 扩展 · `cargo clippy --workspace --all-targets -- -D warnings` · `./scripts/check-boundaries.sh` · `cargo test --workspace`（`tableray-sqlite` 4/4 全绿）· Swift FFI 端到端闭环全绿 | 无阻断项；默认启用 `engine-sqlite` feature |
 | `ME2-04` | `2A` | `tableray-duckdb` 嵌入式分析驱动（Feature · Tier 2） | `待启动` | — | 依赖 `ME2-03` |
 | `ME2-05` | `2A` | `tableray-libsql` 驱动（Feature · 本地文件 & Turso HTTP） | `待启动` | — | 依赖 `ME2-03` |
-| `ME2-06` | `2B` | MariaDB 专属适配（MySQL 协议复用 · Tier 1/2） | `待启动` | — | 依赖 `ME2-02` |
+| `ME2-06` | `2B` | MariaDB 专属适配（MySQL 协议复用 · Tier 1/2） | `已完成` | `tableray-mysql::adapter`（零重复协议复用 + `mariadb_registration()` 6-SPI 一致性 + `json_valid(...)` 隐式约束过滤 + `WITH SYSTEM VERSIONING`/`SEQUENCE` 显式未覆盖 + `UUID`/`INET4`/`INET6` 文本保真）· `cargo clippy --workspace --all-targets -- -D warnings` · `./scripts/check-boundaries.sh` · `cargo test --workspace` 全绿 | `mariadb:10.11`/`11.4` 实机 Docker 容器验证并入 `ME2-10` 矩阵检验 |
 | `ME2-07` | `2B` | CockroachDB & Amazon Redshift 专属适配（PG 协议复用 · Tier 2） | `待启动` | — | 依赖 `ME2-02` |
 | `ME2-08` | `2C` | `tableray-clickhouse` HTTP 流式分析驱动（Feature · Tier 2） | `待启动` | — | 依赖 `ME2-02` |
 | `ME2-09` | `2C` | `tableray-mssql` TDS 驱动（Feature · Tier 1/2） | `待启动` | — | 依赖 `ME2-02` |

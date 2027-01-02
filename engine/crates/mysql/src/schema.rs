@@ -43,6 +43,8 @@ pub(crate) async fn table_exists(
 pub(crate) async fn capture_table_schema_snapshot(
     conn: &mut Conn,
     target: &ObjectIdentity,
+    engine_kind: EngineKind,
+    is_mariadb: bool,
     cached_version: &str,
     features: &EngineFeatureFlags,
 ) -> Result<TableSchemaSnapshot, EngineError> {
@@ -393,6 +395,9 @@ pub(crate) async fn capture_table_schema_snapshot(
             .unwrap_or_default();
         chk_rows
             .into_iter()
+            .filter(|(_, expression)| {
+                !(is_mariadb && crate::adapter::is_mariadb_implicit_json_check(expression))
+            })
             .map(|(name, expression)| CheckConstraintSpec { name, expression })
             .collect()
     } else {
@@ -450,6 +455,14 @@ pub(crate) async fn capture_table_schema_snapshot(
         _ => String::new(),
     };
 
+    if is_mariadb {
+        uncovered_items.extend(crate::adapter::detect_mariadb_uncovered_objects(
+            &raw_ddl,
+            &target.object_name,
+            None,
+        ));
+    }
+
     let table_meta = DialectTableMeta::MySql {
         engine,
         charset: table_charset,
@@ -475,7 +488,7 @@ pub(crate) async fn capture_table_schema_snapshot(
 
     Ok(TableSchemaSnapshot {
         identity: target.clone(),
-        engine_kind: EngineKind::MySql,
+        engine_kind,
         server_version: version,
         snapshot_revision: now_secs,
         schema_digest,

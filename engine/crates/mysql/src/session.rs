@@ -119,6 +119,7 @@ struct MySqlCancelHandle {
     ssh_credential: Option<EphemeralCredential>,
     target_pid: u64,
     expected_server_uuid: String,
+    engine_kind: EngineKind,
     session_gen: SessionGeneration,
 }
 
@@ -146,10 +147,11 @@ impl DriverCancelHandle for MySqlCancelHandle {
                 ssh_credential: self.ssh_credential.clone(),
                 safety_profile: SafetyProfile::ReadOnlyGuard,
             };
-            let mut control = MySqlSession::connect_with_purpose(
+            let mut control = MySqlSession::connect_with_engine_kind(
                 control_params,
                 self.session_gen,
                 SessionPurpose::Control,
+                self.engine_kind,
             )
             .await?;
 
@@ -181,6 +183,7 @@ impl DriverCancelHandle for MySqlCancelHandle {
 /// Isolated physical MySQL session bound to a `SessionGeneration`, `ServerVersion`, and `CONNECTION_ID()`.
 pub struct MySqlSession {
     pub(crate) conn: Conn,
+    engine_kind: EngineKind,
     connection_id: u64,
     server_uuid: String,
     raw_server_version: String,
@@ -212,6 +215,15 @@ impl MySqlSession {
         params: MySqlConnectParams,
         session_gen: SessionGeneration,
         purpose: SessionPurpose,
+    ) -> Result<Self, EngineError> {
+        Self::connect_with_engine_kind(params, session_gen, purpose, EngineKind::MySql).await
+    }
+
+    pub async fn connect_with_engine_kind(
+        params: MySqlConnectParams,
+        session_gen: SessionGeneration,
+        purpose: SessionPurpose,
+        engine_kind: EngineKind,
     ) -> Result<Self, EngineError> {
         validate_tls_policy_for_host(&params.tls_policy, &params.host)?;
         let tls_plan = build_tls_client_plan(&params.tls_policy)?;
@@ -357,9 +369,9 @@ impl MySqlSession {
         } else {
             current_user
         };
-        let parsed_version = parse_server_version(EngineKind::MySql, &raw_server_version);
+        let parsed_version = parse_server_version(engine_kind, &raw_server_version);
         let (support_tier, features, _) =
-            probe_support_tier_and_features(EngineKind::MySql, parsed_version.as_ref());
+            probe_support_tier_and_features(engine_kind, parsed_version.as_ref());
 
         // 2. Instance identity probe (never queries @@GLOBAL.server_uuid on MariaDB/variants).
         let server_uuid = probe_instance_identity(&mut conn, parsed_version.as_ref()).await;
@@ -399,7 +411,7 @@ impl MySqlSession {
         }
 
         let capability_matrix = CapabilityMatrix::derive_from_probe(
-            EngineKind::MySql,
+            engine_kind,
             raw_server_version.clone(),
             parsed_version.clone(),
             account_context.clone(),
@@ -420,6 +432,7 @@ impl MySqlSession {
             ssh_credential: control_ssh_credential,
             target_pid: connection_id,
             expected_server_uuid: server_uuid.clone(),
+            engine_kind,
             session_gen,
         });
 
@@ -433,6 +446,7 @@ impl MySqlSession {
 
         Ok(Self {
             conn,
+            engine_kind,
             connection_id,
             server_uuid,
             raw_server_version,
@@ -563,7 +577,7 @@ impl MySqlSession {
 
 impl DriverSession for MySqlSession {
     fn engine_kind(&self) -> EngineKind {
-        EngineKind::MySql
+        self.engine_kind
     }
 
     fn session_gen(&self) -> SessionGeneration {
@@ -608,6 +622,7 @@ impl DriverSession for MySqlSession {
         Box::pin(async move {
             let matrix = crate::metadata::inspect_capabilities(
                 &mut self.conn,
+                self.engine_kind,
                 self.safety_profile,
                 &self.raw_server_version,
                 self.parsed_version.as_ref(),
@@ -683,9 +698,13 @@ impl DriverSession for MySqlSession {
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableSchemaSnapshot, EngineError>> {
         Box::pin(async move {
+            let is_mariadb =
+                crate::adapter::is_mariadb_context(self.engine_kind, self.parsed_version.as_ref());
             crate::schema::capture_table_schema_snapshot(
                 &mut self.conn,
                 target,
+                self.engine_kind,
+                is_mariadb,
                 &self.raw_server_version,
                 &self.features,
             )

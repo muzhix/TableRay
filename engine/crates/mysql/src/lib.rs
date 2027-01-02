@@ -2,6 +2,7 @@
 //!
 //! Boundary: `CLOSED` crate. May only depend on `tableray-domain` and `tableray-transport`.
 
+pub(crate) mod adapter;
 pub(crate) mod apply;
 pub(crate) mod ddl_planner;
 pub(crate) mod decode;
@@ -19,6 +20,10 @@ use tableray_domain::{
     DialectSyntax, DriverDescriptor, EngineKind, EngineRegistration,
 };
 
+pub use adapter::{
+    MariaDbDdlPlanner, MariaDbDriver, MariaDbMigrationEmitter, MariaDbNormalizer,
+    MariaDbSqlDumpEmitter, MariaDbSyntax, mariadb_descriptor, mariadb_registration,
+};
 pub use ddl_planner::MySqlDdlPlanner;
 pub use dump::MySqlSqlDumpEmitter;
 pub use normalizer::{MySqlMigrationEmitter, MySqlNormalizer};
