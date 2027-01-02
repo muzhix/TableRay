@@ -2,6 +2,7 @@
 //!
 //! Boundary: `CLOSED` crate. May only depend on `tableray-domain` and `tableray-transport`.
 
+pub(crate) mod adapter;
 pub(crate) mod apply;
 pub(crate) mod ddl_planner;
 pub(crate) mod decode;
@@ -19,6 +20,10 @@ use tableray_domain::{
     DialectSyntax, DriverDescriptor, EngineKind, EngineRegistration,
 };
 
+pub use adapter::{
+    CockroachDriver, PgDerivativeAdapter, RedshiftDriver, cockroach_descriptor,
+    cockroach_registration, redshift_descriptor, redshift_registration,
+};
 pub use ddl_planner::PostgresDdlPlanner;
 pub use dump::PostgresSqlDumpEmitter;
 pub use normalizer::{PostgresMigrationEmitter, PostgresNormalizer};

@@ -111,6 +111,7 @@ impl DatabaseDriver for PostgresDriver {
 pub struct PostgresSession {
     client: Client,
     conn_task: JoinHandle<()>,
+    engine_kind: EngineKind,
     backend_pid: i32,
     short_server_version: String,
     parsed_version: Option<ServerVersion>,
@@ -144,6 +145,15 @@ impl PostgresSession {
         params: PostgresConnectParams,
         session_gen: SessionGeneration,
         purpose: SessionPurpose,
+    ) -> Result<Self, EngineError> {
+        Self::connect_with_engine_kind(params, session_gen, purpose, EngineKind::Postgres).await
+    }
+
+    pub async fn connect_with_engine_kind(
+        params: PostgresConnectParams,
+        session_gen: SessionGeneration,
+        purpose: SessionPurpose,
+        engine_kind: EngineKind,
     ) -> Result<Self, EngineError> {
         validate_tls_policy_for_host(&params.tls_policy, &params.host)?;
         let tls_plan = build_tls_client_plan(&params.tls_policy)?;
@@ -405,7 +415,7 @@ impl PostgresSession {
         };
 
         let (support_tier, features, _) =
-            probe_support_tier_and_features(EngineKind::Postgres, parsed_version.as_ref());
+            probe_support_tier_and_features(engine_kind, parsed_version.as_ref());
         let server_flavor = parsed_version
             .as_ref()
             .map(|v| v.flavor.clone())
@@ -414,8 +424,15 @@ impl PostgresSession {
         if params.safety_profile == SafetyProfile::ReadOnlyGuard
             && purpose != SessionPurpose::Control
         {
+            let ro_stmt = if engine_kind == EngineKind::CockroachDb
+                || server_flavor == ServerFlavor::CockroachDb
+            {
+                "SET default_transaction_read_only = on"
+            } else {
+                "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"
+            };
             client
-                .batch_execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+                .batch_execute(ro_stmt)
                 .await
                 .map_err(|err| map_pg_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
             let ro_row = client
@@ -439,7 +456,7 @@ impl PostgresSession {
         }
 
         let capability_matrix = CapabilityMatrix::derive_from_probe(
-            EngineKind::Postgres,
+            engine_kind,
             short_server_version.clone(),
             parsed_version.clone(),
             account_context.clone(),
@@ -459,6 +476,7 @@ impl PostgresSession {
         Ok(Self {
             client,
             conn_task,
+            engine_kind,
             backend_pid,
             short_server_version,
             parsed_version,
@@ -576,8 +594,18 @@ impl PostgresSession {
         Ok(PostgresResultSet { columns, rows })
     }
 
-    /// Requests cancellation of another backend via `pg_cancel_backend(pid)` from a dedicated `Control` session.
+    /// Requests cancellation of another backend via `pg_cancel_backend(pid)` (or `CANCEL <pid>` on Redshift).
     pub async fn pg_cancel_backend(&self, target_pid: i32) -> Result<bool, EngineError> {
+        if self.engine_kind == EngineKind::Redshift
+            || self.server_flavor == ServerFlavor::AmazonRedshift
+        {
+            let sql = crate::adapter::redshift_cancel_sql(target_pid);
+            self.client
+                .batch_execute(&sql)
+                .await
+                .map_err(|err| map_pg_error(&err, ExecutionPhase::Cancel, KnownEffect::Unknown))?;
+            return Ok(true);
+        }
         let row = self
             .client
             .query_one("SELECT pg_cancel_backend($1)", &[&target_pid])
@@ -618,7 +646,7 @@ impl PostgresSession {
 
 impl DriverSession for PostgresSession {
     fn engine_kind(&self) -> EngineKind {
-        EngineKind::Postgres
+        self.engine_kind
     }
 
     fn session_gen(&self) -> SessionGeneration {
@@ -663,6 +691,7 @@ impl DriverSession for PostgresSession {
         Box::pin(async move {
             let matrix = crate::metadata::inspect_capabilities(
                 &self.client,
+                self.engine_kind,
                 self.safety_profile,
                 &self.short_server_version,
                 self.parsed_version.as_ref(),
@@ -1382,24 +1411,13 @@ pub(crate) fn map_pg_error(
     known_effect: KnownEffect,
 ) -> EngineError {
     if let Some(db_err) = err.as_db_error() {
-        let code = db_err.code().code().to_owned();
-        let category = match code.as_str() {
-            "28P01" | "28000" => ErrorCategory::Auth,
-            "42501" | "25006" => ErrorCategory::Permission,
-            "42601" => ErrorCategory::Syntax,
-            c if c.starts_with("23") => ErrorCategory::Constraint,
-            "57014" => ErrorCategory::Cancelled,
-            _ => ErrorCategory::Protocol,
-        };
-        return EngineError::new(
-            category,
+        return crate::adapter::classify_pg_sqlstate(
+            db_err.code().code(),
+            db_err.message(),
             phase,
             known_effect,
-            false,
-            format!("PostgreSQL error ({code}): {}", db_err.message()),
-            "Inspect the PostgreSQL SQLSTATE and statement context.",
-        )
-        .with_server_meta(None, Some(code), err.to_string());
+            err.to_string(),
+        );
     }
 
     EngineError::new(

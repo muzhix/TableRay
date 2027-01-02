@@ -19,6 +19,7 @@ use crate::session::{PgParamValue, map_pg_error, quote_pg_ident, typed_value_to_
 
 pub(crate) async fn inspect_capabilities(
     client: &Client,
+    engine_kind: EngineKind,
     safety_profile: SafetyProfile,
     cached_short_version: &str,
     cached_parsed: Option<&ServerVersion>,
@@ -40,7 +41,7 @@ pub(crate) async fn inspect_capabilities(
     };
 
     Ok(CapabilityMatrix::derive_from_probe(
-        EngineKind::Postgres,
+        engine_kind,
         cached_short_version.to_owned(),
         cached_parsed.cloned(),
         account_context,
@@ -130,15 +131,10 @@ pub(crate) async fn list_objects(
     validate_sql_identifier(schema, "schema")?;
 
     if *flavor != ServerFlavor::PostgresOfficial {
-        // Standard `information_schema` fallback for PG-wire derivative flavors (Redshift, CRDB, etc.).
+        // Catalog-adapted fallback for PG-wire derivatives (Redshift SVV_TABLES / CRDB information_schema).
+        let sql = crate::adapter::catalog_list_objects_sql(flavor);
         let rows = client
-            .query(
-                "SELECT table_name, table_type
-                 FROM information_schema.tables
-                 WHERE table_schema = $1
-                 ORDER BY table_type ASC, table_name ASC",
-                &[&schema],
-            )
+            .query(sql, &[&schema])
             .await
             .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
         return Ok(rows

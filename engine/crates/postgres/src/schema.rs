@@ -72,15 +72,10 @@ pub(crate) async fn capture_table_schema_snapshot(
     };
 
     if *flavor != ServerFlavor::PostgresOfficial {
-        // Read-only `information_schema` fallback for non-official PG-wire derivatives.
+        // Catalog-adapted fallback for PG-wire derivatives (Redshift SVV_COLUMNS / CRDB information_schema).
+        let col_sql = crate::adapter::catalog_list_columns_sql(flavor);
         let col_rows = client
-            .query(
-                "SELECT ordinal_position::int, column_name, data_type, is_nullable, column_default
-                 FROM information_schema.columns
-                 WHERE table_schema = $1 AND table_name = $2
-                 ORDER BY ordinal_position ASC",
-                &[&schema_name, &target.object_name],
-            )
+            .query(col_sql, &[&schema_name, &target.object_name])
             .await
             .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
         let columns: Vec<ColumnSchemaSpec> = col_rows

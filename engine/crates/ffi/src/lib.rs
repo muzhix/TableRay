@@ -393,6 +393,10 @@ impl CoreEngineHandle {
             tableray_mysql::mariadb_registration(),
             #[cfg(feature = "engine-postgres")]
             tableray_postgres::registration(),
+            #[cfg(feature = "engine-postgres")]
+            tableray_postgres::cockroach_registration(),
+            #[cfg(feature = "engine-postgres")]
+            tableray_postgres::redshift_registration(),
             #[cfg(feature = "engine-sqlite")]
             tableray_sqlite::registration(),
         ];

@@ -135,6 +135,21 @@ impl CapabilityMatrix {
         // Preserve cross_env_compare upper bound (`PlanOnly`) in all modes.
         cross_env_compare = cross_env_compare.cap_at(CapabilityLevel::PlanOnly);
 
+        // Analytical / OLAP engines explicitly disable cross-env compare (and Redshift disables import).
+        if matches!(
+            engine_kind,
+            EngineKind::DuckDb | EngineKind::ClickHouse | EngineKind::Redshift
+        ) {
+            let reason = "分析型引擎在阶段二不支持跨环境结构比较与自动迁移。".to_owned();
+            cross_env_compare = cross_env_compare.cap_at(CapabilityLevel::Unavailable { reason });
+        }
+        if engine_kind == EngineKind::Redshift {
+            let reason =
+                "Amazon Redshift 在阶段二不支持直连批量参数化写入导入（建议使用 COPY/S3）。"
+                    .to_owned();
+            import_data = import_data.cap_at(CapabilityLevel::Unavailable { reason });
+        }
+
         let matrix = Self {
             engine_kind,
             server_version,

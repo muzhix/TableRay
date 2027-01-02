@@ -708,7 +708,7 @@ flowchart LR
 | `ME2-04` | `2A` | `tableray-duckdb` 嵌入式分析驱动（Feature · Tier 2） | `待启动` | — | 依赖 `ME2-03` |
 | `ME2-05` | `2A` | `tableray-libsql` 驱动（Feature · 本地文件 & Turso HTTP） | `待启动` | — | 依赖 `ME2-03` |
 | `ME2-06` | `2B` | MariaDB 专属适配（MySQL 协议复用 · Tier 1/2） | `已完成` | `tableray-mysql::adapter`（零重复协议复用 + `mariadb_registration()` 6-SPI 一致性 + `json_valid(...)` 隐式约束过滤 + `WITH SYSTEM VERSIONING`/`SEQUENCE` 显式未覆盖 + `UUID`/`INET4`/`INET6` 文本保真）· `cargo clippy --workspace --all-targets -- -D warnings` · `./scripts/check-boundaries.sh` · `cargo test --workspace` 全绿 | `mariadb:10.11`/`11.4` 实机 Docker 容器验证并入 `ME2-10` 矩阵检验 |
-| `ME2-07` | `2B` | CockroachDB & Amazon Redshift 专属适配（PG 协议复用 · Tier 2） | `待启动` | — | 依赖 `ME2-02` |
+| `ME2-07` | `2B` | CockroachDB & Amazon Redshift 专属适配（PG 协议复用 · Tier 2） | `已完成` | `tableray-postgres::adapter`（`cockroach_registration()` + `redshift_registration()` 零重复复用、`SQLSTATE 40001` 非自动重放冲突归类、Redshift `SVV_TABLES`/`SVV_COLUMNS` 与 `CANCEL <pid>` 路由及分析只读降级）· `cargo clippy --workspace --all-targets -- -D warnings` · `./scripts/check-boundaries.sh` · `cargo test --workspace` 全绿 | CockroachDB 容器验收并入 `ME2-10`；Amazon Redshift 云端实机集群按计划标注「云端实机未验证」 |
 | `ME2-08` | `2C` | `tableray-clickhouse` HTTP 流式分析驱动（Feature · Tier 2） | `待启动` | — | 依赖 `ME2-02` |
 | `ME2-09` | `2C` | `tableray-mssql` TDS 驱动（Feature · Tier 1/2） | `待启动` | — | 依赖 `ME2-02` |
 | `ME2-10` | `收口` | 阶段二全量多引擎验收矩阵、包体冷启动门禁与三维签收 | `待启动` | — | 依赖 `ME2-03..ME2-09` |
