@@ -12,8 +12,8 @@ public extension SchemaCompareViewModel {
             errorMessage = "请先选择期望结构（源端）和准备修改（目标端）连接配置。"
             return
         }
-        if desired.dialect != target.dialect {
-            errorMessage = "不支持跨方言比较（\(desired.dialect.rawValue) 与 \(target.dialect.rawValue)）。请选择同方言环境。"
+        if desired.engineKind != target.engineKind {
+            errorMessage = "不支持跨方言比较（\(desired.engineKind.rawValue) 与 \(target.engineKind.rawValue)）。请选择同方言环境。"
             return
         }
         let dDb = desiredDatabase.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,8 +62,8 @@ public extension SchemaCompareViewModel {
             transientSshPasswords.removeAll()
         }
 
-        let desiredSchemaOpt = normalizeOptionalSchema(desiredSchema, dialect: desired.profile.dialect)
-        let targetSchemaOpt = normalizeOptionalSchema(targetSchema, dialect: target.profile.dialect)
+        let desiredSchemaOpt = normalizeOptionalSchema(desiredSchema, dialect: desired.profile.engineKind)
+        let targetSchemaOpt = normalizeOptionalSchema(targetSchema, dialect: target.profile.engineKind)
         let desiredScope = makeScope(schema: desiredSchemaOpt, tableName: focusedTableName)
         let targetScope = makeScope(schema: targetSchemaOpt, tableName: focusedTableName)
         // ADR-0012 / E-08: NEVER persist either side's snapshot when ANY side is Protected / ReadOnlyGuard.
@@ -187,8 +187,8 @@ public extension SchemaCompareViewModel {
         return raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }.map(String.init).joined()
     }
 
-    private func normalizeOptionalSchema(_ raw: String, dialect: AppDialect) -> String? {
-        guard dialect == .postgres17 else { return nil }
+    private func normalizeOptionalSchema(_ raw: String, dialect: AppEngineKind) -> String? {
+        guard dialect == .postgres else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }

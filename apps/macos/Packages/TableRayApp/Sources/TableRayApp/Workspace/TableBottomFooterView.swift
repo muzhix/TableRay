@@ -6,6 +6,7 @@ import SwiftUI
 public struct TableBottomFooterView: View {
     public let state: TableTabDocumentState
     public let profile: AppConnectionProfile
+    public let capabilityMatrix: AppCapabilityMatrix?
     public let isApplying: Bool
     public let canDeleteSchemaSelection: Bool
     public let deleteSchemaHelpText: String
@@ -81,7 +82,8 @@ public struct TableBottomFooterView: View {
     @ViewBuilder
     private var rightSideControls: some View {
         if state.subViewMode == .data {
-            if state.editCapability?.editable == true, safetyProfile != .readOnlyGuard {
+            let allowsRowEdit = capabilityMatrix?.rowEdit.isExecutableOrVerifiable ?? (safetyProfile != .readOnlyGuard)
+            if state.editCapability?.editable == true, allowsRowEdit {
                 TableBottomFooterEditActions(
                     state: state,
                     environmentName: environmentName,
@@ -104,6 +106,7 @@ public struct TableBottomFooterView: View {
             TableSchemaFooterActions(
                 state: state,
                 profile: profile,
+                capabilityMatrix: capabilityMatrix,
                 isCompact: isCompactLayout,
                 canDeleteSelected: canDeleteSchemaSelection,
                 deleteHelpText: deleteSchemaHelpText,

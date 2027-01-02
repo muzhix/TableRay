@@ -45,7 +45,7 @@ public struct TableDdlPopoverView: View {
         if let snapshot {
             ReadOnlySqlCodeView(
                 text: snapshot.rawDdl,
-                dialect: snapshot.dialect,
+                dialect: snapshot.engineKind,
                 fontSize: preferences.sqlDefaultFontSize,
                 wordWrap: wordWrap,
                 onEscape: onDismiss
@@ -164,12 +164,12 @@ public struct TableDdlPopoverView: View {
     }
 
     private func formattedMetadata(for snapshot: AppTableSchemaSnapshot) -> String {
-        let dialectPrefix = snapshot.dialect == .mysql84 ? "MySQL" : "PostgreSQL"
-        let sourceLabel = snapshot.dialect == .mysql84 ? "SHOW CREATE TABLE" : "规范化 DDL"
+        let dialectPrefix = snapshot.engineKind == .mysql ? "MySQL" : "PostgreSQL"
+        let sourceLabel = snapshot.engineKind == .mysql ? "SHOW CREATE TABLE" : "规范化 DDL"
         let extra = snapshot.tableMetaCompactSummary
             ?? "\(snapshot.columns.count) 列 · \(snapshot.indexes.count) 索引"
         return [
-            "\(dialectPrefix) \(snapshot.dialectVersion)",
+            "\(dialectPrefix) \(snapshot.serverVersion)",
             sourceLabel,
             extra,
             "快照 \(snapshot.localCapturedTimeDisplay)",

@@ -5,12 +5,13 @@ use mysql_async::prelude::*;
 use mysql_async::{Conn, Params, Row, Value};
 use tableray_domain::{
     CheckConstraintSpec, ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointDisplay,
-    CompareEndpointIdentity, DATABASE_SCHEMA_SNAPSHOT_V1, DatabaseSchemaSnapshot, Dialect,
-    DialectColumnMeta, DialectIndexMeta, DialectTableMeta, EngineError, ErrorCategory,
-    ExecutionPhase, ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec, IndexSortDirection,
-    KnownEffect, ObjectIdentity, ObjectType, SchemaPermissionGap, SnapshotScopeKind,
-    TableSchemaSnapshot, TriggerSummary, UncoveredSchemaItem, compute_database_schema_digest,
-    compute_schema_snapshot_digest, validate_sql_identifier,
+    CompareEndpointIdentity, DATABASE_SCHEMA_SNAPSHOT_V1, DatabaseSchemaSnapshot,
+    DialectColumnMeta, DialectIndexMeta, DialectTableMeta, EngineError, EngineFeatureFlags,
+    EngineKind, ErrorCategory, ExecutionPhase, ForeignKeySpec, IndexKeyPart, IndexKind,
+    IndexSchemaSpec, IndexSortDirection, KnownEffect, ObjectIdentity, ObjectType,
+    SchemaPermissionGap, SnapshotScopeKind, TableSchemaSnapshot, TriggerSummary,
+    UncoveredSchemaItem, compute_database_schema_digest, compute_schema_snapshot_digest,
+    validate_sql_identifier,
 };
 
 use crate::session::{map_mysql_error, quote_mysql_ident};
@@ -42,15 +43,20 @@ pub(crate) async fn table_exists(
 pub(crate) async fn capture_table_schema_snapshot(
     conn: &mut Conn,
     target: &ObjectIdentity,
+    cached_version: &str,
+    features: &EngineFeatureFlags,
 ) -> Result<TableSchemaSnapshot, EngineError> {
     validate_sql_identifier(&target.database, "database")?;
     validate_sql_identifier(&target.object_name, "table")?;
 
-    let version: String = conn
-        .query_first("SELECT VERSION()")
-        .await
-        .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
-        .unwrap_or_else(|| "8.4".to_owned());
+    let version = if cached_version.trim().is_empty() {
+        conn.query_first("SELECT VERSION()")
+            .await
+            .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
+            .unwrap_or_else(|| "8.4".to_owned())
+    } else {
+        cached_version.to_owned()
+    };
 
     let db_val = Value::Bytes(target.database.as_bytes().to_vec());
     let tbl_val = Value::Bytes(target.object_name.as_bytes().to_vec());
@@ -107,15 +113,25 @@ pub(crate) async fn capture_table_schema_snapshot(
         .is_some_and(|opts| opts.to_ascii_lowercase().contains("partitioned"));
     let comment = table_comment.filter(|c| !c.is_empty());
 
-    // 2. Column definitions
+    // 2. Column definitions (routed by `supports_generated_columns`)
+    let col_sql = if features.supports_generated_columns {
+        "SELECT ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
+                COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
+                COLUMN_KEY, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+         ORDER BY ORDINAL_POSITION ASC"
+    } else {
+        "SELECT ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
+                COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
+                COLUMN_KEY, EXTRA, '' AS GENERATION_EXPRESSION, COLUMN_COMMENT
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+         ORDER BY ORDINAL_POSITION ASC"
+    };
     let col_rows: Vec<Row> = conn
         .exec(
-            "SELECT ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
-                    COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
-                    COLUMN_KEY, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT
-             FROM information_schema.COLUMNS
-             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-             ORDER BY ORDINAL_POSITION ASC",
+            col_sql,
             Params::Positional(vec![db_val.clone(), tbl_val.clone()]),
         )
         .await
@@ -194,14 +210,29 @@ pub(crate) async fn capture_table_schema_snapshot(
         });
     }
 
-    // 3. Indexes
+    // 3. Indexes (routed by `supports_expression_indexes` and `supports_invisible_indexes`)
+    let idx_sql = if features.supports_expression_indexes && features.supports_invisible_indexes {
+        "SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, EXPRESSION,
+                COLLATION, SUB_PART, INDEX_TYPE, IS_VISIBLE, INDEX_COMMENT
+         FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+         ORDER BY (INDEX_NAME = 'PRIMARY') DESC, INDEX_NAME ASC, SEQ_IN_INDEX ASC"
+    } else if features.supports_invisible_indexes {
+        "SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, NULL AS EXPRESSION,
+                COLLATION, SUB_PART, INDEX_TYPE, IS_VISIBLE, INDEX_COMMENT
+         FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+         ORDER BY (INDEX_NAME = 'PRIMARY') DESC, INDEX_NAME ASC, SEQ_IN_INDEX ASC"
+    } else {
+        "SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, NULL AS EXPRESSION,
+                COLLATION, SUB_PART, INDEX_TYPE, 'YES' AS IS_VISIBLE, INDEX_COMMENT
+         FROM information_schema.STATISTICS
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+         ORDER BY (INDEX_NAME = 'PRIMARY') DESC, INDEX_NAME ASC, SEQ_IN_INDEX ASC"
+    };
     let idx_rows: Vec<Row> = conn
         .exec(
-            "SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, EXPRESSION,
-                    COLLATION, SUB_PART, INDEX_TYPE, IS_VISIBLE, INDEX_COMMENT
-             FROM information_schema.STATISTICS
-             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-             ORDER BY (INDEX_NAME = 'PRIMARY') DESC, INDEX_NAME ASC, SEQ_IN_INDEX ASC",
+            idx_sql,
             Params::Positional(vec![db_val.clone(), tbl_val.clone()]),
         )
         .await
@@ -210,6 +241,13 @@ pub(crate) async fn capture_table_schema_snapshot(
     let mut index_order: Vec<String> = Vec::new();
     let mut index_map: BTreeMap<String, IndexSchemaSpec> = BTreeMap::new();
     let mut uncovered_items: Vec<UncoveredSchemaItem> = Vec::new();
+    if !features.supports_expression_indexes || !features.supports_invisible_indexes {
+        uncovered_items.push(UncoveredSchemaItem {
+            category: "index_catalog_limited".to_owned(),
+            name: "STATISTICS".to_owned(),
+            reason: "当前 MySQL 版本目录未提供 EXPRESSION / IS_VISIBLE 列，表达式索引与隐藏索引属性未纳入快照。".to_owned(),
+        });
+    }
     let mut seen_expr_indexes: HashSet<String> = HashSet::new();
 
     for row in idx_rows {
@@ -336,25 +374,35 @@ pub(crate) async fn capture_table_schema_snapshot(
         });
     }
 
-    // 5. Check constraints
-    let chk_rows: Vec<(String, String)> = conn
-        .exec(
-            "SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
-             FROM information_schema.TABLE_CONSTRAINTS tc
-             JOIN information_schema.CHECK_CONSTRAINTS cc
-               ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
-              AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
-             WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ?
-               AND tc.CONSTRAINT_TYPE = 'CHECK'
-             ORDER BY tc.CONSTRAINT_NAME ASC",
-            Params::Positional(vec![db_val.clone(), tbl_val.clone()]),
-        )
-        .await
-        .unwrap_or_default();
-    let check_constraints: Vec<CheckConstraintSpec> = chk_rows
-        .into_iter()
-        .map(|(name, expression)| CheckConstraintSpec { name, expression })
-        .collect();
+    // 5. Check constraints (routed by `supports_check_constraints_catalog`, MySQL >= 8.0.16)
+    let check_constraints: Vec<CheckConstraintSpec> = if features.supports_check_constraints_catalog
+    {
+        let chk_rows: Vec<(String, String)> = conn
+            .exec(
+                "SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+                 FROM information_schema.TABLE_CONSTRAINTS tc
+                 JOIN information_schema.CHECK_CONSTRAINTS cc
+                   ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+                  AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+                 WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ?
+                   AND tc.CONSTRAINT_TYPE = 'CHECK'
+                 ORDER BY tc.CONSTRAINT_NAME ASC",
+                Params::Positional(vec![db_val.clone(), tbl_val.clone()]),
+            )
+            .await
+            .unwrap_or_default();
+        chk_rows
+            .into_iter()
+            .map(|(name, expression)| CheckConstraintSpec { name, expression })
+            .collect()
+    } else {
+        uncovered_items.push(UncoveredSchemaItem {
+            category: "check_constraint_catalog_unavailable".to_owned(),
+            name: "CHECK_CONSTRAINTS".to_owned(),
+            reason: "当前服务端版本未提供 information_schema.CHECK_CONSTRAINTS 元数据视图，CHECK 约束未纳入快照。".to_owned(),
+        });
+        Vec::new()
+    };
 
     // 6. Triggers
     let trig_rows: Vec<(String, String, String)> = conn
@@ -427,8 +475,8 @@ pub(crate) async fn capture_table_schema_snapshot(
 
     Ok(TableSchemaSnapshot {
         identity: target.clone(),
-        dialect: Dialect::MySql84,
-        dialect_version: version,
+        engine_kind: EngineKind::MySql,
+        server_version: version,
         snapshot_revision: now_secs,
         schema_digest,
         captured_at: format_unix_rfc3339(now_secs),
@@ -449,6 +497,8 @@ pub(crate) async fn capture_database_schema_snapshot(
     endpoint: &CompareEndpointIdentity,
     display: &CompareEndpointDisplay,
     scope: &SnapshotScopeKind,
+    cached_version: &str,
+    features: &EngineFeatureFlags,
 ) -> Result<DatabaseSchemaSnapshot, EngineError> {
     validate_sql_identifier(&endpoint.database, "database")?;
     let single_table_filter = match scope {
@@ -459,7 +509,7 @@ pub(crate) async fn capture_database_schema_snapshot(
                 ExecutionPhase::Prepare,
                 KnownEffect::None,
                 false,
-                "MySQL 8.4 不支持 PostgreSQL 风格的 SingleSchema 比较范围。",
+                "MySQL 不支持 PostgreSQL 风格的 SingleSchema 比较范围。",
                 "请使用整库（WholeDatabase）或单表（SingleTable）比较范围。",
             ));
         }
@@ -469,12 +519,15 @@ pub(crate) async fn capture_database_schema_snapshot(
         }
     };
 
-    // Query 1: server version
-    let version: String = conn
-        .query_first("SELECT VERSION()")
-        .await
-        .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
-        .unwrap_or_else(|| endpoint.dialect_version.clone());
+    // Reuse handshake-cached server version (falls back to SELECT VERSION() only if empty).
+    let version: String = if cached_version.trim().is_empty() {
+        conn.query_first("SELECT VERSION()")
+            .await
+            .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
+            .unwrap_or_else(|| endpoint.server_version.clone())
+    } else {
+        cached_version.to_owned()
+    };
 
     let db_val = Value::Bytes(endpoint.database.as_bytes().to_vec());
 
@@ -508,8 +561,8 @@ pub(crate) async fn capture_database_schema_snapshot(
     let captured_at = format_unix_rfc3339(now_secs);
 
     let mut effective_endpoint = endpoint.clone();
-    effective_endpoint.dialect = Dialect::MySql84;
-    effective_endpoint.dialect_version = version.clone();
+    effective_endpoint.engine_kind = EngineKind::MySql;
+    effective_endpoint.server_version = version.clone();
     effective_endpoint.schema = None;
 
     // Query 3: batch TABLES (+ views for uncovered_items)
@@ -633,21 +686,43 @@ pub(crate) async fn capture_database_schema_snapshot(
         }
     };
 
-    // Query 4: batch COLUMNS
-    let col_sql = if single_table_filter.is_some() {
-        "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
-                COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
-                COLUMN_KEY, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT
-         FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-         ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC"
-    } else {
-        "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
-                COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
-                COLUMN_KEY, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT
-         FROM information_schema.COLUMNS
-         WHERE TABLE_SCHEMA = ?
-         ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC"
+    // Query 4: batch COLUMNS (routed by `supports_generated_columns`)
+    let col_sql = match (
+        single_table_filter.is_some(),
+        features.supports_generated_columns,
+    ) {
+        (true, true) => {
+            "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
+                    COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
+                    COLUMN_KEY, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT
+             FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+             ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC"
+        }
+        (false, true) => {
+            "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
+                    COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
+                    COLUMN_KEY, EXTRA, GENERATION_EXPRESSION, COLUMN_COMMENT
+             FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = ?
+             ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC"
+        }
+        (true, false) => {
+            "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
+                    COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
+                    COLUMN_KEY, EXTRA, '' AS GENERATION_EXPRESSION, COLUMN_COMMENT
+             FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+             ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC"
+        }
+        (false, false) => {
+            "SELECT TABLE_NAME, ORDINAL_POSITION, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
+                    COLUMN_DEFAULT, CHARACTER_SET_NAME, COLLATION_NAME,
+                    COLUMN_KEY, EXTRA, '' AS GENERATION_EXPRESSION, COLUMN_COMMENT
+             FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = ?
+             ORDER BY TABLE_NAME ASC, ORDINAL_POSITION ASC"
+        }
     };
     let col_rows: Vec<Row> = conn
         .exec(col_sql, Params::Positional(filter_params()))
@@ -734,19 +809,38 @@ pub(crate) async fn capture_database_schema_snapshot(
             });
     }
 
-    // Query 5: batch STATISTICS
-    let idx_sql = if single_table_filter.is_some() {
+    // Query 5: batch STATISTICS (routed by `supports_expression_indexes` and `supports_invisible_indexes`)
+    let idx_select = if features.supports_expression_indexes && features.supports_invisible_indexes
+    {
         "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, EXPRESSION,
                 COLLATION, SUB_PART, INDEX_TYPE, IS_VISIBLE, INDEX_COMMENT
-         FROM information_schema.STATISTICS
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
-         ORDER BY TABLE_NAME ASC, (INDEX_NAME = 'PRIMARY') DESC, INDEX_NAME ASC, SEQ_IN_INDEX ASC"
+         FROM information_schema.STATISTICS"
+    } else if features.supports_invisible_indexes {
+        "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, NULL AS EXPRESSION,
+                COLLATION, SUB_PART, INDEX_TYPE, IS_VISIBLE, INDEX_COMMENT
+         FROM information_schema.STATISTICS"
     } else {
-        "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, EXPRESSION,
-                COLLATION, SUB_PART, INDEX_TYPE, IS_VISIBLE, INDEX_COMMENT
-         FROM information_schema.STATISTICS
-         WHERE TABLE_SCHEMA = ?
-         ORDER BY TABLE_NAME ASC, (INDEX_NAME = 'PRIMARY') DESC, INDEX_NAME ASC, SEQ_IN_INDEX ASC"
+        db_uncovered.push(UncoveredSchemaItem {
+            category: "index_catalog_limited".to_owned(),
+            name: "STATISTICS".to_owned(),
+            reason: "当前 MySQL 版本目录未提供 EXPRESSION / IS_VISIBLE 列，表达式索引与隐藏索引属性未纳入快照。".to_owned(),
+        });
+        "SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, NULL AS EXPRESSION,
+                COLLATION, SUB_PART, INDEX_TYPE, 'YES' AS IS_VISIBLE, INDEX_COMMENT
+         FROM information_schema.STATISTICS"
+    };
+    let idx_sql = if single_table_filter.is_some() {
+        format!(
+            "{idx_select}
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+             ORDER BY TABLE_NAME ASC, (INDEX_NAME = 'PRIMARY') DESC, INDEX_NAME ASC, SEQ_IN_INDEX ASC"
+        )
+    } else {
+        format!(
+            "{idx_select}
+             WHERE TABLE_SCHEMA = ?
+             ORDER BY TABLE_NAME ASC, (INDEX_NAME = 'PRIMARY') DESC, INDEX_NAME ASC, SEQ_IN_INDEX ASC"
+        )
     };
     let idx_rows: Vec<Row> = conn
         .exec(idx_sql, Params::Positional(filter_params()))
@@ -906,49 +1000,57 @@ pub(crate) async fn capture_database_schema_snapshot(
         }
     }
 
-    // Query 7: batch CHECK constraints
-    let chk_sql = if single_table_filter.is_some() {
-        "SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
-         FROM information_schema.TABLE_CONSTRAINTS tc
-         JOIN information_schema.CHECK_CONSTRAINTS cc
-           ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
-          AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
-         WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ?
-           AND tc.CONSTRAINT_TYPE = 'CHECK'
-         ORDER BY tc.TABLE_NAME ASC, tc.CONSTRAINT_NAME ASC"
-    } else {
-        "SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
-         FROM information_schema.TABLE_CONSTRAINTS tc
-         JOIN information_schema.CHECK_CONSTRAINTS cc
-           ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
-          AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
-         WHERE tc.TABLE_SCHEMA = ?
-           AND tc.CONSTRAINT_TYPE = 'CHECK'
-         ORDER BY tc.TABLE_NAME ASC, tc.CONSTRAINT_NAME ASC"
-    };
+    // Query 7: batch CHECK constraints (routed by `supports_check_constraints_catalog`, MySQL >= 8.0.16)
     let mut chks_by_table: BTreeMap<String, Vec<CheckConstraintSpec>> = BTreeMap::new();
-    match conn
-        .exec::<(String, String, String), _, _>(chk_sql, Params::Positional(filter_params()))
-        .await
-    {
-        Ok(rows) => {
-            for (tbl_name, name, expression) in rows {
-                if table_metas.contains_key(&tbl_name) {
-                    chks_by_table
-                        .entry(tbl_name)
-                        .or_default()
-                        .push(CheckConstraintSpec { name, expression });
+    if features.supports_check_constraints_catalog {
+        let chk_sql = if single_table_filter.is_some() {
+            "SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+             FROM information_schema.TABLE_CONSTRAINTS tc
+             JOIN information_schema.CHECK_CONSTRAINTS cc
+               ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+              AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+             WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ?
+               AND tc.CONSTRAINT_TYPE = 'CHECK'
+             ORDER BY tc.TABLE_NAME ASC, tc.CONSTRAINT_NAME ASC"
+        } else {
+            "SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+             FROM information_schema.TABLE_CONSTRAINTS tc
+             JOIN information_schema.CHECK_CONSTRAINTS cc
+               ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA
+              AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME
+             WHERE tc.TABLE_SCHEMA = ?
+               AND tc.CONSTRAINT_TYPE = 'CHECK'
+             ORDER BY tc.TABLE_NAME ASC, tc.CONSTRAINT_NAME ASC"
+        };
+        match conn
+            .exec::<(String, String, String), _, _>(chk_sql, Params::Positional(filter_params()))
+            .await
+        {
+            Ok(rows) => {
+                for (tbl_name, name, expression) in rows {
+                    if table_metas.contains_key(&tbl_name) {
+                        chks_by_table
+                            .entry(tbl_name)
+                            .or_default()
+                            .push(CheckConstraintSpec { name, expression });
+                    }
                 }
             }
+            Err(err) => {
+                record_mysql_catalog_gap(
+                    &err,
+                    "information_schema.CHECK_CONSTRAINTS",
+                    &mut permission_gaps,
+                    &mut db_uncovered,
+                )?;
+            }
         }
-        Err(err) => {
-            record_mysql_catalog_gap(
-                &err,
-                "information_schema.CHECK_CONSTRAINTS",
-                &mut permission_gaps,
-                &mut db_uncovered,
-            )?;
-        }
+    } else {
+        db_uncovered.push(UncoveredSchemaItem {
+            category: "check_constraint_catalog_unavailable".to_owned(),
+            name: "CHECK_CONSTRAINTS".to_owned(),
+            reason: "当前服务端版本未提供 information_schema.CHECK_CONSTRAINTS 元数据视图，CHECK 约束未纳入快照。".to_owned(),
+        });
     }
 
     // Query 8 (7th catalog query excluding VERSION): batch TRIGGERS
@@ -1069,8 +1171,8 @@ pub(crate) async fn capture_database_schema_snapshot(
 
         tables.push(TableSchemaSnapshot {
             identity,
-            dialect: Dialect::MySql84,
-            dialect_version: version.clone(),
+            engine_kind: EngineKind::MySql,
+            server_version: version.clone(),
             snapshot_revision: now_secs,
             schema_digest,
             captured_at: captured_at.clone(),

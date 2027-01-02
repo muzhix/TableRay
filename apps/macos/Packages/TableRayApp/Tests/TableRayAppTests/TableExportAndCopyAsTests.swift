@@ -135,7 +135,7 @@ struct TableExportAndCopyAsTests {
                 isTruncated: false
             ),
             format: .sqlScript(options: AppSqlExportOptions(
-                dialect: .postgres17,
+                engineKind: .postgres,
                 content: .dataOnly,
                 insertStyle: .insertIgnore(maxRowsPerStmt: 50, maxBytesPerStmt: 65536)
             )),
@@ -165,7 +165,7 @@ struct TableExportAndCopyAsTests {
         let target = sampleMysqlTarget()
 
         let insertSql = try client.formatRowsCopyAs(request: AppCopyAsRequest(
-            dialect: .mysql84,
+            engineKind: .mysql,
             target: target,
             columns: sampleColumns(),
             rows: sampleRows(),
@@ -176,7 +176,7 @@ struct TableExportAndCopyAsTests {
         #expect(insertSql.contains("X'DEAD'"))
 
         let updateSql = try client.formatRowsCopyAs(request: AppCopyAsRequest(
-            dialect: .mysql84,
+            engineKind: .mysql,
             target: target,
             columns: sampleColumns(),
             rows: [sampleRows()[0]],
@@ -187,7 +187,7 @@ struct TableExportAndCopyAsTests {
         #expect(updateSql.contains("WHERE `id` = 18446744073709551615;"))
 
         let markdown = try client.formatRowsCopyAs(request: AppCopyAsRequest(
-            dialect: .mysql84,
+            engineKind: .mysql,
             target: target,
             columns: sampleColumns(),
             rows: sampleRows(),
@@ -198,7 +198,7 @@ struct TableExportAndCopyAsTests {
         #expect(markdown.contains("*NULL*"))
 
         let tsvHeaderOnly = try client.formatRowsCopyAs(request: AppCopyAsRequest(
-            dialect: .mysql84,
+            engineKind: .mysql,
             target: target,
             columns: sampleColumns(),
             rows: sampleRows(),
@@ -220,7 +220,7 @@ struct TableExportAndCopyAsTests {
 
         #expect(throws: Error.self) {
             _ = try client.formatRowsCopyAs(request: AppCopyAsRequest(
-                dialect: .mysql84,
+                engineKind: .mysql,
                 target: target,
                 columns: sampleColumns(),
                 rows: sampleRows(),
@@ -237,7 +237,7 @@ struct TableExportAndCopyAsTests {
         ])
         #expect(throws: Error.self) {
             _ = try client.formatRowsCopyAs(request: AppCopyAsRequest(
-                dialect: .mysql84,
+                engineKind: .mysql,
                 target: target,
                 columns: sampleColumns(),
                 rows: [unloadedRow],

@@ -6,6 +6,7 @@ mod d05_bench;
 mod d07_t02_t06;
 mod m2_t01_t03;
 mod m5_t05_compare;
+mod me1_matrix;
 mod mysql_s3a;
 mod postgres_s3b;
 mod s2_bench;
@@ -48,6 +49,14 @@ async fn main() {
     if suite == "s2-rust" {
         if let Err(err) = s2_bench::run_s2_rust_benchmark().await {
             eprintln!("[S2-Rust] FAIL: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if suite == "me1" {
+        if let Err(err) = me1_matrix::run_me1_matrix_suite().await {
+            eprintln!("[ME1-Matrix] FAIL: {err}");
             std::process::exit(1);
         }
         return;
@@ -126,7 +135,7 @@ async fn main() {
 
     if suite == "d05-export-1m-mysql"
         && let Err(err) = d05_bench::run_d05_export_1m_suite(
-            Some(tableray_domain::Dialect::MySql84),
+            Some(tableray_domain::EngineKind::MySql),
             mysql_port,
             pg_port,
             &cert_dir,
@@ -139,7 +148,7 @@ async fn main() {
 
     if suite == "d05-export-1m-pg"
         && let Err(err) = d05_bench::run_d05_export_1m_suite(
-            Some(tableray_domain::Dialect::Postgres17),
+            Some(tableray_domain::EngineKind::Postgres),
             mysql_port,
             pg_port,
             &cert_dir,

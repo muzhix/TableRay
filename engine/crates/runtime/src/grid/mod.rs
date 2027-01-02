@@ -10,18 +10,91 @@ mod tests {
     use tableray_domain::{
         BatchLimits, BatchSink, BoxFuture, BrowsePageResult, BrowseSpec, CancelDispatchOutcome,
         CapabilityLevel, CapabilityMatrix, ColumnEditInfo, ColumnEditMode, ColumnMeta,
-        ConflictKind, ConnectionId, ConnectionProfile, DatabaseDriver, DatabaseEntry, Dialect,
-        DriverCancelHandle, DriverDescriptor, DriverSession, EditDraftSubmission, EngineError,
-        EnvironmentTag, EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect,
-        MultiResultExecutionReport, NamedTypedValue, ObjectIdentity, ObjectSummary, ObjectType,
-        RowApplyOutcome, RowDeleteDraft, RowIdentity, RowUpdateDraft, SafetyProfile,
-        SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
-        SqlStatementSpan, SshPolicy, StreamFinishSummary, TableEditCapability, TableKeyInfo,
-        TlsPolicy, TransactionState, TypedValue, VerificationProbeVerdict, WriteApproval,
-        compute_table_schema_digest,
+        ConflictKind, ConnectionId, ConnectionProfile, DatabaseDriver, DatabaseEntry,
+        DialectSyntax, DialectTableMeta, DriverCancelHandle, DriverDescriptor, DriverSession,
+        EditDraftSubmission, EngineError, EngineKind, EnvironmentTag, EphemeralCredential,
+        ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport, NamedTypedValue,
+        ObjectIdentity, ObjectSummary, ObjectType, RowApplyOutcome, RowDeleteDraft, RowIdentity,
+        RowUpdateDraft, SafetyProfile, SchemaNamespaceEntry, ServerFlavor, SessionConnectRequest,
+        SessionGeneration, SessionPurpose, SqlLexerProfile, SqlStatementSpan, SshPolicy,
+        StreamFinishSummary, SupportTier, TableEditCapability, TableKeyInfo, TlsPolicy,
+        TransactionState, TypedValue, VerificationProbeVerdict, WriteApproval,
+        compute_table_schema_digest, quote_mysql_ident, quote_sql_string,
     };
 
     use crate::{CoreEngineConfig, CoreEngineFacade};
+
+    struct StubMySqlSyntax;
+    impl DialectSyntax for StubMySqlSyntax {
+        fn engine_kind(&self) -> EngineKind {
+            EngineKind::MySql
+        }
+        fn default_port(&self) -> u16 {
+            3306
+        }
+        fn uses_schema_namespace(&self) -> bool {
+            false
+        }
+        fn default_schema_name(&self) -> Option<&'static str> {
+            None
+        }
+        fn requires_reconnect_on_database_switch(&self) -> bool {
+            false
+        }
+        fn quote_identifier(&self, ident: &str) -> String {
+            quote_mysql_ident(ident)
+        }
+        fn qualify_object(&self, target: &ObjectIdentity) -> String {
+            format!(
+                "{}.{}",
+                quote_mysql_ident(&target.database),
+                quote_mysql_ident(&target.object_name)
+            )
+        }
+        fn bind_placeholder(&self, _one_based_index: usize) -> String {
+            "?".to_owned()
+        }
+        fn case_insensitive_like_op(&self) -> &'static str {
+            "LIKE"
+        }
+        fn supports_drop_table_cascade(&self) -> bool {
+            false
+        }
+        fn emit_empty_insert_sql(&self, qualified_table: &str) -> String {
+            format!("INSERT INTO {qualified_table} () VALUES ();")
+        }
+        fn empty_table_meta_fallback(&self) -> DialectTableMeta {
+            DialectTableMeta::MySql {
+                engine: None,
+                charset: None,
+                collation: None,
+                row_format: None,
+                auto_increment: None,
+                is_partitioned: false,
+            }
+        }
+        fn lexer_profile(&self) -> SqlLexerProfile {
+            SqlLexerProfile::mysql_default()
+        }
+        fn format_preview_literal(&self, value: &TypedValue) -> String {
+            match value {
+                TypedValue::Null => "NULL".to_owned(),
+                TypedValue::EmptyString => "''".to_owned(),
+                TypedValue::DbDefault => "DEFAULT".to_owned(),
+                TypedValue::Int64(v) => v.to_string(),
+                TypedValue::UInt64(v) => v.to_string(),
+                TypedValue::Decimal { raw, .. } => raw.clone(),
+                TypedValue::Text(s) => quote_sql_string(s),
+                TypedValue::Temporal { raw, .. } => quote_sql_string(raw),
+                TypedValue::Blob { .. } => "X''".to_owned(),
+                TypedValue::Unknown { .. } => "/* unknown */".to_owned(),
+                TypedValue::Unloaded { byte_len, .. } => format!("/* unloaded {byte_len} B */"),
+            }
+        }
+        fn sample_preview_create_table_sql(&self) -> &'static str {
+            "CREATE TABLE `orders` (`id` bigint NOT NULL);"
+        }
+    }
 
     #[derive(Clone, Copy)]
     enum CommitBehavior {
@@ -64,9 +137,13 @@ mod tests {
     impl DatabaseDriver for MockEditDriver {
         fn descriptor(&self) -> DriverDescriptor {
             DriverDescriptor {
-                dialect: Dialect::MySql84,
+                engine_kind: EngineKind::MySql,
                 driver_crate: "mock-edit".to_owned(),
                 target_server_baseline: "mysql:8.4.4".to_owned(),
+                default_port: 3306,
+                uses_schema_namespace: false,
+                default_schema_name: None,
+                requires_reconnect_on_database_switch: false,
             }
         }
 
@@ -86,8 +163,8 @@ mod tests {
     }
 
     impl DriverSession for MockEditSession {
-        fn dialect(&self) -> Dialect {
-            Dialect::MySql84
+        fn engine_kind(&self) -> EngineKind {
+            EngineKind::MySql
         }
         fn session_gen(&self) -> SessionGeneration {
             SessionGeneration(1)
@@ -118,9 +195,14 @@ mod tests {
         ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>> {
             Box::pin(async {
                 Ok(CapabilityMatrix {
-                    dialect: Dialect::MySql84,
+                    engine_kind: EngineKind::MySql,
                     server_version: "8.4.4".to_owned(),
+                    parsed_version: None,
+                    server_flavor: ServerFlavor::MySqlOfficial,
+                    support_tier: SupportTier::Tier1Verified,
                     baseline_verified: true,
+                    features: Default::default(),
+                    degraded_reasons: Vec::new(),
                     account_context: "mock@127.0.0.1".to_owned(),
                     safety_profile: SafetyProfile::Standard,
                     server_read_only_enforced: false,
@@ -416,7 +498,7 @@ mod tests {
             group_name: "Test".to_owned(),
             environment_tag: EnvironmentTag::test(),
             safety_profile: SafetyProfile::Standard,
-            dialect: Dialect::MySql84,
+            engine_kind: EngineKind::MySql,
             host: "127.0.0.1".to_owned(),
             port: 13306,
             username: "root".to_owned(),
@@ -551,9 +633,14 @@ mod tests {
         let driver = Arc::new(MockEditDriver {
             state: Arc::clone(&state),
         });
-        let facade = CoreEngineFacade::initialize_with_drivers(
+        let facade = CoreEngineFacade::initialize_with_spi_adapters(
             CoreEngineConfig::with_data_dir(dir.path()),
             vec![driver],
+            vec![Arc::new(StubMySqlSyntax)],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
         )
         .expect("init");
         let profile = sample_profile();
@@ -681,9 +768,14 @@ mod tests {
             let driver = Arc::new(MockEditDriver {
                 state: Arc::clone(&state),
             });
-            let facade = CoreEngineFacade::initialize_with_drivers(
+            let facade = CoreEngineFacade::initialize_with_spi_adapters(
                 CoreEngineConfig::with_data_dir(dir.path()),
                 vec![driver],
+                vec![Arc::new(StubMySqlSyntax)],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
             )
             .expect("init");
             let profile = sample_profile();
@@ -777,9 +869,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let state = seed_state(CommitBehavior::Ok);
         let driver = Arc::new(MockEditDriver { state });
-        let facade = CoreEngineFacade::initialize_with_drivers(
+        let facade = CoreEngineFacade::initialize_with_spi_adapters(
             CoreEngineConfig::with_data_dir(dir.path()),
             vec![driver],
+            vec![Arc::new(StubMySqlSyntax)],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
         )
         .expect("init");
         let profile = sample_profile();
@@ -815,6 +912,9 @@ mod tests {
         assert_eq!(preview.plan_id, "preview_only");
         assert_eq!(preview.update_count, 1);
         assert_eq!(preview.preview_sql.len(), 1);
+        assert_eq!(preview.readable_preview_sql.len(), 1);
+        assert!(preview.readable_preview_sql[0].contains("'paid'"));
+        assert!(preview.readable_preview_sql[0].contains("1001"));
         assert!(
             facade
                 .store

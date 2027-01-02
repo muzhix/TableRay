@@ -5,13 +5,14 @@ use futures_util::TryStreamExt;
 use tableray_domain::{
     BatchFlow, BatchLimits, BatchSink, BoxFuture, BrowsePageResult, BrowseSpec,
     CancelDispatchOutcome, CapabilityMatrix, ColumnMeta, ConnectionId, DatabaseDriver,
-    DatabaseEntry, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
-    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
-    NamedTypedValue, ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile,
-    SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
-    SqlStatementSpan, SshPolicy, SshTunnelSpec, StreamFinishSummary, TableEditCapability,
-    TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedRow,
-    TypedValue, validate_sql_identifier,
+    DatabaseEntry, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
+    EngineFeatureFlags, EngineKind, EphemeralCredential, ErrorCategory, ExecutionPhase,
+    KnownEffect, MultiResultExecutionReport, NamedTypedValue, ObjectIdentity, ObjectSummary,
+    RowIdentity, SafetyProfile, SchemaNamespaceEntry, ServerFlavor, ServerVersion,
+    SessionConnectRequest, SessionGeneration, SessionPurpose, SqlStatementSpan, SshPolicy,
+    SshTunnelSpec, StreamFinishSummary, SupportTier, TableEditCapability, TableKeyInfo,
+    TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedRow, TypedValue,
+    parse_postgres_server_version, probe_support_tier_and_features, validate_sql_identifier,
 };
 use tableray_transport::{
     TlsClientPlan, TunnelLease, build_tls_client_plan, shared_ssh_tunnel_provider,
@@ -87,12 +88,18 @@ impl DatabaseDriver for PostgresDriver {
     }
 }
 
-/// Isolated physical PostgreSQL 17 session bound to `SessionGeneration`, `pg_backend_pid()`,
-/// native protocol `CancelToken`, and four-state `TransactionState`.
+/// Isolated physical PostgreSQL session bound to `SessionGeneration`, `ServerVersion`,
+/// `pg_backend_pid()`, native protocol `CancelToken`, and four-state `TransactionState`.
 pub struct PostgresSession {
     client: Client,
     conn_task: JoinHandle<()>,
     backend_pid: i32,
+    short_server_version: String,
+    parsed_version: Option<ServerVersion>,
+    server_flavor: ServerFlavor,
+    support_tier: SupportTier,
+    features: EngineFeatureFlags,
+    capability_matrix: CapabilityMatrix,
     account_context: String,
     current_database: String,
     current_search_path: Option<String>,
@@ -296,19 +303,95 @@ impl PostgresSession {
             }
         };
 
-        let account_context = format!("{}@{}:{}", params.user, params.host, params.port);
-
-        let meta_row = client
+        // Single-roundtrip handshake probe across PostgreSQL 10–18+; falls back cleanly on
+        // PG-wire derivatives (e.g. older Redshift) that lack `server_version_num`.
+        let (
+            backend_pid,
+            session_tz,
+            current_search_path,
+            current_database,
+            short_server_version,
+            parsed_version,
+            account_context,
+            mut server_read_only_enforced,
+        ) = match client
             .query_one(
-                "SELECT pg_backend_pid(), current_setting('TimeZone'), current_setting('search_path'), current_database()",
+                "SELECT pg_backend_pid(),
+                        current_setting('TimeZone'),
+                        current_setting('search_path'),
+                        current_database(),
+                        current_setting('server_version'),
+                        current_setting('server_version_num')::int,
+                        version(),
+                        current_user,
+                        current_setting('default_transaction_read_only')",
                 &[],
             )
             .await
-            .map_err(|err| map_pg_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
-        let backend_pid: i32 = meta_row.get(0);
-        let session_tz: String = meta_row.get(1);
-        let current_search_path: String = meta_row.get(2);
-        let current_database: String = meta_row.get(3);
+        {
+            Ok(row) => {
+                let pid: i32 = row.get(0);
+                let tz: String = row.get(1);
+                let sp: String = row.get(2);
+                let db: String = row.get(3);
+                let short_ver: String = row.get(4);
+                let ver_num_i32: i32 = row.get(5);
+                let ver_num = u32::try_from(ver_num_i32).ok();
+                let banner: String = row.get(6);
+                let cur_user: String = row.get(7);
+                let ro_setting: String = row.get(8);
+                let parsed = parse_postgres_server_version(ver_num, &banner, Some(&short_ver));
+                let acct = if cur_user.trim().is_empty() {
+                    format!("{}@{}:{}", params.user, params.host, params.port)
+                } else {
+                    cur_user
+                };
+                (
+                    pid,
+                    tz,
+                    sp,
+                    db,
+                    short_ver,
+                    parsed,
+                    acct,
+                    ro_setting.eq_ignore_ascii_case("on"),
+                )
+            }
+            Err(_) => {
+                // Derivative/legacy fallback query using only standard `version()` & `current_database()`.
+                let fb_row = client
+                    .query_one("SELECT version(), current_database()", &[])
+                    .await
+                    .map_err(|err| {
+                        map_pg_error(&err, ExecutionPhase::Connect, KnownEffect::None)
+                    })?;
+                let banner: String = fb_row.get(0);
+                let db: String = fb_row.get(1);
+                let parsed = parse_postgres_server_version(None, &banner, None);
+                let short_ver = parsed
+                    .as_ref()
+                    .map(ServerVersion::short_version)
+                    .unwrap_or_else(|| banner.clone());
+                let acct = format!("{}@{}:{}", params.user, params.host, params.port);
+                (
+                    0,
+                    "UTC".to_owned(),
+                    "public".to_owned(),
+                    db,
+                    short_ver,
+                    parsed,
+                    acct,
+                    false,
+                )
+            }
+        };
+
+        let (support_tier, features, _) =
+            probe_support_tier_and_features(EngineKind::Postgres, parsed_version.as_ref());
+        let server_flavor = parsed_version
+            .as_ref()
+            .map(|v| v.flavor.clone())
+            .unwrap_or_else(|| ServerFlavor::Unknown(short_server_version.clone()));
 
         if params.safety_profile == SafetyProfile::ReadOnlyGuard
             && purpose != SessionPurpose::Control
@@ -334,19 +417,37 @@ impl PostgresSession {
                     "Aborting connection to avoid unprotected writes.",
                 ));
             }
+            server_read_only_enforced = true;
         }
+
+        let capability_matrix = CapabilityMatrix::derive_from_probe(
+            EngineKind::Postgres,
+            short_server_version.clone(),
+            parsed_version.clone(),
+            account_context.clone(),
+            params.safety_profile,
+            server_read_only_enforced,
+            Vec::new(),
+        );
 
         tracing::info!(
             phase = "connect",
             session_gen = session_gen.0,
             pg_backend_pid = backend_pid,
-            "PostgreSQL 17 session established"
+            support_tier = ?support_tier,
+            "PostgreSQL session established"
         );
 
         Ok(Self {
             client,
             conn_task,
             backend_pid,
+            short_server_version,
+            parsed_version,
+            server_flavor,
+            support_tier,
+            features,
+            capability_matrix,
             account_context,
             current_database,
             current_search_path: Some(current_search_path),
@@ -498,8 +599,8 @@ impl PostgresSession {
 }
 
 impl DriverSession for PostgresSession {
-    fn dialect(&self) -> Dialect {
-        Dialect::Postgres17
+    fn engine_kind(&self) -> EngineKind {
+        EngineKind::Postgres
     }
 
     fn session_gen(&self) -> SessionGeneration {
@@ -534,11 +635,24 @@ impl DriverSession for PostgresSession {
         Arc::new(self.cancel_handle()) as Arc<dyn DriverCancelHandle>
     }
 
+    fn cached_capability_matrix(&self) -> Option<CapabilityMatrix> {
+        Some(self.capability_matrix.clone())
+    }
+
     fn inspect_capabilities<'a>(
         &'a mut self,
     ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>> {
         Box::pin(async move {
-            crate::metadata::inspect_capabilities(&self.client, self.safety_profile).await
+            let matrix = crate::metadata::inspect_capabilities(
+                &self.client,
+                self.safety_profile,
+                &self.short_server_version,
+                self.parsed_version.as_ref(),
+                &self.account_context,
+            )
+            .await?;
+            self.capability_matrix = matrix.clone();
+            Ok(matrix)
         })
     }
 
@@ -569,6 +683,7 @@ impl DriverSession for PostgresSession {
                 &self.account_context,
                 database,
                 schema_name,
+                &self.server_flavor,
             )
             .await
         })
@@ -578,7 +693,9 @@ impl DriverSession for PostgresSession {
         &'a mut self,
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableKeyInfo, EngineError>> {
-        Box::pin(async move { crate::metadata::describe_table_keys(&self.client, target).await })
+        Box::pin(async move {
+            crate::metadata::describe_table_keys(&self.client, target, &self.server_flavor).await
+        })
     }
 
     fn describe_table_edit_capability<'a>(
@@ -590,6 +707,9 @@ impl DriverSession for PostgresSession {
                 &self.client,
                 target,
                 self.safety_profile,
+                &self.features,
+                &self.server_flavor,
+                self.support_tier,
             )
             .await
         })
@@ -606,9 +726,16 @@ impl DriverSession for PostgresSession {
         &'a mut self,
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableSchemaSnapshot, EngineError>> {
-        Box::pin(
-            async move { crate::schema::capture_table_schema_snapshot(&self.client, target).await },
-        )
+        Box::pin(async move {
+            crate::schema::capture_table_schema_snapshot(
+                &self.client,
+                target,
+                &self.short_server_version,
+                &self.features,
+                &self.server_flavor,
+            )
+            .await
+        })
     }
 
     fn capture_database_schema_snapshot<'a>(
@@ -618,8 +745,15 @@ impl DriverSession for PostgresSession {
         scope: &'a tableray_domain::SnapshotScopeKind,
     ) -> BoxFuture<'a, Result<tableray_domain::DatabaseSchemaSnapshot, EngineError>> {
         Box::pin(async move {
-            crate::schema::capture_database_schema_snapshot(&self.client, endpoint, display, scope)
-                .await
+            crate::schema::capture_database_schema_snapshot(
+                &self.client,
+                endpoint,
+                display,
+                scope,
+                &self.short_server_version,
+                &self.features,
+            )
+            .await
         })
     }
 

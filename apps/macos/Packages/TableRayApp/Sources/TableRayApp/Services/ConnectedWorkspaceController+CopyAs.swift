@@ -29,7 +29,7 @@ public extension ConnectedWorkspaceController {
         }
 
         let req = AppCopyAsRequest(
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             target: state.target,
             columns: state.columns,
             rows: hydratedRows,
@@ -52,7 +52,7 @@ public extension ConnectedWorkspaceController {
         guard !validRows.isEmpty else { return }
 
         let req = AppCopyAsRequest(
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             target: nil,
             columns: activeSet.columns,
             rows: validRows,

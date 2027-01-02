@@ -18,7 +18,7 @@ pub use m5_types::*;
 pub use schema_types::*;
 
 use tableray_domain::{
-    CancelDispatchOutcome, ColumnMeta, ConnectionId, Dialect, DriverDescriptor, EngineError,
+    CancelDispatchOutcome, ColumnMeta, ConnectionId, DriverDescriptor, EngineError, EngineKind,
     EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, NamedTypedValue,
     ObjectIdentity, ObjectType, RowIdentity, RunEvent, RunState, SafetyProfile,
     SessionConnectRequest, SessionPurpose, TlsPolicy, TypedBatch, TypedRow, TypedValue,
@@ -31,9 +31,9 @@ use tableray_runtime::{
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, Clone, uniffi::Enum)]
-pub enum FfiDialect {
-    MySql84,
-    Postgres17,
+pub enum FfiEngineKind {
+    MySql,
+    Postgres,
 }
 
 #[derive(Debug, Clone, uniffi::Enum)]
@@ -96,7 +96,7 @@ pub struct FfiRowIdentity {
 pub struct FfiSessionConnectRequest {
     pub connection_id: String,
     pub config_revision: u64,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -115,7 +115,7 @@ pub struct FfiSessionConnectRequest {
 pub struct FfiSessionHandle {
     pub session_id: u64,
     pub session_gen: u64,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub purpose: FfiSessionPurpose,
     pub session_tz: String,
     pub backend_id: String,
@@ -151,9 +151,13 @@ pub struct FfiCloseOutcome {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiDriverDescriptor {
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub driver_crate: String,
     pub target_server_baseline: String,
+    pub default_port: u16,
+    pub uses_schema_namespace: bool,
+    pub default_schema_name: Option<String>,
+    pub requires_reconnect_on_database_switch: bool,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -305,25 +309,12 @@ pub struct CoreEngineHandle {
 impl CoreEngineHandle {
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>, FfiError> {
-        let drivers = vec![tableray_mysql::driver(), tableray_postgres::driver()];
-        let normalizers = vec![
-            tableray_mysql::normalizer(),
-            tableray_postgres::normalizer(),
-        ];
-        let emitters = vec![
-            tableray_mysql::sql_emitter(),
-            tableray_postgres::sql_emitter(),
-        ];
-        let dump_emitters = vec![
-            tableray_mysql::sql_dump_emitter(),
-            tableray_postgres::sql_dump_emitter(),
-        ];
-        let facade = CoreEngineFacade::initialize_with_all_adapters(
+        let facade = CoreEngineFacade::initialize_with_engines(
             CoreEngineConfig::with_data_dir(data_dir),
-            drivers,
-            normalizers,
-            emitters,
-            dump_emitters,
+            vec![
+                tableray_mysql::registration(),
+                tableray_postgres::registration(),
+            ],
         )
         .map_err(FfiError::from)?;
         Ok(Arc::new(Self { facade }))
@@ -586,13 +577,18 @@ impl CoreEngineHandle {
     pub fn list_saved_queries(
         &self,
         connection_id: String,
-        dialect: FfiDialect,
+        engine_kind: FfiEngineKind,
         search_text: Option<String>,
         database_filter: Option<String>,
     ) -> Result<Vec<FfiSavedQueryEntry>, FfiError> {
         let items = self
             .facade
-            .list_saved_queries(connection_id, dialect.into(), search_text, database_filter)
+            .list_saved_queries(
+                connection_id,
+                engine_kind.into(),
+                search_text,
+                database_filter,
+            )
             .map_err(FfiError::from)?;
         Ok(items.into_iter().map(Into::into).collect())
     }
@@ -766,14 +762,20 @@ impl CoreEngineHandle {
     pub async fn execute_sql_multi(
         &self,
         session_id: u64,
-        dialect: FfiDialect,
+        engine_kind: FfiEngineKind,
         full_sql: String,
         scope: FfiExecScope,
         row_cap: Option<u64>,
     ) -> Result<FfiMultiResultExecutionReport, FfiError> {
         let report = self
             .facade
-            .execute_sql_multi(session_id, dialect.into(), &full_sql, scope.into(), row_cap)
+            .execute_sql_multi(
+                session_id,
+                engine_kind.into(),
+                &full_sql,
+                scope.into(),
+                row_cap,
+            )
             .await
             .map_err(FfiError::from)?;
         Ok(report.into())
@@ -1091,7 +1093,7 @@ impl CoreEngineHandle {
         &self,
         session_id: u64,
         connection_id: String,
-        dialect: FfiDialect,
+        engine_kind: FfiEngineKind,
         full_sql: String,
         row_cap: Option<u64>,
     ) -> Result<FfiScriptRunReport, FfiError> {
@@ -1100,7 +1102,7 @@ impl CoreEngineHandle {
             .execute_script_run(
                 session_id,
                 ConnectionId(connection_id),
-                dialect.into(),
+                engine_kind.into(),
                 &full_sql,
                 row_cap,
             )
@@ -1274,42 +1276,29 @@ impl CoreEngineHandle {
 
 /// Rust-side helper for headless tests and benchmarks.
 pub fn assemble_engine(data_dir: String) -> Result<CoreEngineFacade, EngineError> {
-    let drivers = vec![tableray_mysql::driver(), tableray_postgres::driver()];
-    let normalizers = vec![
-        tableray_mysql::normalizer(),
-        tableray_postgres::normalizer(),
-    ];
-    let emitters = vec![
-        tableray_mysql::sql_emitter(),
-        tableray_postgres::sql_emitter(),
-    ];
-    let dump_emitters = vec![
-        tableray_mysql::sql_dump_emitter(),
-        tableray_postgres::sql_dump_emitter(),
-    ];
-    CoreEngineFacade::initialize_with_all_adapters(
+    CoreEngineFacade::initialize_with_engines(
         CoreEngineConfig::with_data_dir(data_dir),
-        drivers,
-        normalizers,
-        emitters,
-        dump_emitters,
+        vec![
+            tableray_mysql::registration(),
+            tableray_postgres::registration(),
+        ],
     )
 }
 
-impl From<Dialect> for FfiDialect {
-    fn from(value: Dialect) -> Self {
+impl From<EngineKind> for FfiEngineKind {
+    fn from(value: EngineKind) -> Self {
         match value {
-            Dialect::MySql84 => Self::MySql84,
-            Dialect::Postgres17 => Self::Postgres17,
+            EngineKind::MySql => Self::MySql,
+            EngineKind::Postgres => Self::Postgres,
         }
     }
 }
 
-impl From<FfiDialect> for Dialect {
-    fn from(value: FfiDialect) -> Self {
+impl From<FfiEngineKind> for EngineKind {
+    fn from(value: FfiEngineKind) -> Self {
         match value {
-            FfiDialect::MySql84 => Self::MySql84,
-            FfiDialect::Postgres17 => Self::Postgres17,
+            FfiEngineKind::MySql => Self::MySql,
+            FfiEngineKind::Postgres => Self::Postgres,
         }
     }
 }
@@ -1440,7 +1429,7 @@ impl From<FfiSessionConnectRequest> for SessionConnectRequest {
         Self {
             connection_id: ConnectionId(v.connection_id),
             config_revision: v.config_revision,
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             host: v.host,
             port: v.port,
             username: v.username,
@@ -1462,7 +1451,7 @@ impl From<SessionHandle> for FfiSessionHandle {
         Self {
             session_id: h.session_id,
             session_gen: h.session_gen.0,
-            dialect: h.dialect.into(),
+            engine_kind: h.engine_kind.into(),
             purpose: h.purpose.into(),
             session_tz: h.session_tz,
             backend_id: h.backend_id,
@@ -1513,9 +1502,13 @@ impl From<CloseOutcome> for FfiCloseOutcome {
 impl From<DriverDescriptor> for FfiDriverDescriptor {
     fn from(d: DriverDescriptor) -> Self {
         Self {
-            dialect: d.dialect.into(),
+            engine_kind: d.engine_kind.into(),
             driver_crate: d.driver_crate,
             target_server_baseline: d.target_server_baseline,
+            default_port: d.default_port,
+            uses_schema_namespace: d.uses_schema_namespace,
+            default_schema_name: d.default_schema_name,
+            requires_reconnect_on_database_switch: d.requires_reconnect_on_database_switch,
         }
     }
 }
@@ -1691,7 +1684,7 @@ mod tests {
         let mysql_preview = engine.preview_export_sample(&ExportFormat::SqlScript {
             options: SqlExportOptions {
                 include_drop_table: true,
-                ..SqlExportOptions::quick_dump(Dialect::MySql84, SqlDumpContent::StructureAndData)
+                ..SqlExportOptions::quick_dump(EngineKind::MySql, SqlDumpContent::StructureAndData)
             },
         });
         assert!(mysql_preview.preview_text.contains("SET NAMES utf8mb4;"));
@@ -1715,7 +1708,7 @@ mod tests {
                     max_bytes_per_stmt: 65536,
                 },
                 ..SqlExportOptions::quick_dump(
-                    Dialect::Postgres17,
+                    EngineKind::Postgres,
                     SqlDumpContent::StructureAndData,
                 )
             },
@@ -1759,7 +1752,7 @@ mod tests {
         }];
         let upd = engine
             .format_rows_copy_as(&CopyAsRequest {
-                dialect: Dialect::Postgres17,
+                engine_kind: EngineKind::Postgres,
                 target: Some(target),
                 columns: cols,
                 rows,
@@ -1820,7 +1813,7 @@ mod tests {
                 selected_columns: None,
             },
             format: ExportFormat::SqlScript {
-                options: SqlExportOptions::quick_dump(Dialect::MySql84, SqlDumpContent::DataOnly),
+                options: SqlExportOptions::quick_dump(EngineKind::MySql, SqlDumpContent::DataOnly),
             },
             target_label: "sales.orders".to_owned(),
         };

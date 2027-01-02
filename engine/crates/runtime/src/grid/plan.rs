@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use tableray_domain::{
-    ColumnEditInfo, ColumnEditMode, ConnectionProfile, Dialect, EditDraftSubmission, EngineError,
-    ErrorCategory, ExecutionPhase, KnownEffect, MAX_ROWS_PER_COMMIT_BATCH, RowChangePlan,
-    RowPlanStep, SafetyProfile, TableEditCapability, TypedValue, compare_row_identity,
+    CapabilityMatrix, ColumnEditInfo, ColumnEditMode, ConnectionProfile, DialectSyntax,
+    EditDraftSubmission, EngineError, ErrorCategory, ExecutionPhase, KnownEffect,
+    MAX_ROWS_PER_COMMIT_BATCH, RowChangePlan, RowPlanStep, SafetyProfile, TableEditCapability,
+    TypedValue, compare_row_identity,
 };
 
 use crate::storage::{LocalStore, utc_rfc3339_now};
@@ -12,27 +13,49 @@ use crate::task::verification::check_prepare_gates;
 /// Lock-free preparation and persistence of an immutable `RowChangePlan` (`blueprint.md §6.1`).
 pub fn prepare_row_changes_inner(
     store: &LocalStore,
+    syntax: &dyn DialectSyntax,
     profile: &ConnectionProfile,
     capability: &TableEditCapability,
+    cached_capabilities: Option<&CapabilityMatrix>,
     submission: EditDraftSubmission,
 ) -> Result<RowChangePlan, EngineError> {
-    build_row_change_plan_inner(store, profile, capability, submission, true)
+    build_row_change_plan_inner(
+        store,
+        syntax,
+        profile,
+        capability,
+        cached_capabilities,
+        submission,
+        true,
+    )
 }
 
 /// Stateless, lock-free SQL and diff preview without persisting a row into `change_plans`.
 pub fn preview_row_changes_inner(
     store: &LocalStore,
+    syntax: &dyn DialectSyntax,
     profile: &ConnectionProfile,
     capability: &TableEditCapability,
+    cached_capabilities: Option<&CapabilityMatrix>,
     submission: EditDraftSubmission,
 ) -> Result<RowChangePlan, EngineError> {
-    build_row_change_plan_inner(store, profile, capability, submission, false)
+    build_row_change_plan_inner(
+        store,
+        syntax,
+        profile,
+        capability,
+        cached_capabilities,
+        submission,
+        false,
+    )
 }
 
 fn build_row_change_plan_inner(
     store: &LocalStore,
+    syntax: &dyn DialectSyntax,
     profile: &ConnectionProfile,
     capability: &TableEditCapability,
+    cached_capabilities: Option<&CapabilityMatrix>,
     submission: EditDraftSubmission,
     persist: bool,
 ) -> Result<RowChangePlan, EngineError> {
@@ -53,7 +76,7 @@ fn build_row_change_plan_inner(
         ));
     }
 
-    // 2. SafetyProfile ReadOnlyGuard hard block.
+    // 2. SafetyProfile ReadOnlyGuard & SupportTier hard block.
     if profile.safety_profile == SafetyProfile::ReadOnlyGuard {
         return Err(EngineError::new(
             ErrorCategory::Permission,
@@ -62,6 +85,21 @@ fn build_row_change_plan_inner(
             false,
             "当前连接处于 ReadOnlyGuard 只读护栏，禁止生成或执行写入计划。",
             "如需写入，请调整连接安全护栏档位或切换至可写连接。",
+        ));
+    }
+    if let Some(caps) = cached_capabilities
+        && !caps.row_edit.is_writable()
+    {
+        return Err(EngineError::new(
+            ErrorCategory::Permission,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "当前服务端 {}（{:?}）不支持图形行编辑（row_edit = {:?}）。",
+                caps.server_version, caps.support_tier, caps.row_edit
+            ),
+            "如需排查或应急操作，请在 SQL 编辑器中手动编写并审阅 SQL。",
         ));
     }
 
@@ -228,29 +266,21 @@ fn build_row_change_plan_inner(
 
     let mut steps = Vec::with_capacity(total_rows);
     let mut preview_sql = Vec::with_capacity(total_rows);
+    let mut readable_preview_sql = Vec::with_capacity(total_rows);
 
     for upd in updates {
-        preview_sql.push(format_preview_update(
-            profile.dialect,
-            &submission.target,
-            &upd,
-        ));
+        preview_sql.push(format_preview_update(syntax, &submission.target, &upd));
+        readable_preview_sql.push(format_readable_update(syntax, &submission.target, &upd));
         steps.push(RowPlanStep::Update(upd));
     }
     for del in deletes {
-        preview_sql.push(format_preview_delete(
-            profile.dialect,
-            &submission.target,
-            &del,
-        ));
+        preview_sql.push(format_preview_delete(syntax, &submission.target, &del));
+        readable_preview_sql.push(format_readable_delete(syntax, &submission.target, &del));
         steps.push(RowPlanStep::Delete(del));
     }
     for ins in inserts {
-        preview_sql.push(format_preview_insert(
-            profile.dialect,
-            &submission.target,
-            &ins,
-        ));
+        preview_sql.push(format_preview_insert(syntax, &submission.target, &ins));
+        readable_preview_sql.push(format_readable_insert(syntax, &submission.target, &ins));
         steps.push(RowPlanStep::Insert(ins));
     }
 
@@ -268,6 +298,7 @@ fn build_row_change_plan_inner(
         delete_count,
         changed_cell_count,
         preview_sql,
+        readable_preview_sql,
         requires_protected_confirmation: profile.safety_profile == SafetyProfile::Protected,
         protected_target_label: submission.target.database.clone(),
         unacknowledged_db_verifications,
@@ -400,33 +431,8 @@ fn validate_cell_value_for_column(
     }
 }
 
-fn quote_ident(dialect: Dialect, name: &str) -> String {
-    match dialect {
-        Dialect::MySql84 => format!("`{}`", name.replace('`', "``")),
-        Dialect::Postgres17 => format!("\"{}\"", name.replace('"', "\"\"")),
-    }
-}
-
-fn qualified_table(dialect: Dialect, target: &tableray_domain::ObjectIdentity) -> String {
-    match dialect {
-        Dialect::MySql84 => format!(
-            "{}.{}",
-            quote_ident(dialect, &target.database),
-            quote_ident(dialect, &target.object_name)
-        ),
-        Dialect::Postgres17 => {
-            let schema = target.schema.as_deref().unwrap_or("public");
-            format!(
-                "{}.{}",
-                quote_ident(dialect, schema),
-                quote_ident(dialect, &target.object_name)
-            )
-        }
-    }
-}
-
 fn format_preview_update(
-    dialect: Dialect,
+    syntax: &dyn DialectSyntax,
     target: &tableray_domain::ObjectIdentity,
     upd: &tableray_domain::RowUpdateDraft,
 ) -> String {
@@ -435,18 +441,12 @@ fn format_preview_update(
         .changed_cells
         .iter()
         .map(|c| {
-            let col = quote_ident(dialect, &c.column_name);
+            let col = syntax.quote_identifier(&c.column_name);
             if matches!(c.value, TypedValue::Null) {
                 format!("{col} = NULL")
             } else {
-                let p = match dialect {
-                    Dialect::MySql84 => "?".to_owned(),
-                    Dialect::Postgres17 => {
-                        let s = format!("${param_idx}");
-                        param_idx += 1;
-                        s
-                    }
-                };
+                let p = syntax.bind_placeholder(param_idx);
+                param_idx += 1;
                 format!("{col} = {p}")
             }
         })
@@ -456,28 +456,58 @@ fn format_preview_update(
         .pk_values
         .iter()
         .map(|pk| {
-            let col = quote_ident(dialect, &pk.column_name);
-            let p = match dialect {
-                Dialect::MySql84 => "?".to_owned(),
-                Dialect::Postgres17 => {
-                    let s = format!("${param_idx}");
-                    param_idx += 1;
-                    s
-                }
-            };
+            let col = syntax.quote_identifier(&pk.column_name);
+            let p = syntax.bind_placeholder(param_idx);
+            param_idx += 1;
             format!("{col} = {p}")
         })
         .collect();
     format!(
         "UPDATE {} SET {} WHERE {};",
-        qualified_table(dialect, target),
+        syntax.qualify_object(target),
+        sets.join(", "),
+        wheres.join(" AND ")
+    )
+}
+
+fn format_readable_update(
+    syntax: &dyn DialectSyntax,
+    target: &tableray_domain::ObjectIdentity,
+    upd: &tableray_domain::RowUpdateDraft,
+) -> String {
+    let sets: Vec<String> = upd
+        .changed_cells
+        .iter()
+        .map(|c| {
+            format!(
+                "{} = {}",
+                syntax.quote_identifier(&c.column_name),
+                syntax.format_preview_literal(&c.value)
+            )
+        })
+        .collect();
+    let wheres: Vec<String> = upd
+        .row_identity
+        .pk_values
+        .iter()
+        .map(|pk| {
+            format!(
+                "{} = {}",
+                syntax.quote_identifier(&pk.column_name),
+                syntax.format_preview_literal(&pk.value)
+            )
+        })
+        .collect();
+    format!(
+        "UPDATE {} SET {} WHERE {};",
+        syntax.qualify_object(target),
         sets.join(", "),
         wheres.join(" AND ")
     )
 }
 
 fn format_preview_delete(
-    dialect: Dialect,
+    syntax: &dyn DialectSyntax,
     target: &tableray_domain::ObjectIdentity,
     del: &tableray_domain::RowDeleteDraft,
 ) -> String {
@@ -487,23 +517,44 @@ fn format_preview_delete(
         .iter()
         .enumerate()
         .map(|(i, pk)| {
-            let col = quote_ident(dialect, &pk.column_name);
-            let p = match dialect {
-                Dialect::MySql84 => "?".to_owned(),
-                Dialect::Postgres17 => format!("${}", i + 1),
-            };
+            let col = syntax.quote_identifier(&pk.column_name);
+            let p = syntax.bind_placeholder(i + 1);
             format!("{col} = {p}")
         })
         .collect();
     format!(
         "DELETE FROM {} WHERE {};",
-        qualified_table(dialect, target),
+        syntax.qualify_object(target),
+        wheres.join(" AND ")
+    )
+}
+
+fn format_readable_delete(
+    syntax: &dyn DialectSyntax,
+    target: &tableray_domain::ObjectIdentity,
+    del: &tableray_domain::RowDeleteDraft,
+) -> String {
+    let wheres: Vec<String> = del
+        .row_identity
+        .pk_values
+        .iter()
+        .map(|pk| {
+            format!(
+                "{} = {}",
+                syntax.quote_identifier(&pk.column_name),
+                syntax.format_preview_literal(&pk.value)
+            )
+        })
+        .collect();
+    format!(
+        "DELETE FROM {} WHERE {};",
+        syntax.qualify_object(target),
         wheres.join(" AND ")
     )
 }
 
 fn format_preview_insert(
-    dialect: Dialect,
+    syntax: &dyn DialectSyntax,
     target: &tableray_domain::ObjectIdentity,
     ins: &tableray_domain::RowInsertDraft,
 ) -> String {
@@ -514,36 +565,47 @@ fn format_preview_insert(
         if matches!(c.value, TypedValue::DbDefault) {
             continue;
         }
-        cols.push(quote_ident(dialect, &c.column_name));
+        cols.push(syntax.quote_identifier(&c.column_name));
         if matches!(c.value, TypedValue::Null) {
             vals.push("NULL".to_owned());
         } else {
-            let p = match dialect {
-                Dialect::MySql84 => "?".to_owned(),
-                Dialect::Postgres17 => {
-                    let s = format!("${param_idx}");
-                    param_idx += 1;
-                    s
-                }
-            };
+            let p = syntax.bind_placeholder(param_idx);
+            param_idx += 1;
             vals.push(p);
         }
     }
+    let table_ref = syntax.qualify_object(target);
     if cols.is_empty() {
-        match dialect {
-            Dialect::MySql84 => format!(
-                "INSERT INTO {} () VALUES ();",
-                qualified_table(dialect, target)
-            ),
-            Dialect::Postgres17 => format!(
-                "INSERT INTO {} DEFAULT VALUES;",
-                qualified_table(dialect, target)
-            ),
-        }
+        syntax.emit_empty_insert_sql(&table_ref)
     } else {
         format!(
-            "INSERT INTO {} ({}) VALUES ({});",
-            qualified_table(dialect, target),
+            "INSERT INTO {table_ref} ({}) VALUES ({});",
+            cols.join(", "),
+            vals.join(", ")
+        )
+    }
+}
+
+fn format_readable_insert(
+    syntax: &dyn DialectSyntax,
+    target: &tableray_domain::ObjectIdentity,
+    ins: &tableray_domain::RowInsertDraft,
+) -> String {
+    let mut cols = Vec::new();
+    let mut vals = Vec::new();
+    for c in &ins.cells {
+        if matches!(c.value, TypedValue::DbDefault) {
+            continue;
+        }
+        cols.push(syntax.quote_identifier(&c.column_name));
+        vals.push(syntax.format_preview_literal(&c.value));
+    }
+    let table_ref = syntax.qualify_object(target);
+    if cols.is_empty() {
+        syntax.emit_empty_insert_sql(&table_ref)
+    } else {
+        format!(
+            "INSERT INTO {table_ref} ({}) VALUES ({});",
             cols.join(", "),
             vals.join(", ")
         )

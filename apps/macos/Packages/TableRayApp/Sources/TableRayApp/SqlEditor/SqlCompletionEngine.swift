@@ -48,7 +48,7 @@ public enum SqlCompletionEngine {
     public static func suggest(
         in sql: String,
         cursorUTF16: Int,
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         hasMarkedText: Bool,
         schemas: [String] = [],
         tables: [String] = [],
@@ -95,7 +95,7 @@ public enum SqlCompletionEngine {
             }
         }
 
-        let dialectKeywords = commonKeywords + (dialect == .mysql84 ? mysqlExtraKeywords : postgresExtraKeywords)
+        let dialectKeywords = commonKeywords + (dialect == .mysql ? mysqlExtraKeywords : postgresExtraKeywords)
         candidates.append(contentsOf: dialectKeywords.map { SqlCompletionItem(label: $0, kind: .keyword, detail: nil) })
 
         if !preferTables {

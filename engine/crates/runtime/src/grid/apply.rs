@@ -139,6 +139,34 @@ pub async fn apply_row_changes_inner(
         }
     };
 
+    // ADR-0014 zero-roundtrip engine write hard-gating: check handshake-cached CapabilityMatrix
+    // before issuing `BEGIN` or any DML statement.
+    if let Some(caps) = apply_sess.cached_capability_matrix()
+        && !caps.row_edit.is_writable()
+    {
+        let _ = apply_sess.close().await;
+        let err = EngineError::new(
+            ErrorCategory::Permission,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "目标服务端 {}（{:?}）禁止图形行编辑写入（row_edit = {:?}）。",
+                caps.server_version, caps.support_tier, caps.row_edit
+            ),
+            "如需排查或应急操作，请在 SQL 编辑器中手动审阅执行。",
+        );
+        return Err(fail_apply_task(
+            store,
+            &plan.plan_id,
+            &task.task_id,
+            started,
+            total_steps,
+            "capability_gate",
+            err,
+        ));
+    }
+
     // 5. Begin short transaction.
     if let Err(err) = apply_sess.begin_apply_tx().await {
         let _ = apply_sess.close().await;

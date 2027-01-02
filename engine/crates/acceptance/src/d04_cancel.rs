@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tableray_domain::{
-    CancelDispatchOutcome, ConnectionId, Dialect, EphemeralCredential, ErrorCategory, RunState,
+    CancelDispatchOutcome, ConnectionId, EngineKind, EphemeralCredential, ErrorCategory, RunState,
     SafetyProfile, SessionConnectRequest, SessionPurpose, TlsPolicy, TypedValue,
 };
 use tableray_runtime::{CoreEngineConfig, CoreEngineFacade};
@@ -29,7 +29,7 @@ pub async fn run_d04_cancel_suite(
 
     run_dialect_100_round_cancel(
         Arc::clone(&facade),
-        Dialect::MySql84,
+        EngineKind::MySql,
         mysql_port,
         ca_pem.clone(),
         "sales_test",
@@ -39,7 +39,7 @@ pub async fn run_d04_cancel_suite(
 
     run_dialect_100_round_cancel(
         Arc::clone(&facade),
-        Dialect::Postgres17,
+        EngineKind::Postgres,
         pg_port,
         ca_pem,
         "tableray_m0",
@@ -62,7 +62,7 @@ pub async fn run_d04_cancel_suite(
 
 async fn run_dialect_100_round_cancel(
     facade: Arc<CoreEngineFacade>,
-    dialect: Dialect,
+    dialect: EngineKind,
     port: u16,
     ca_pem: String,
     database: &str,
@@ -74,7 +74,7 @@ async fn run_dialect_100_round_cancel(
     let make_req = |username: &str, password: &str, safety: SafetyProfile| SessionConnectRequest {
         connection_id: ConnectionId::generate(),
         config_revision: 1,
-        dialect,
+        engine_kind: dialect,
         host: "localhost".to_owned(),
         port,
         username: username.to_owned(),
@@ -119,8 +119,8 @@ async fn run_dialect_100_round_cancel(
         while !stop_b_clone.load(std::sync::atomic::Ordering::Relaxed) {
             let expected = iter;
             let sql = match dialect {
-                Dialect::MySql84 => format!("SELECT {expected} AS v"),
-                Dialect::Postgres17 => format!("SELECT {expected}::bigint AS v"),
+                EngineKind::MySql => format!("SELECT {expected} AS v"),
+                EngineKind::Postgres => format!("SELECT {expected}::bigint AS v"),
             };
             let run = facade_b
                 .start_query(tab_b_id, sql, Some(10))
@@ -177,8 +177,8 @@ async fn run_dialect_100_round_cancel(
         // Immediately run a follow-up verification query on Tab A with zero retry needed
         // because terminal events are published strictly after session guards are released.
         let verify_sql = match dialect {
-            Dialect::MySql84 => format!("SELECT {round} AS r"),
-            Dialect::Postgres17 => format!("SELECT {round}::bigint AS r"),
+            EngineKind::MySql => format!("SELECT {round} AS r"),
+            EngineKind::Postgres => format!("SELECT {round}::bigint AS r"),
         };
         let verify_run = facade
             .start_query(tab_a.session_id, verify_sql, Some(10))
@@ -202,8 +202,8 @@ async fn run_dialect_100_round_cancel(
 
     // Natural-finish race: cancel_run on an already Completed run must return AlreadyFinished and preserve Completed.
     let fast_sql = match dialect {
-        Dialect::MySql84 => "SELECT 777 AS ok",
-        Dialect::Postgres17 => "SELECT 777::bigint AS ok",
+        EngineKind::MySql => "SELECT 777 AS ok",
+        EngineKind::Postgres => "SELECT 777::bigint AS ok",
     };
     let fast_run = facade
         .start_query(tab_a.session_id, fast_sql.to_owned(), Some(10))

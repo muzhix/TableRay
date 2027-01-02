@@ -1,13 +1,13 @@
 use tableray_domain::{
-    ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointIdentity, Dialect, DialectColumnMeta,
+    ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointIdentity, DialectColumnMeta,
     DialectIndexMeta, DialectNormalizer, DialectSqlEmitter, DialectTableMeta, EmittedMigrationSql,
-    EngineError, ErrorCategory, ExecutionPhase, IndexKind, IndexSchemaSpec, IndexSortDirection,
-    KnownEffect, MigrationStepPhase, NormalizedColumnMeta, NormalizedColumnSpec,
-    NormalizedDefaultKind, NormalizedIndexKeyPart, NormalizedIndexMeta, NormalizedIndexSpec,
-    NormalizedTableMeta, NormalizedTableSpec, NormalizedTypeFamily, PrecheckItem, PrecheckSeverity,
-    SchemaDiffAction, SchemaDiffItem, TableSchemaSnapshot, UncoveredSchemaItem,
-    format_column_default_clause, quote_mysql_ident, quote_sql_string, validate_dialect_token,
-    validate_sql_identifier,
+    EngineError, EngineKind, ErrorCategory, ExecutionPhase, IndexKind, IndexSchemaSpec,
+    IndexSortDirection, KnownEffect, MigrationStepPhase, NormalizedColumnMeta,
+    NormalizedColumnSpec, NormalizedDefaultKind, NormalizedIndexKeyPart, NormalizedIndexMeta,
+    NormalizedIndexSpec, NormalizedTableMeta, NormalizedTableSpec, NormalizedTypeFamily,
+    PrecheckItem, PrecheckSeverity, SchemaDiffAction, SchemaDiffItem, TableSchemaSnapshot,
+    UncoveredSchemaItem, format_column_default_clause, quote_mysql_ident, quote_sql_string,
+    validate_dialect_token, validate_sql_identifier,
 };
 
 /// MySQL 8.4 strongly-typed dialect normalizer (`plan-m5.md §3.2.1`).
@@ -19,8 +19,8 @@ pub struct MySqlNormalizer;
 pub struct MySqlMigrationEmitter;
 
 impl DialectNormalizer for MySqlNormalizer {
-    fn dialect(&self) -> Dialect {
-        Dialect::MySql84
+    fn engine_kind(&self) -> EngineKind {
+        EngineKind::MySql
     }
 
     fn normalize_table(&self, snapshot: &TableSchemaSnapshot) -> NormalizedTableSpec {
@@ -291,8 +291,8 @@ impl DialectNormalizer for MySqlNormalizer {
 }
 
 impl DialectSqlEmitter for MySqlMigrationEmitter {
-    fn dialect(&self) -> Dialect {
-        Dialect::MySql84
+    fn engine_kind(&self) -> EngineKind {
+        EngineKind::MySql
     }
 
     fn emit_step_sql(
@@ -889,7 +889,7 @@ fn format_mysql_column_def(col: &ColumnSchemaSpec) -> Result<String, EngineError
         sql.push_str(" AUTO_INCREMENT");
     } else {
         sql.push_str(&format_column_default_clause(
-            Dialect::MySql84,
+            EngineKind::MySql,
             data_type,
             &col.default_value,
         ));
@@ -1325,8 +1325,8 @@ mod tests {
 
         let snap_a = TableSchemaSnapshot {
             identity: id.clone(),
-            dialect: Dialect::MySql84,
-            dialect_version: "8.4.4".to_owned(),
+            engine_kind: EngineKind::MySql,
+            server_version: "8.4.4".to_owned(),
             snapshot_revision: 1,
             schema_digest: "aaa".to_owned(),
             captured_at: "2027-01-01T00:00:00Z".to_owned(),
@@ -1464,8 +1464,8 @@ mod tests {
         };
         let snap = TableSchemaSnapshot {
             identity: id,
-            dialect: Dialect::MySql84,
-            dialect_version: "8.4.4".to_owned(),
+            engine_kind: EngineKind::MySql,
+            server_version: "8.4.4".to_owned(),
             snapshot_revision: 1,
             schema_digest: "d".to_owned(),
             captured_at: "2027-01-01T00:00:00Z".to_owned(),

@@ -3,28 +3,32 @@ use std::sync::Arc;
 
 use tableray_domain::{
     CapabilityMatrix, ConnectionId, ConnectionProfile, ConnectionTestFailureKind,
-    ConnectionTestResult, DatabaseDriver, Dialect, EngineError, EphemeralCredential, ErrorCategory,
-    ExecutionPhase, KnownEffect, ProfileDraft, SanitizedProfileBundle, SanitizedProfileExport,
-    SessionConnectRequest, SessionGeneration, SessionPurpose,
+    ConnectionTestResult, DatabaseDriver, EngineError, EngineKind, EphemeralCredential,
+    ErrorCategory, ExecutionPhase, KnownEffect, ProfileDraft, SanitizedProfileBundle,
+    SanitizedProfileExport, SessionConnectRequest, SessionGeneration, SessionPurpose, SupportTier,
 };
 
 use crate::storage::{LocalStore, utc_rfc3339_now};
 
 /// Runs an ephemeral connection test and classifies failures into the 5 categories of `blueprint.md §4.2`.
 pub async fn test_connection(
-    drivers: &HashMap<Dialect, Arc<dyn DatabaseDriver>>,
+    drivers: &HashMap<EngineKind, Arc<dyn DatabaseDriver>>,
     req: SessionConnectRequest,
 ) -> ConnectionTestResult {
-    let Some(driver) = drivers.get(&req.dialect).cloned() else {
+    let Some(driver) = drivers.get(&req.engine_kind).cloned() else {
         return ConnectionTestResult {
             ok: false,
             failure_kind: Some(ConnectionTestFailureKind::Network),
             server_version: None,
+            parsed_version: None,
+            server_flavor: None,
+            support_tier: None,
             baseline_verified: false,
+            degraded_reasons: Vec::new(),
             tls_active: false,
             session_tz: None,
             account_context: None,
-            summary: format!("未注册方言 {:?} 的驱动。", req.dialect),
+            summary: format!("未注册引擎 `{}` 的驱动。", req.engine_kind.display_name()),
             next_action: "请检查核心引擎初始化配置。".to_owned(),
         };
     };
@@ -46,26 +50,47 @@ pub async fn test_connection(
     match caps {
         Ok(raw_matrix) => {
             let matrix = raw_matrix.with_safety_profile_cap(safety_profile);
-            let baseline_note = if matrix.baseline_verified {
-                "已通过 1.0 基线版本核验"
-            } else {
-                "当前服务端版本未在 1.0 固定补丁基线验证（标为未验证）"
+            let tier_note = match matrix.support_tier {
+                SupportTier::Tier1Verified => "已验证基线（Tier 1）",
+                SupportTier::Tier2CompatibleDegraded => "兼容降级模式（Tier 2 · 单表 DDL 仅计划）",
+                SupportTier::Tier3ReadOnlyFallback => {
+                    "只读兜底模式（Tier 3 · 已禁用图形写入/DDL/比较/导入）"
+                }
+            };
+            let version_label = matrix
+                .parsed_version
+                .as_ref()
+                .map(|v| v.display_summary())
+                .unwrap_or_else(|| {
+                    format!(
+                        "{} {}",
+                        matrix.server_flavor.display_label(),
+                        matrix.server_version
+                    )
+                });
+            let next_action = match matrix.support_tier {
+                SupportTier::Tier1Verified => "可以保存配置并打开工作窗口。".to_owned(),
+                SupportTier::Tier2CompatibleDegraded => {
+                    "可以保存配置并打开工作窗口（单表 DDL 将以仅计划模式运行）。".to_owned()
+                }
+                SupportTier::Tier3ReadOnlyFallback => {
+                    "可以保存配置并以只读兜底模式浏览、查询与导出数据。".to_owned()
+                }
             };
             ConnectionTestResult {
                 ok: true,
                 failure_kind: None,
                 server_version: Some(matrix.server_version.clone()),
+                parsed_version: matrix.parsed_version.clone(),
+                server_flavor: Some(matrix.server_flavor.clone()),
+                support_tier: Some(matrix.support_tier),
                 baseline_verified: matrix.baseline_verified,
+                degraded_reasons: matrix.degraded_reasons.clone(),
                 tls_active: tls_requested,
                 session_tz: Some(session_tz),
                 account_context: Some(matrix.account_context.clone()),
-                summary: format!(
-                    "连接成功：{} · {}（{}）",
-                    matrix.dialect.display_name(),
-                    matrix.server_version,
-                    baseline_note
-                ),
-                next_action: "可以保存配置并打开工作窗口。".to_owned(),
+                summary: format!("连接成功：{version_label} · {tier_note}"),
+                next_action,
             }
         }
         Err(err) => map_connect_error_to_test_result(&err),
@@ -88,7 +113,7 @@ pub fn export_profiles_sanitized(
     };
 
     let bundle = SanitizedProfileBundle {
-        schema_v: 1,
+        schema_v: 2,
         exported_at: utc_rfc3339_now(),
         profiles: filtered,
     };
@@ -121,14 +146,14 @@ pub fn import_profiles_sanitized(
         )
     })?;
 
-    if bundle.schema_v != 1 {
+    if bundle.schema_v != 1 && bundle.schema_v != 2 {
         return Err(EngineError::new(
             ErrorCategory::Protocol,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
             format!("不支持的连接清单格式版本 schema_v={}。", bundle.schema_v),
-            "请升级 TableRay 或使用 v1 清单格式。",
+            "请升级 TableRay 或使用 v1 / v2 清单格式。",
         ));
     }
 
@@ -140,7 +165,7 @@ pub fn import_profiles_sanitized(
             group_name: entry.group_name,
             environment_tag: entry.environment_tag,
             safety_profile: entry.safety_profile,
-            dialect: entry.dialect,
+            engine_kind: entry.engine_kind,
             host: entry.host,
             port: entry.port,
             username: entry.username,
@@ -188,7 +213,7 @@ pub fn connect_request_from_profile_with_ssh(
     SessionConnectRequest {
         connection_id: profile.connection_id.clone(),
         config_revision: profile.config_revision,
-        dialect: profile.dialect,
+        engine_kind: profile.engine_kind,
         host: profile.host.clone(),
         port: profile.port,
         username: profile.username.clone(),
@@ -250,7 +275,11 @@ fn map_connect_error_to_test_result(err: &EngineError) -> ConnectionTestResult {
         ok: false,
         failure_kind: Some(failure_kind),
         server_version: None,
+        parsed_version: None,
+        server_flavor: None,
+        support_tier: None,
         baseline_verified: false,
+        degraded_reasons: Vec::new(),
         tls_active: false,
         session_tz: None,
         account_context: None,
@@ -276,7 +305,7 @@ mod tests {
                 group_name: "Production".to_owned(),
                 environment_tag: EnvironmentTag::prod(),
                 safety_profile: SafetyProfile::ReadOnlyGuard,
-                dialect: Dialect::Postgres17,
+                engine_kind: EngineKind::Postgres,
                 host: "127.0.0.1".to_owned(),
                 port: 15432,
                 username: "tableray_ro".to_owned(),
@@ -295,14 +324,56 @@ mod tests {
         assert!(!json.contains("secret_keychain_ref_do_not_export"));
         assert!(!json.contains("credential_ref"));
         assert!(!json.contains("password"));
+        assert!(json.contains("\"schema_v\": 2"));
+        assert!(json.contains("\"engine_kind\": \"postgres\""));
 
         let dir2 = tempfile::tempdir().expect("tempdir2");
         let store2 = LocalStore::open(dir2.path()).expect("store2");
         let imported = import_profiles_sanitized(&store2, &json).expect("import sanitized");
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].name, "Prod RO");
+        assert_eq!(imported[0].engine_kind, EngineKind::Postgres);
         assert_eq!(imported[0].safety_profile, SafetyProfile::ReadOnlyGuard);
         assert_eq!(imported[0].config_revision, 1);
         assert!(imported[0].credential_ref.is_none());
+
+        // Legacy schema_v=1 bundle compatibility (`"dialect": "MySql84"` / `"Postgres17"`).
+        let legacy_v1_json = r#"{
+          "schema_v": 1,
+          "exported_at": "2026-12-27T00:00:00Z",
+          "profiles": [
+            {
+              "name": "Legacy MySQL 8.4",
+              "group_name": "Legacy",
+              "environment_tag": { "name": "开发", "symbol_name": "hammer.circle.fill", "color_token": "Blue" },
+              "safety_profile": "Standard",
+              "dialect": "MySql84",
+              "host": "127.0.0.1",
+              "port": 3306,
+              "username": "dev",
+              "default_database": "app",
+              "timezone_policy": null,
+              "tls_policy": "Disabled"
+            },
+            {
+              "name": "Legacy PG 17",
+              "group_name": "Legacy",
+              "environment_tag": { "name": "测试", "symbol_name": "checkmark.seal.fill", "color_token": "Teal" },
+              "safety_profile": "Protected",
+              "dialect": "Postgres17",
+              "host": "127.0.0.1",
+              "port": 5432,
+              "username": "dev",
+              "default_database": "app",
+              "timezone_policy": "UTC",
+              "tls_policy": "Disabled"
+            }
+          ]
+        }"#;
+        let legacy_imported =
+            import_profiles_sanitized(&store2, legacy_v1_json).expect("import legacy v1");
+        assert_eq!(legacy_imported.len(), 2);
+        assert_eq!(legacy_imported[0].engine_kind, EngineKind::MySql);
+        assert_eq!(legacy_imported[1].engine_kind, EngineKind::Postgres);
     }
 }

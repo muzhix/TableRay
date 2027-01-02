@@ -23,19 +23,108 @@ impl SessionGeneration {
     }
 }
 
-/// First-class 1.0 supported SQL dialects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Dialect {
-    MySql84,
-    Postgres17,
+/// Stable database engine family identifier (never embeds concrete version numbers; `ADR-0014`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EngineKind {
+    #[serde(
+        rename = "mysql",
+        alias = "MySql",
+        alias = "my_sql",
+        alias = "MySql84",
+        alias = "mysql84"
+    )]
+    MySql,
+    #[serde(
+        rename = "postgres",
+        alias = "Postgres",
+        alias = "Postgres17",
+        alias = "postgres17",
+        alias = "postgresql"
+    )]
+    Postgres,
 }
 
-impl Dialect {
+impl EngineKind {
+    /// Canonical persistence and transport slug (`"mysql"`, `"postgres"`).
+    #[must_use]
+    pub const fn as_slug(self) -> &'static str {
+        match self {
+            Self::MySql => "mysql",
+            Self::Postgres => "postgres",
+        }
+    }
+
+    /// Parses both canonical slugs (`"mysql"`, `"postgres"`) and legacy V001–V005 slugs (`"mysql84"`, `"postgres17"`).
+    #[must_use]
+    pub fn from_slug_compat(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "mysql" | "mysql84" | "my_sql" => Some(Self::MySql),
+            "postgres" | "postgres17" | "postgresql" => Some(Self::Postgres),
+            _ => None,
+        }
+    }
+
+    /// Version-free display name for connection forms and generic UI copy.
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::MySql84 => "MySQL 8.4",
-            Self::Postgres17 => "PostgreSQL 17",
+            Self::MySql => "MySQL",
+            Self::Postgres => "PostgreSQL",
+        }
+    }
+}
+
+/// Server distribution flavor dynamically probed at handshake (`ADR-0014`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ServerFlavor {
+    #[serde(rename = "mysql_official")]
+    MySqlOfficial,
+    #[serde(rename = "mariadb")]
+    MariaDb,
+    #[serde(rename = "tidb")]
+    TiDb,
+    #[serde(rename = "singlestore")]
+    SingleStore,
+    #[serde(rename = "postgres_official")]
+    PostgresOfficial,
+    #[serde(rename = "cockroachdb")]
+    CockroachDb,
+    #[serde(rename = "amazon_redshift")]
+    AmazonRedshift,
+    #[serde(rename = "greenplum")]
+    Greenplum,
+    #[serde(rename = "unknown")]
+    Unknown(String),
+}
+
+impl ServerFlavor {
+    #[must_use]
+    pub fn display_label(&self) -> String {
+        match self {
+            Self::MySqlOfficial => "MySQL".to_owned(),
+            Self::MariaDb => "MariaDB".to_owned(),
+            Self::TiDb => "TiDB".to_owned(),
+            Self::SingleStore => "SingleStore".to_owned(),
+            Self::PostgresOfficial => "PostgreSQL".to_owned(),
+            Self::CockroachDb => "CockroachDB".to_owned(),
+            Self::AmazonRedshift => "Amazon Redshift".to_owned(),
+            Self::Greenplum => "Greenplum".to_owned(),
+            Self::Unknown(raw) => format!("未知变体（{raw}）"),
+        }
+    }
+
+    #[must_use]
+    pub fn code(&self) -> String {
+        match self {
+            Self::MySqlOfficial => "mysql_official".to_owned(),
+            Self::MariaDb => "mariadb".to_owned(),
+            Self::TiDb => "tidb".to_owned(),
+            Self::SingleStore => "singlestore".to_owned(),
+            Self::PostgresOfficial => "postgres_official".to_owned(),
+            Self::CockroachDb => "cockroachdb".to_owned(),
+            Self::AmazonRedshift => "amazon_redshift".to_owned(),
+            Self::Greenplum => "greenplum".to_owned(),
+            Self::Unknown(raw) => format!("unknown:{raw}"),
         }
     }
 }
@@ -82,6 +171,34 @@ pub enum CapabilityLevel {
     Verifiable,
 }
 
+impl CapabilityLevel {
+    #[must_use]
+    pub const fn rank(&self) -> u8 {
+        match self {
+            Self::Unavailable { .. } => 0,
+            Self::ReadOnly => 1,
+            Self::PlanOnly => 2,
+            Self::Executable => 3,
+            Self::Verifiable => 4,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_writable(&self) -> bool {
+        matches!(self, Self::Executable | Self::Verifiable)
+    }
+
+    /// Returns the lower (more restrictive) capability level, never upgrading `Unavailable`.
+    #[must_use]
+    pub fn cap_at(self, ceiling: Self) -> Self {
+        if self.rank() <= ceiling.rank() {
+            self
+        } else {
+            ceiling
+        }
+    }
+}
+
 /// Explicit 4-tier TLS policy (silent downgrade is strictly forbidden).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TlsPolicy {
@@ -124,6 +241,35 @@ impl std::fmt::Debug for EphemeralCredential {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_kind_slugs_and_display_names_are_stable() {
+        assert_eq!(EngineKind::MySql.as_slug(), "mysql");
+        assert_eq!(EngineKind::Postgres.as_slug(), "postgres");
+        assert_eq!(EngineKind::MySql.display_name(), "MySQL");
+        assert_eq!(EngineKind::Postgres.display_name(), "PostgreSQL");
+        assert_eq!(
+            EngineKind::from_slug_compat("mysql"),
+            Some(EngineKind::MySql)
+        );
+        assert_eq!(
+            EngineKind::from_slug_compat("mysql84"),
+            Some(EngineKind::MySql)
+        );
+        assert_eq!(
+            EngineKind::from_slug_compat("postgres"),
+            Some(EngineKind::Postgres)
+        );
+        assert_eq!(
+            EngineKind::from_slug_compat("postgres17"),
+            Some(EngineKind::Postgres)
+        );
+        assert_eq!(
+            EngineKind::from_slug_compat("postgresql"),
+            Some(EngineKind::Postgres)
+        );
+        assert_eq!(EngineKind::from_slug_compat("unknown_engine"), None);
+    }
 
     #[test]
     fn object_identity_distinguishes_pg_schema_and_config_revision() {

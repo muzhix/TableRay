@@ -3,10 +3,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CheckConstraintSpec, ColumnDefaultKind, ColumnSchemaSpec, ConnectionId, Dialect, EngineError,
-    EnvironmentTag, ErrorCategory, ExecutionPhase, ForeignKeySpec, IndexKind, IndexSchemaSpec,
-    IndexSortDirection, KnownEffect, SafetyProfile, SchemaRiskLevel, TableSchemaSnapshot,
-    TriggerSummary, UncoveredSchemaItem,
+    CheckConstraintSpec, ColumnDefaultKind, ColumnSchemaSpec, ConnectionId, EngineError,
+    EngineKind, EnvironmentTag, ErrorCategory, ExecutionPhase, ForeignKeySpec, IndexKind,
+    IndexSchemaSpec, IndexSortDirection, KnownEffect, SafetyProfile, SchemaRiskLevel, SupportTier,
+    TableSchemaSnapshot, TriggerSummary, UncoveredSchemaItem, parse_server_version,
+    probe_support_tier_and_features,
 };
 
 /// Current serialization format version for `DatabaseSchemaSnapshot`.
@@ -36,8 +37,10 @@ pub struct CompareEndpointIdentity {
     pub connection_id: ConnectionId,
     pub config_revision: u64,
     pub account_context: String,
-    pub dialect: Dialect,
-    pub dialect_version: String,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
+    #[serde(alias = "dialect_version")]
+    pub server_version: String,
     pub database: String,
     pub schema: Option<String>,
 }
@@ -411,6 +414,8 @@ pub struct SchemaDiff {
     pub rename_candidates: Vec<RenameCandidate>,
     pub unsupported_or_uncovered: Vec<UncoveredDiffEntry>,
     pub permission_gaps: Vec<SchemaPermissionGap>,
+    #[serde(default)]
+    pub compatibility_warnings: Vec<String>,
 }
 
 impl SchemaDiff {
@@ -514,7 +519,8 @@ pub struct MigrationPlan {
     pub plan_id: String,
     pub allowed_action: MigrationAllowedAction,
     pub binding_mode: PlanBindingMode,
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub desired_endpoint: CompareEndpointIdentity,
     pub target_endpoint: CompareEndpointIdentity,
     pub desired_display: CompareEndpointDisplay,
@@ -531,6 +537,10 @@ pub struct MigrationPlan {
     pub unresolved_renames: Vec<String>,
     pub uncovered_items: Vec<UncoveredDiffEntry>,
     pub permission_gaps: Vec<SchemaPermissionGap>,
+    #[serde(default)]
+    pub compatibility_warnings: Vec<String>,
+    #[serde(default)]
+    pub target_db_use_hint: Option<String>,
     pub rendered_sql: String,
     pub rendered_sql_deterministic: String,
     pub created_at: String,
@@ -562,7 +572,7 @@ pub struct EmittedMigrationSql {
 /// Pure synchronous SPI for dialect-specific schema normalization (`ADR-0012`).
 /// Implemented by `tableray-mysql` and `tableray-postgres`; injected into `tableray-runtime`.
 pub trait DialectNormalizer: Send + Sync {
-    fn dialect(&self) -> Dialect;
+    fn engine_kind(&self) -> EngineKind;
 
     /// Normalizes a raw `TableSchemaSnapshot` into a deterministic comparable representation.
     fn normalize_table(&self, snapshot: &TableSchemaSnapshot) -> NormalizedTableSpec;
@@ -628,7 +638,7 @@ fn compute_column_name_similarity_bonus(old_name: &str, new_name: &str) -> u32 {
 
 /// Pure synchronous SPI for dialect-specific migration DDL and precheck SQL emission (`ADR-0012`).
 pub trait DialectSqlEmitter: Send + Sync {
-    fn dialect(&self) -> Dialect;
+    fn engine_kind(&self) -> EngineKind;
 
     /// Emits one or more deterministic DDL statements for a single diff item.
     /// `target_schema_override` provides the target schema name for PostgreSQL cross-schema comparisons.
@@ -759,7 +769,7 @@ pub fn is_safely_single_quoted(s: &str) -> bool {
 /// Formats a column `DEFAULT ...` SQL clause using dialect-aware quoting rules.
 #[must_use]
 pub fn format_column_default_clause(
-    dialect: Dialect,
+    engine_kind: EngineKind,
     data_type: &str,
     def: &ColumnDefaultKind,
 ) -> String {
@@ -769,7 +779,7 @@ pub fn format_column_default_clause(
         ColumnDefaultKind::Literal(val) => {
             let trimmed = val.trim();
             let already_quoted = is_safely_single_quoted(trimmed);
-            let is_pg_cast_literal = dialect == Dialect::Postgres17
+            let is_pg_cast_literal = engine_kind == EngineKind::Postgres
                 && trimmed.find("::").is_some_and(|idx| {
                     let lhs = trimmed[..idx].trim();
                     let rhs = trimmed[idx + 2..].trim();
@@ -790,8 +800,8 @@ pub fn format_column_default_clause(
         }
         ColumnDefaultKind::Expression(expr) => {
             let trimmed = expr.trim();
-            match dialect {
-                Dialect::MySql84 => {
+            match engine_kind {
+                EngineKind::MySql => {
                     let upper = trimmed.to_ascii_uppercase();
                     if upper == "CURRENT_TIMESTAMP"
                         || upper.starts_with("CURRENT_TIMESTAMP(")
@@ -802,82 +812,150 @@ pub fn format_column_default_clause(
                         format!(" DEFAULT ({trimmed})")
                     }
                 }
-                Dialect::Postgres17 => format!(" DEFAULT {trimmed}"),
+                EngineKind::Postgres => format!(" DEFAULT {trimmed}"),
             }
         }
     }
 }
 
-/// Parses `(major, minor)` version numbers from a server version string.
+/// Parses `(major, minor)` version key used for same-major.minor comparison gating.
 ///
-/// Examples:
-/// - MySQL `"8.4.4"` / `"8.4.4-commercial"` -> `Some((8, 4))`
-/// - PostgreSQL `"17.2"` / `"PostgreSQL 17.2 (Debian 17.2-1.pgdg120+1)"` -> `Some((17, 2))`
-///   (For PostgreSQL 10+, major is the first number and minor is treated as `0` for major-version gating,
-///   because PG 17.0..17.99 are all patch releases of major version 17!)
+/// - MySQL official: `(major, minor)` (e.g. `8.4.4 -> Some((8, 4))`, `5.7.44 -> Some((5, 7))`)
+/// - PostgreSQL official (10+): `(major, 0)` (e.g. `17.2 -> Some((17, 0))`, `12.20 -> Some((12, 0))`)
+/// - Derivative flavors (e.g. MariaDB, CockroachDB): returns `None`.
 #[must_use]
-pub fn parse_dialect_major_minor(dialect: Dialect, raw_version: &str) -> Option<(u32, u32)> {
-    if dialect == Dialect::MySql84 && raw_version.to_ascii_lowercase().contains("mariadb") {
+pub fn parse_dialect_major_minor(engine_kind: EngineKind, raw_version: &str) -> Option<(u32, u32)> {
+    let parsed = parse_server_version(engine_kind, raw_version)?;
+    let (tier, _, _) = probe_support_tier_and_features(engine_kind, Some(&parsed));
+    if tier == SupportTier::Tier3ReadOnlyFallback {
         return None;
     }
-    let token = raw_version
-        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .find(|part| !part.is_empty() && part.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
-    let mut parts = token.split('.');
-    let major = parts.next()?.parse::<u32>().ok()?;
-    let minor = parts
-        .next()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(0);
-    match dialect {
-        Dialect::MySql84 => Some((major, minor)),
-        // PostgreSQL 10+ uses `<major>.<patch>` (e.g. 17.2, 17.4 are patch releases of PG 17).
-        Dialect::Postgres17 => Some((major, 0)),
+    match engine_kind {
+        EngineKind::MySql => Some((parsed.major, parsed.minor)),
+        EngineKind::Postgres => Some((parsed.major, 0)),
     }
 }
 
-/// Hard entry-point gate enforcing same-dialect and same-major.minor comparison (`blueprint.md §7.2`).
-/// Only MySQL `8.4.x <-> 8.4.x` and PostgreSQL `17.x <-> 17.x` are permitted in 1.0.
+/// Hard entry-point gate enforcing same-engine, same-flavor, same-major.minor comparison
+/// and Tier 1/2 support (`ADR-0014`, revising `ADR-0012 §3`).
+///
+/// Returns non-baseline compatibility warnings (empty when both endpoints are `Tier1Verified`).
 pub fn validate_compare_compatibility(
     desired: &CompareEndpointIdentity,
     target: &CompareEndpointIdentity,
-) -> Result<(), EngineError> {
-    if desired.dialect != target.dialect {
+) -> Result<Vec<String>, EngineError> {
+    if desired.engine_kind != target.engine_kind {
         return Err(EngineError::new(
             ErrorCategory::Protocol,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
             format!(
-                "1.0 结构比较仅支持同方言同主次版本（MySQL 8.4.x ↔ 8.4.x 或 PostgreSQL 17.x ↔ 17.x），不支持跨异构引擎比较（源端：{:?}，目标端：{:?}）。",
-                desired.dialect, target.dialect
+                "跨环境结构比较不支持跨异构引擎比较（源端：{}，目标端：{}）。",
+                desired.engine_kind.display_name(),
+                target.engine_kind.display_name()
             ),
-            "请选择同方言、同主次版本的两个环境进行比较。",
+            "请选择同一引擎家族且同主次版本的两个环境进行比较。",
         ));
     }
 
-    let expected_family = match desired.dialect {
-        Dialect::MySql84 => (8, 4),
-        Dialect::Postgres17 => (17, 0),
-    };
-
-    let desired_ver = parse_dialect_major_minor(desired.dialect, &desired.dialect_version);
-    let target_ver = parse_dialect_major_minor(target.dialect, &target.dialect_version);
-
-    match (desired_ver, target_ver) {
-        (Some(dv), Some(tv)) if dv == expected_family && tv == expected_family => Ok(()),
-        _ => Err(EngineError::new(
+    let Some(dv) = parse_server_version(desired.engine_kind, &desired.server_version) else {
+        return Err(EngineError::new(
             ErrorCategory::Protocol,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
             format!(
-                "1.0 结构比较仅支持同主次版本（MySQL 8.4.x ↔ 8.4.x 或 PostgreSQL 17.x ↔ 17.x），当前版本不兼容（源端：{}，目标端：{}）。",
-                desired.dialect_version, target.dialect_version
+                "无法解析源端服务端版本号 `{}`，已拒绝结构比较以防止目录差异误报。",
+                desired.server_version
             ),
-            "请确认两端实例均为 MySQL 8.4.x 或均为 PostgreSQL 17.x 后再比较。",
-        )),
+            "请确认源端快照来自受支持的 MySQL 或 PostgreSQL 实例。",
+        ));
+    };
+    let Some(tv) = parse_server_version(target.engine_kind, &target.server_version) else {
+        return Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "无法解析目标端服务端版本号 `{}`，已拒绝结构比较以防止目录差异误报。",
+                target.server_version
+            ),
+            "请确认目标端快照来自受支持的 MySQL 或 PostgreSQL 实例。",
+        ));
+    };
+
+    if dv.flavor != tv.flavor {
+        return Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "跨环境结构比较不支持不同服务端变体交叉比较（源端：{}，目标端：{}）。",
+                dv.flavor.display_label(),
+                tv.flavor.display_label()
+            ),
+            "请选择相同服务端发行变体与主次版本的两个实例进行比较。",
+        ));
     }
+
+    let (desired_tier, _, desired_reasons) =
+        probe_support_tier_and_features(desired.engine_kind, Some(&dv));
+    let (target_tier, _, target_reasons) =
+        probe_support_tier_and_features(target.engine_kind, Some(&tv));
+
+    if desired_tier == SupportTier::Tier3ReadOnlyFallback
+        || target_tier == SupportTier::Tier3ReadOnlyFallback
+    {
+        let reason = desired_reasons
+            .first()
+            .or_else(|| target_reasons.first())
+            .cloned()
+            .unwrap_or_else(|| "存在处于只读兜底模式（Tier 3）的端点。".to_owned());
+        return Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "跨环境结构比较不可用（Tier 3 只读兜底）：{reason}（源端：{}，目标端：{}）。",
+                desired.server_version, target.server_version
+            ),
+            "请仅对受支持的官方 MySQL（5.7 / 8.0 / 8.4 / 9.x）或 PostgreSQL（12–18）同主次版本实例执行结构比较。",
+        ));
+    }
+
+    let same_family = match desired.engine_kind {
+        EngineKind::MySql => (dv.major, dv.minor) == (tv.major, tv.minor),
+        EngineKind::Postgres => dv.major == tv.major,
+    };
+    if !same_family {
+        return Err(EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            format!(
+                "跨环境结构比较仅支持同主次版本（MySQL 同 major.minor，PostgreSQL 同 major），当前版本不兼容（源端：{}，目标端：{}）。",
+                desired.server_version, target.server_version
+            ),
+            "请确认两端实例处于同一主次版本系列后再进行比较。",
+        ));
+    }
+
+    let mut warnings = Vec::new();
+    if desired_tier == SupportTier::Tier2CompatibleDegraded
+        || target_tier == SupportTier::Tier2CompatibleDegraded
+    {
+        warnings.push(format!(
+            "非基线版本兼容比较提示（Tier 2）：源端 {} 与目标端 {} 处于兼容降级模式，请务必核对「未覆盖清单」与生成的迁移 SQL。",
+            dv.display_summary(),
+            tv.display_summary()
+        ));
+    }
+    Ok(warnings)
 }
 
 /// Computes a deterministic 32-hex-character structural digest for a `DatabaseSchemaSnapshot`.
@@ -902,9 +980,11 @@ pub fn compute_database_schema_digest(
         h2 ^= 0x55;
     };
 
-    feed(match endpoint.dialect {
-        Dialect::MySql84 => b"MYSQL84",
-        Dialect::Postgres17 => b"PG17",
+    // ADR-0014 locked V1 domain tags: deliberately keep `MYSQL84`/`PG17` so existing M5 golden
+    // fixtures and persisted V1 snapshots preserve byte-identical digests.
+    feed(match endpoint.engine_kind {
+        EngineKind::MySql => b"MYSQL84",
+        EngineKind::Postgres => b"PG17",
     });
     feed(endpoint.database.as_bytes());
     if let Some(schema) = &endpoint.schema {
@@ -989,15 +1069,15 @@ pub fn compare_endpoints_forbid_local_persistence(
 mod tests {
     use super::*;
 
-    fn sample_endpoint(dialect: Dialect, version: &str) -> CompareEndpointIdentity {
+    fn sample_endpoint(engine_kind: EngineKind, version: &str) -> CompareEndpointIdentity {
         CompareEndpointIdentity {
             connection_id: ConnectionId("conn_test".to_owned()),
             config_revision: 1,
             account_context: "dev".to_owned(),
-            dialect,
-            dialect_version: version.to_owned(),
+            engine_kind,
+            server_version: version.to_owned(),
             database: "app_db".to_owned(),
-            schema: if dialect == Dialect::Postgres17 {
+            schema: if engine_kind == EngineKind::Postgres {
                 Some("public".to_owned())
             } else {
                 None
@@ -1006,27 +1086,69 @@ mod tests {
     }
 
     #[test]
-    fn validates_same_dialect_and_major_minor_versions() {
-        let mysql_a = sample_endpoint(Dialect::MySql84, "8.4.4");
-        let mysql_b = sample_endpoint(Dialect::MySql84, "8.4.6-commercial");
-        assert!(validate_compare_compatibility(&mysql_a, &mysql_b).is_ok());
+    fn validates_same_engine_flavor_and_major_minor_versions() {
+        let mysql_a = sample_endpoint(EngineKind::MySql, "8.4.4");
+        let mysql_b = sample_endpoint(EngineKind::MySql, "8.4.6-commercial");
+        assert!(
+            validate_compare_compatibility(&mysql_a, &mysql_b)
+                .expect("8.4 vs 8.4")
+                .is_empty()
+        );
 
-        let mysql_old = sample_endpoint(Dialect::MySql84, "8.0.39");
-        assert!(validate_compare_compatibility(&mysql_a, &mysql_old).is_err());
+        let mysql_80a = sample_endpoint(EngineKind::MySql, "8.0.39");
+        let mysql_80b = sample_endpoint(EngineKind::MySql, "8.0.40");
+        assert!(
+            validate_compare_compatibility(&mysql_80a, &mysql_80b)
+                .expect("8.0 vs 8.0")
+                .is_empty()
+        );
+        assert!(validate_compare_compatibility(&mysql_a, &mysql_80a).is_err());
 
-        let pg_a = sample_endpoint(Dialect::Postgres17, "PostgreSQL 17.2 (Debian 17.2)");
-        let pg_b = sample_endpoint(Dialect::Postgres17, "17.4");
-        assert!(validate_compare_compatibility(&pg_a, &pg_b).is_ok());
+        // Tier 2 same major.minor is allowed with non-baseline warning.
+        let mysql_57a = sample_endpoint(EngineKind::MySql, "5.7.42");
+        let mysql_57b = sample_endpoint(EngineKind::MySql, "5.7.44");
+        assert!(
+            !validate_compare_compatibility(&mysql_57a, &mysql_57b)
+                .expect("5.7 vs 5.7")
+                .is_empty()
+        );
 
-        let pg_old = sample_endpoint(Dialect::Postgres17, "16.4");
-        assert!(validate_compare_compatibility(&pg_a, &pg_old).is_err());
+        // Tier 3 MariaDB is hard rejected even if versions match.
+        let maria_a = sample_endpoint(EngineKind::MySql, "11.4.4-MariaDB");
+        let maria_b = sample_endpoint(EngineKind::MySql, "11.4.4-MariaDB");
+        assert!(validate_compare_compatibility(&maria_a, &maria_b).is_err());
+
+        let pg_a = sample_endpoint(EngineKind::Postgres, "PostgreSQL 17.2 (Debian 17.2)");
+        let pg_b = sample_endpoint(EngineKind::Postgres, "17.4");
+        assert!(
+            validate_compare_compatibility(&pg_a, &pg_b)
+                .expect("17 vs 17")
+                .is_empty()
+        );
+
+        let pg_16a = sample_endpoint(EngineKind::Postgres, "16.4");
+        let pg_16b = sample_endpoint(EngineKind::Postgres, "16.6");
+        assert!(
+            validate_compare_compatibility(&pg_16a, &pg_16b)
+                .expect("16 vs 16")
+                .is_empty()
+        );
+        assert!(validate_compare_compatibility(&pg_a, &pg_16a).is_err());
+
+        let pg_12a = sample_endpoint(EngineKind::Postgres, "12.19");
+        let pg_12b = sample_endpoint(EngineKind::Postgres, "12.20");
+        assert!(
+            !validate_compare_compatibility(&pg_12a, &pg_12b)
+                .expect("12 vs 12")
+                .is_empty()
+        );
 
         assert!(validate_compare_compatibility(&mysql_a, &pg_a).is_err());
     }
 
     #[test]
     fn database_schema_digest_is_deterministic_and_ignores_display() {
-        let ep = sample_endpoint(Dialect::MySql84, "8.4.4");
+        let ep = sample_endpoint(EngineKind::MySql, "8.4.4");
         let d1 = compute_database_schema_digest(&ep, &[], &[], &[]);
         let d2 = compute_database_schema_digest(&ep, &[], &[], &[]);
         assert_eq!(d1, d2);
@@ -1076,7 +1198,7 @@ mod tests {
         assert_eq!(quote_sql_string("it's ok"), "'it''s ok'");
         assert_eq!(
             format_column_default_clause(
-                Dialect::MySql84,
+                EngineKind::MySql,
                 "varchar(64)",
                 &ColumnDefaultKind::Literal("hello".to_owned())
             ),
@@ -1084,7 +1206,7 @@ mod tests {
         );
         assert_eq!(
             format_column_default_clause(
-                Dialect::MySql84,
+                EngineKind::MySql,
                 "bigint",
                 &ColumnDefaultKind::Literal("0".to_owned())
             ),
@@ -1092,7 +1214,7 @@ mod tests {
         );
         assert_eq!(
             format_column_default_clause(
-                Dialect::MySql84,
+                EngineKind::MySql,
                 "datetime",
                 &ColumnDefaultKind::Expression("CURRENT_TIMESTAMP".to_owned())
             ),
@@ -1101,7 +1223,7 @@ mod tests {
         // E-01 regression: PG `'literal'::type` must NEVER be double-quoted.
         assert_eq!(
             format_column_default_clause(
-                Dialect::Postgres17,
+                EngineKind::Postgres,
                 "character varying(32)",
                 &ColumnDefaultKind::Literal("'pending'::character varying".to_owned())
             ),
@@ -1109,15 +1231,15 @@ mod tests {
         );
         assert_eq!(
             format_column_default_clause(
-                Dialect::Postgres17,
+                EngineKind::Postgres,
                 "character varying(32)",
                 &ColumnDefaultKind::Expression("'pending'::character varying".to_owned())
             ),
             " DEFAULT 'pending'::character varying"
         );
-        // E-14 regression: reject MariaDB fork version string for MySQL 8.4 baseline.
+        // E-14 regression: reject MariaDB fork version string for MySQL comparison baseline.
         assert_eq!(
-            parse_dialect_major_minor(Dialect::MySql84, "8.4.4-MariaDB"),
+            parse_dialect_major_minor(EngineKind::MySql, "8.4.4-MariaDB"),
             None
         );
         // E-14 regression: name similarity bonus favors shared snake_case tokens.

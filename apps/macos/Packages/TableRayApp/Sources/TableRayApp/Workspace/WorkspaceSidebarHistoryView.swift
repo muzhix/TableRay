@@ -46,7 +46,7 @@ public struct WorkspaceSidebarHistoryView: View {
             SavedQueryEditorSheet(
                 existingId: nil,
                 connectionId: controller.profile.connectionId,
-                dialect: controller.profile.dialect,
+                dialect: controller.profile.engineKind,
                 availableDatabases: controller.discoveredDatabases.filter { !$0.isSystem }.map(\.name),
                 initialTitle: ConnectedWorkspaceController.suggestedFavoriteTitle(
                     for: entry.sqlText,

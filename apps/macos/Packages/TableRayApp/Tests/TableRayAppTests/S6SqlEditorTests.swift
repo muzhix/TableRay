@@ -36,7 +36,7 @@ struct S6SqlEditorTests {
             let visible = NSRange(location: 0, length: min(4000, (textView.string as NSString).length))
             let result = await highlighter.highlight(
                 text: textView.string,
-                dialect: .postgres17,
+                dialect: .postgres,
                 revision: UInt64(round + 1),
                 viewportUTF16Range: visible
             )
@@ -92,7 +92,7 @@ struct S6SqlEditorTests {
         for rev in 1 ... 5 {
             let result = await highlighter.highlight(
                 text: textView.string,
-                dialect: .postgres17,
+                dialect: .postgres,
                 revision: UInt64(rev),
                 viewportUTF16Range: nil
             )
@@ -131,7 +131,7 @@ struct S6SqlEditorTests {
         let highlighter = BackgroundSqlHighlighter()
         let result = await highlighter.highlight(
             text: textView.string,
-            dialect: .mysql84,
+            dialect: .mysql,
             revision: 1,
             viewportUTF16Range: nil
         )
@@ -172,7 +172,7 @@ struct S6SqlEditorTests {
         DO $body$ BEGIN PERFORM 'hello;world'; END $body$;
         SELECT 123.45 FROM "public"."orders";
         """
-        let pgRes = await highlighter.highlight(text: pgSql, dialect: .postgres17, revision: 1, viewportUTF16Range: nil)
+        let pgRes = await highlighter.highlight(text: pgSql, dialect: .postgres, revision: 1, viewportUTF16Range: nil)
         #expect(pgRes.spans.contains { $0.kind == .comment })
         #expect(pgRes.spans.contains { $0.kind == .dollarString })
         #expect(pgRes.spans.contains { $0.kind == .identifier })
@@ -182,7 +182,7 @@ struct S6SqlEditorTests {
         let malformed = "SELECT 'unterminated string\n/* /* nested unclosed\n$$ unclosed dollar"
         let badRes = await highlighter.highlight(
             text: malformed,
-            dialect: .postgres17,
+            dialect: .postgres,
             revision: 2,
             viewportUTF16Range: nil
         )

@@ -1,6 +1,67 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Dialect, EngineError, ErrorCategory, ExecutionPhase, KnownEffect};
+use crate::{EngineError, EngineKind, ErrorCategory, ExecutionPhase, KnownEffect};
+
+/// Pure lexical configuration driving `split_sql_statements_with_profile` (`ADR-0014`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct SqlLexerProfile {
+    pub supports_backtick_ident: bool,
+    pub supports_hash_line_comment: bool,
+    pub supports_mysql_conditional_comment: bool,
+    pub supports_nested_block_comments: bool,
+    pub supports_dollar_quoting: bool,
+    pub supports_e_escape_string: bool,
+    pub allow_backslash_escape_in_single_quotes: bool,
+    pub allow_backslash_escape_in_double_quotes: bool,
+    pub reject_mysql_delimiter_meta: bool,
+    pub reject_psql_backslash_meta: bool,
+    pub require_whitespace_after_dash_comment: bool,
+}
+
+impl SqlLexerProfile {
+    #[must_use]
+    pub const fn mysql_default() -> Self {
+        Self {
+            supports_backtick_ident: true,
+            supports_hash_line_comment: true,
+            supports_mysql_conditional_comment: true,
+            supports_nested_block_comments: false,
+            supports_dollar_quoting: false,
+            supports_e_escape_string: false,
+            allow_backslash_escape_in_single_quotes: true,
+            allow_backslash_escape_in_double_quotes: true,
+            reject_mysql_delimiter_meta: true,
+            reject_psql_backslash_meta: false,
+            require_whitespace_after_dash_comment: true,
+        }
+    }
+
+    #[must_use]
+    pub const fn postgres_default() -> Self {
+        Self {
+            supports_backtick_ident: false,
+            supports_hash_line_comment: false,
+            supports_mysql_conditional_comment: false,
+            supports_nested_block_comments: true,
+            supports_dollar_quoting: true,
+            supports_e_escape_string: true,
+            allow_backslash_escape_in_single_quotes: false,
+            allow_backslash_escape_in_double_quotes: false,
+            reject_mysql_delimiter_meta: false,
+            reject_psql_backslash_meta: true,
+            require_whitespace_after_dash_comment: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn for_engine(engine_kind: EngineKind) -> Self {
+        match engine_kind {
+            EngineKind::MySql => Self::mysql_default(),
+            EngineKind::Postgres => Self::postgres_default(),
+        }
+    }
+}
 
 /// Execution scope requested by the SQL editor (`blueprint.md §5.2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,17 +89,18 @@ pub struct SqlStatementSpan {
     pub is_read_only_hint: bool,
 }
 
-/// Deterministically splits SQL according to dialect lexical rules and requested `ExecScope`.
-///
-/// Pure no-I/O state machine handling:
-/// - MySQL 8.4: single-quoted strings (`''` & `\'`), backtick identifiers, `#` / `-- ` / `/* */` comments,
-///   explicit rejection of `DELIMITER` client meta-commands.
-/// - PostgreSQL 17: standard strings (`''`), `E'...'` strings, double-quoted identifiers,
-///   dollar-quoted strings (`$$...$$` and `$tag$...$tag$`), nested `/* /* ... */ */` comments,
-///   explicit rejection of `psql` backslash meta-commands (`\dt`, `\d`, `\c`, etc.).
-/// - Stops auto-splitting and returns an explicit `Syntax` error on any unclosed delimiter.
+/// Deterministically splits SQL using the engine's default `SqlLexerProfile`.
 pub fn split_sql_statements(
-    dialect: Dialect,
+    engine_kind: EngineKind,
+    sql: &str,
+    scope: ExecScope,
+) -> Result<Vec<SqlStatementSpan>, EngineError> {
+    split_sql_statements_with_profile(SqlLexerProfile::for_engine(engine_kind), sql, scope)
+}
+
+/// Deterministically splits SQL according to an explicit `SqlLexerProfile` and requested `ExecScope`.
+pub fn split_sql_statements_with_profile(
+    profile: SqlLexerProfile,
     sql: &str,
     scope: ExecScope,
 ) -> Result<Vec<SqlStatementSpan>, EngineError> {
@@ -63,7 +125,7 @@ pub fn split_sql_statements(
             }
             let slice = &sql[start_byte..end_byte];
             let base = location_at_byte(sql, start_byte);
-            let spans = split_slice(dialect, slice, base)?;
+            let spans = split_slice(profile, slice, base)?;
             if spans.is_empty() {
                 return Err(empty_sql_error());
             }
@@ -71,7 +133,7 @@ pub fn split_sql_statements(
         }
         ExecScope::AllStatements => {
             let spans = split_slice(
-                dialect,
+                profile,
                 sql,
                 SqlLocation {
                     byte_offset: 0,
@@ -87,7 +149,7 @@ pub fn split_sql_statements(
         ExecScope::CurrentStatement { cursor_byte } => {
             let clamped = clamp_to_char_boundary(sql, cursor_byte);
             let spans = split_slice(
-                dialect,
+                profile,
                 sql,
                 SqlLocation {
                     byte_offset: 0,
@@ -98,14 +160,12 @@ pub fn split_sql_statements(
             if spans.is_empty() {
                 return Err(empty_sql_error());
             }
-            // Prefer statement containing cursor (inclusive of end boundary before semicolon).
             if let Some(found) = spans
                 .iter()
                 .find(|s| clamped >= s.start.byte_offset && clamped <= s.end.byte_offset)
             {
                 return Ok(vec![found.clone()]);
             }
-            // Otherwise pick the nearest preceding statement; fallback to first statement after cursor.
             if let Some(prev) = spans.iter().rev().find(|s| s.end.byte_offset <= clamped) {
                 return Ok(vec![prev.clone()]);
             }
@@ -155,7 +215,7 @@ pub fn location_at_byte(sql: &str, target_byte: usize) -> SqlLocation {
 }
 
 fn split_slice(
-    dialect: Dialect,
+    profile: SqlLexerProfile,
     sql: &str,
     base: SqlLocation,
 ) -> Result<Vec<SqlStatementSpan>, EngineError> {
@@ -185,8 +245,8 @@ fn split_slice(
             continue;
         }
 
-        // Reject psql backslash meta-commands at statement start (PostgreSQL)
-        if dialect == Dialect::Postgres17 && b == b'\\' && stmt_start.is_none() {
+        // Reject psql backslash meta-commands at statement start
+        if profile.reject_psql_backslash_meta && b == b'\\' && stmt_start.is_none() {
             let cmd = read_until_whitespace(&sql[idx..]);
             return Err(EngineError::new(
                 ErrorCategory::Protocol,
@@ -203,13 +263,12 @@ fn split_slice(
 
         // Line comment `--`
         if b == b'-' && idx + 1 < len && bytes[idx + 1] == b'-' {
-            let is_line_comment = match dialect {
-                Dialect::Postgres17 => true,
-                Dialect::MySql84 => {
-                    idx + 2 >= len
-                        || bytes[idx + 2].is_ascii_whitespace()
-                        || bytes[idx + 2].is_ascii_control()
-                }
+            let is_line_comment = if profile.require_whitespace_after_dash_comment {
+                idx + 2 >= len
+                    || bytes[idx + 2].is_ascii_whitespace()
+                    || bytes[idx + 2].is_ascii_control()
+            } else {
+                true
             };
             if is_line_comment {
                 advance_ascii_n(2, &mut idx, &mut col);
@@ -220,8 +279,8 @@ fn split_slice(
             }
         }
 
-        // MySQL `#` line comment
-        if dialect == Dialect::MySql84 && b == b'#' {
+        // `#` line comment
+        if profile.supports_hash_line_comment && b == b'#' {
             advance_ascii_n(1, &mut idx, &mut col);
             while idx < len && bytes[idx] != b'\n' {
                 advance_one_char(sql, &mut idx, &mut line, &mut col);
@@ -229,15 +288,16 @@ fn split_slice(
             continue;
         }
 
-        // Block comment `/* ... */` (nested in PostgreSQL, conditional /*! ... */ in MySQL)
+        // Block comment `/* ... */` (optionally nested or MySQL conditional /*! ... */)
         if b == b'/' && idx + 1 < len && bytes[idx + 1] == b'*' {
             let start_loc = cur_loc;
-            let is_mysql_conditional =
-                dialect == Dialect::MySql84 && idx + 2 < len && bytes[idx + 2] == b'!';
+            let is_mysql_conditional = profile.supports_mysql_conditional_comment
+                && idx + 2 < len
+                && bytes[idx + 2] == b'!';
             advance_ascii_n(2, &mut idx, &mut col);
             let mut depth: u32 = 1;
             while idx < len && depth > 0 {
-                if dialect == Dialect::Postgres17
+                if profile.supports_nested_block_comments
                     && bytes[idx] == b'/'
                     && idx + 1 < len
                     && bytes[idx + 1] == b'*'
@@ -296,8 +356,8 @@ fn split_slice(
             stmt_start = Some(cur_loc);
         }
 
-        // PostgreSQL E'...' escape string
-        if dialect == Dialect::Postgres17
+        // E'...' escape string
+        if profile.supports_e_escape_string
             && (b == b'E' || b == b'e')
             && idx + 1 < len
             && bytes[idx + 1] == b'\''
@@ -320,7 +380,7 @@ fn split_slice(
                 &mut idx,
                 &mut line,
                 &mut col,
-                dialect == Dialect::MySql84,
+                profile.allow_backslash_escape_in_single_quotes,
                 cur_loc,
             )?;
             last_non_ws_end = Some(SqlLocation {
@@ -331,8 +391,8 @@ fn split_slice(
             continue;
         }
 
-        // PostgreSQL dollar-quoted string `$$...$$` or `$tag$...$tag$`
-        if dialect == Dialect::Postgres17
+        // Dollar-quoted string `$$...$$` or `$tag$...$tag$`
+        if profile.supports_dollar_quoting
             && b == b'$'
             && let Some(tag_len) = match_dollar_tag(&bytes[idx..])
         {
@@ -359,11 +419,12 @@ fn split_slice(
             continue;
         }
 
-        // Quoted identifiers / MySQL double-quoted strings: `"..."` or MySQL `` `...` ``
-        if b == b'"' || (dialect == Dialect::MySql84 && b == b'`') {
+        // Quoted identifiers / strings: `"..."` or `` `...` ``
+        if b == b'"' || (profile.supports_backtick_ident && b == b'`') {
             let quote = b;
             let start_loc = cur_loc;
-            let allow_backslash_escape = dialect == Dialect::MySql84 && quote == b'"';
+            let allow_backslash_escape =
+                profile.allow_backslash_escape_in_double_quotes && quote == b'"';
             advance_ascii_n(1, &mut idx, &mut col);
             let mut closed = false;
             while idx < len {
@@ -409,7 +470,7 @@ fn split_slice(
             }
             let word_upper = sql[word_start..idx].to_ascii_uppercase();
             if leading_kw.is_none() {
-                if dialect == Dialect::MySql84
+                if profile.reject_mysql_delimiter_meta
                     && matches!(word_upper.as_str(), "DELIMITER" | "SOURCE")
                 {
                     return Err(EngineError::new(
@@ -589,7 +650,7 @@ mod tests {
 SELECT 'a\\'b;c', `col;1` FROM `sales`.`orders`; -- trailing ;
 SELECT 2;
 ";
-        let spans = split_sql_statements(Dialect::MySql84, sql, ExecScope::AllStatements)
+        let spans = split_sql_statements(EngineKind::MySql, sql, ExecScope::AllStatements)
             .expect("split mysql");
         assert_eq!(spans.len(), 2);
         assert_eq!(spans[0].leading_keyword.as_deref(), Some("SELECT"));
@@ -610,10 +671,9 @@ END;
 $fn$;
 SELECT $$semi;inside$$ AS val;
 ";
-        let spans = split_sql_statements(Dialect::Postgres17, sql, ExecScope::AllStatements)
+        let spans = split_sql_statements(EngineKind::Postgres, sql, ExecScope::AllStatements)
             .expect("split pg");
         assert_eq!(spans.len(), 2);
-        // Critical: DO $$ BEGIN ... must NOT be classified as leading BEGIN transaction!
         assert_eq!(spans[0].leading_keyword.as_deref(), Some("DO"));
         assert!(!spans[0].is_read_only_hint);
         assert_eq!(spans[1].leading_keyword.as_deref(), Some("SELECT"));
@@ -623,7 +683,7 @@ SELECT $$semi;inside$$ AS val;
     #[test]
     fn rejects_unsupported_client_meta_commands() {
         let pg_err = split_sql_statements(
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             "\\dt public.*",
             ExecScope::AllStatements,
         )
@@ -632,7 +692,7 @@ SELECT $$semi;inside$$ AS val;
         assert!(pg_err.ui_detail.contains("\\dt"));
 
         let my_err = split_sql_statements(
-            Dialect::MySql84,
+            EngineKind::MySql,
             "DELIMITER //\nSELECT 1//",
             ExecScope::AllStatements,
         )
@@ -644,7 +704,7 @@ SELECT $$semi;inside$$ AS val;
     #[test]
     fn stops_splitting_on_unclosed_delimiters_with_exact_location() {
         let err = split_sql_statements(
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             "SELECT 1;\nSELECT $$unclosed",
             ExecScope::AllStatements,
         )
@@ -653,7 +713,7 @@ SELECT $$semi;inside$$ AS val;
         assert!(err.ui_detail.contains("第 2 行第 8 列"));
 
         let err2 = split_sql_statements(
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             "/* outer /* inner */ still unclosed",
             ExecScope::AllStatements,
         )
@@ -666,7 +726,7 @@ SELECT $$semi;inside$$ AS val;
         let sql = "SELECT '中文订单';\nSELECT '第二条记录' AS title;\nSELECT 3;";
         let second_offset = sql.find("第二条").expect("utf8 offset");
         let spans = split_sql_statements(
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             sql,
             ExecScope::CurrentStatement {
                 cursor_byte: second_offset,
@@ -684,7 +744,7 @@ SELECT $$semi;inside$$ AS val;
         let start = sql.find("SELECT '选中'").expect("start");
         let end = start + "SELECT '选中' AS ok".len();
         let spans = split_sql_statements(
-            Dialect::MySql84,
+            EngineKind::MySql,
             sql,
             ExecScope::Selection {
                 start_byte: start,
@@ -702,7 +762,7 @@ SELECT $$semi;inside$$ AS val;
     fn detects_modifying_cte_as_non_read_only() {
         let sql = "WITH deleted AS (DELETE FROM orders RETURNING *) SELECT * FROM deleted;";
         let spans =
-            split_sql_statements(Dialect::Postgres17, sql, ExecScope::AllStatements).expect("cte");
+            split_sql_statements(EngineKind::Postgres, sql, ExecScope::AllStatements).expect("cte");
         assert_eq!(spans.len(), 1);
         assert!(!spans[0].is_read_only_hint);
     }

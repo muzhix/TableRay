@@ -138,12 +138,45 @@ public struct AppRowChangePlan: Sendable, Equatable, Identifiable {
     public let deleteCount: UInt32
     public let changedCellCount: UInt32
     public let previewSql: [String]
+    public let readablePreviewSql: [String]
     public let requiresProtectedConfirmation: Bool
     public let protectedTargetLabel: String
     public let unacknowledgedDbVerifications: [String]
     public let createdAt: String
 
     public var id: String { planId }
+
+    public init(
+        planId: String,
+        target: AppObjectIdentity,
+        baseSchemaDigest: String,
+        steps: [AppRowPlanStep],
+        insertCount: UInt32,
+        updateCount: UInt32,
+        deleteCount: UInt32,
+        changedCellCount: UInt32,
+        previewSql: [String],
+        readablePreviewSql: [String] = [],
+        requiresProtectedConfirmation: Bool,
+        protectedTargetLabel: String,
+        unacknowledgedDbVerifications: [String],
+        createdAt: String
+    ) {
+        self.planId = planId
+        self.target = target
+        self.baseSchemaDigest = baseSchemaDigest
+        self.steps = steps
+        self.insertCount = insertCount
+        self.updateCount = updateCount
+        self.deleteCount = deleteCount
+        self.changedCellCount = changedCellCount
+        self.previewSql = previewSql
+        self.readablePreviewSql = readablePreviewSql
+        self.requiresProtectedConfirmation = requiresProtectedConfirmation
+        self.protectedTargetLabel = protectedTargetLabel
+        self.unacknowledgedDbVerifications = unacknowledgedDbVerifications
+        self.createdAt = createdAt
+    }
 }
 
 public struct AppWriteApproval: Sendable, Equatable {
@@ -352,19 +385,4 @@ public struct AppVerificationProbeResult: Sendable, Equatable {
     public let verdict: AppVerificationProbeVerdict
     public let summary: String
     public let rowDetails: [AppVerificationRowProbeDetail]
-}
-
-public enum AppCsvExportMode: String, Sendable, Equatable, CaseIterable {
-    case rfc4180Lossless
-    case spreadsheetSafe
-}
-
-public enum AppCsvNullSentinel: Sendable, Equatable {
-    case emptyUnquoted
-    case custom(String)
-}
-
-public enum AppJsonExportStyle: String, Sendable, Equatable, CaseIterable {
-    case jsonArray
-    case ndjson
 }

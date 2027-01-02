@@ -4,7 +4,7 @@ import Foundation
 struct SqlSyntaxScanner {
     let units: [UInt16]
     let end: Int
-    let dialect: AppDialect
+    let dialect: AppEngineKind
 
     private static let sqlKeywords: Set<String> = [
         "SELECT", "FROM", "WHERE", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE",
@@ -61,13 +61,13 @@ struct SqlSyntaxScanner {
             spans.append(SqlHighlightSpan(utf16Location: idx, utf16Length: nextIdx - idx, kind: .comment))
             return nextIdx
         }
-        if dialect == .mysql84, unit == 0x23 {
+        if dialect == .mysql, unit == 0x23 {
             let nextIdx = scanUntilNewline(from: idx + 1)
             spans.append(SqlHighlightSpan(utf16Location: idx, utf16Length: nextIdx - idx, kind: .comment))
             return nextIdx
         }
         if unit == 0x2F, idx + 1 < end, units[idx + 1] == 0x2A {
-            let (nextIdx, closed) = scanBlockComment(from: idx, nested: dialect == .postgres17)
+            let (nextIdx, closed) = scanBlockComment(from: idx, nested: dialect == .postgres)
             let kind: SqlHighlightKind = closed ? .comment : .unterminated
             spans.append(SqlHighlightSpan(utf16Location: idx, utf16Length: nextIdx - idx, kind: kind))
             return nextIdx
@@ -77,25 +77,25 @@ struct SqlSyntaxScanner {
 
     private func tryScanStringOrIdent(at idx: Int, spans: inout [SqlHighlightSpan]) -> Int? {
         let unit = units[idx]
-        if dialect == .postgres17, unit == 0x45 || unit == 0x65, idx + 1 < end, units[idx + 1] == 0x27 {
+        if dialect == .postgres, unit == 0x45 || unit == 0x65, idx + 1 < end, units[idx + 1] == 0x27 {
             let (nextIdx, closed) = scanSingleQuoted(from: idx + 1, backslashEscape: true)
             let kind: SqlHighlightKind = closed ? .string : .unterminated
             spans.append(SqlHighlightSpan(utf16Location: idx, utf16Length: nextIdx - idx, kind: kind))
             return nextIdx
         }
         if unit == 0x27 {
-            let (nextIdx, closed) = scanSingleQuoted(from: idx, backslashEscape: dialect == .mysql84)
+            let (nextIdx, closed) = scanSingleQuoted(from: idx, backslashEscape: dialect == .mysql)
             let kind: SqlHighlightKind = closed ? .string : .unterminated
             spans.append(SqlHighlightSpan(utf16Location: idx, utf16Length: nextIdx - idx, kind: kind))
             return nextIdx
         }
-        if dialect == .postgres17, unit == 0x24, let tagEnd = matchDollarTag(from: idx) {
+        if dialect == .postgres, unit == 0x24, let tagEnd = matchDollarTag(from: idx) {
             let (nextIdx, closed) = scanDollarQuoted(from: idx, tagEnd: tagEnd)
             let kind: SqlHighlightKind = closed ? .dollarString : .unterminated
             spans.append(SqlHighlightSpan(utf16Location: idx, utf16Length: nextIdx - idx, kind: kind))
             return nextIdx
         }
-        if unit == 0x22 || (dialect == .mysql84 && unit == 0x60) {
+        if unit == 0x22 || (dialect == .mysql && unit == 0x60) {
             let (nextIdx, closed) = scanDelimitedIdentifier(from: idx, quote: unit)
             let kind: SqlHighlightKind = closed ? .identifier : .unterminated
             spans.append(SqlHighlightSpan(utf16Location: idx, utf16Length: nextIdx - idx, kind: kind))

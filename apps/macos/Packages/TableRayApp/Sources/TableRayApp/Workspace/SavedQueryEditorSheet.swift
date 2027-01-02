@@ -5,7 +5,7 @@ import SwiftUI
 public struct SavedQueryEditorSheet: View {
     public let existingId: String?
     public let connectionId: String
-    public let dialect: AppDialect
+    public let dialect: AppEngineKind
     public let availableDatabases: [String]
     public let initialTitle: String
     public let initialSql: String
@@ -25,7 +25,7 @@ public struct SavedQueryEditorSheet: View {
     public init(
         existingId: String? = nil,
         connectionId: String,
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         availableDatabases: [String],
         initialTitle: String,
         initialSql: String,
@@ -100,7 +100,7 @@ public struct SavedQueryEditorSheet: View {
                     let draft = AppSavedQueryDraft(
                         savedQueryId: existingId,
                         connectionId: isGlobalScope ? nil : connectionId,
-                        dialect: dialect,
+                        engineKind: dialect,
                         title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                         databaseName: isGlobalScope || databaseName.isEmpty ? nil : databaseName,
                         schemaName: isGlobalScope ? nil : initialSchema,

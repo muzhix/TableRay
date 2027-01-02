@@ -12,7 +12,7 @@ use tableray_domain::{
 };
 
 use crate::{
-    FfiBrowseSpec, FfiColumnMeta, FfiDialect, FfiError, FfiErrorCategory, FfiNamedTypedValue,
+    FfiBrowseSpec, FfiColumnMeta, FfiEngineKind, FfiError, FfiErrorCategory, FfiNamedTypedValue,
     FfiObjectIdentity, FfiRowIdentity, FfiTypedRow, FfiTypedValue,
 };
 
@@ -91,6 +91,7 @@ pub struct FfiRowChangePlan {
     pub delete_count: u32,
     pub changed_cell_count: u32,
     pub preview_sql: Vec<String>,
+    pub readable_preview_sql: Vec<String>,
     pub requires_protected_confirmation: bool,
     pub protected_target_label: String,
     pub unacknowledged_db_verifications: Vec<String>,
@@ -316,7 +317,7 @@ pub enum FfiSqlInsertStyle {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiSqlExportOptions {
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub content: FfiSqlDumpContent,
     pub insert_style: FfiSqlInsertStyle,
     pub include_column_names: bool,
@@ -457,7 +458,7 @@ pub enum FfiCopyAsFormat {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiCopyAsRequest {
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub target: Option<FfiObjectIdentity>,
     pub columns: Vec<FfiColumnMeta>,
     pub rows: Vec<FfiTypedRow>,
@@ -629,6 +630,7 @@ impl From<RowChangePlan> for FfiRowChangePlan {
             delete_count: v.delete_count,
             changed_cell_count: v.changed_cell_count,
             preview_sql: v.preview_sql,
+            readable_preview_sql: v.readable_preview_sql,
             requires_protected_confirmation: v.requires_protected_confirmation,
             protected_target_label: v.protected_target_label,
             unacknowledged_db_verifications: v.unacknowledged_db_verifications,
@@ -967,7 +969,7 @@ impl From<FfiSqlInsertStyle> for SqlInsertStyle {
 impl From<FfiSqlExportOptions> for SqlExportOptions {
     fn from(v: FfiSqlExportOptions) -> Self {
         Self {
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             content: v.content.into(),
             insert_style: v.insert_style.into(),
             include_column_names: v.include_column_names,
@@ -1213,7 +1215,7 @@ impl From<FfiCopyAsFormat> for CopyAsFormat {
 impl From<FfiCopyAsRequest> for CopyAsRequest {
     fn from(v: FfiCopyAsRequest) -> Self {
         Self {
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             target: v.target.map(Into::into),
             columns: v.columns.into_iter().map(Into::into).collect(),
             rows: v.rows.into_iter().map(Into::into).collect(),

@@ -7,7 +7,7 @@ public struct AppConnectionProfile: Sendable, Hashable, Identifiable {
     public let groupName: String
     public let environmentTag: EnvironmentTag
     public let safetyProfile: AppSafetyProfile
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let host: String
     public let port: UInt16
     public let username: String
@@ -58,7 +58,7 @@ public struct AppProfileDraft: Sendable, Equatable {
     public var groupName: String
     public var environmentTag: EnvironmentTag
     public var safetyProfile: AppSafetyProfile
-    public var dialect: AppDialect
+    public var engineKind: AppEngineKind
     public var host: String
     public var port: UInt16
     public var username: String
@@ -74,7 +74,7 @@ public struct AppProfileDraft: Sendable, Equatable {
         groupName: String = "默认分组",
         environmentTag: EnvironmentTag = .dev,
         safetyProfile: AppSafetyProfile = .standard,
-        dialect: AppDialect = .mysql84,
+        engineKind: AppEngineKind = .mysql,
         host: String = "127.0.0.1",
         port: UInt16 = 3306,
         username: String = "",
@@ -89,7 +89,7 @@ public struct AppProfileDraft: Sendable, Equatable {
         self.groupName = groupName
         self.environmentTag = environmentTag
         self.safetyProfile = safetyProfile
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.host = host
         self.port = port
         self.username = username
@@ -104,50 +104,6 @@ public struct AppProfileDraft: Sendable, Equatable {
 public struct AppSaveProfileResult: Sendable, Equatable {
     public let profile: AppConnectionProfile
     public let revisionIncremented: Bool
-}
-
-public enum AppCapabilityLevel: Sendable, Equatable {
-    case unavailable(reason: String)
-    case readOnly
-    case planOnly
-    case executable
-    case verifiable
-}
-
-public struct AppCapabilityMatrix: Sendable, Equatable {
-    public let dialect: AppDialect
-    public let serverVersion: String
-    public let baselineVerified: Bool
-    public let accountContext: String
-    public let safetyProfile: AppSafetyProfile
-    public let serverReadOnlyEnforced: Bool
-    public let browseData: AppCapabilityLevel
-    public let executeQuery: AppCapabilityLevel
-    public let rowEdit: AppCapabilityLevel
-    public let singleTableDdl: AppCapabilityLevel
-    public let crossEnvCompare: AppCapabilityLevel
-    public let exportData: AppCapabilityLevel
-    public let importData: AppCapabilityLevel
-}
-
-public enum AppConnectionTestFailureKind: String, Sendable, Equatable {
-    case network = "网络不可达"
-    case tlsVerification = "TLS 证书或主机名校验失败"
-    case sshHostKey = "SSH 主机密钥变更阻断"
-    case auth = "认证凭据错误"
-    case permission = "账号权限不足"
-}
-
-public struct AppConnectionTestResult: Sendable, Equatable {
-    public let isOk: Bool
-    public let failureKind: AppConnectionTestFailureKind?
-    public let serverVersion: String?
-    public let baselineVerified: Bool
-    public let tlsActive: Bool
-    public let sessionTz: String?
-    public let accountContext: String?
-    public let summary: String
-    public let nextAction: String
 }
 
 public struct AppDatabaseEntry: Sendable, Hashable, Identifiable {
@@ -322,7 +278,7 @@ public struct AppMultiResultExecutionReport: Sendable, Equatable {
 public struct AppSessionStatusSnapshot: Sendable, Equatable {
     public let sessionId: UInt64
     public let sessionGen: UInt64
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let purpose: AppSessionPurpose
     public let transactionState: AppTransactionState
     public let currentDatabase: String?

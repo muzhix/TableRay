@@ -4,7 +4,7 @@ import SwiftUI
 /// supporting column selection, ordering, `ASC/DESC` toggle, MySQL prefix lengths,
 /// and automatic index name suggestion.
 struct IndexColumnsPickerPopover: View {
-    let dialect: AppDialect
+    let dialect: AppEngineKind
     let tableName: String
     let availableColumns: [String]
     let initialKeyParts: [AppDraftIndexKeyPart]
@@ -17,7 +17,7 @@ struct IndexColumnsPickerPopover: View {
     @State private var indexName: String
 
     init(
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         tableName: String,
         availableColumns: [String],
         initialKeyParts: [AppDraftIndexKeyPart],
@@ -119,7 +119,7 @@ struct IndexColumnsPickerPopover: View {
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
 
-                    if dialect == .mysql84 {
+                    if dialect == .mysql {
                         TextField(
                             "前缀",
                             text: Binding(

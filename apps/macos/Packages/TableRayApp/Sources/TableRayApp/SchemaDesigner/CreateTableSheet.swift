@@ -10,7 +10,8 @@ public struct CreateTableSheet: View {
     public let accountContext: String
     public let environmentTag: EnvironmentTag
     public let safetyProfile: AppSafetyProfile
-    public let dialect: AppDialect
+    public let capabilityMatrix: AppCapabilityMatrix?
+    public let engineKind: AppEngineKind
     public let database: String
     public let schema: String?
     public let onPreviewPlan: (AppCreateTableDraft) -> Result<AppSingleTableDdlPlan, Error>
@@ -34,7 +35,8 @@ public struct CreateTableSheet: View {
         accountContext: String,
         environmentTag: EnvironmentTag,
         safetyProfile: AppSafetyProfile,
-        dialect: AppDialect,
+        capabilityMatrix: AppCapabilityMatrix? = nil,
+        engineKind: AppEngineKind,
         database: String,
         schema: String?,
         onPreviewPlan: @escaping (AppCreateTableDraft) -> Result<AppSingleTableDdlPlan, Error>,
@@ -46,7 +48,8 @@ public struct CreateTableSheet: View {
         self.accountContext = accountContext
         self.environmentTag = environmentTag
         self.safetyProfile = safetyProfile
-        self.dialect = dialect
+        self.capabilityMatrix = capabilityMatrix
+        self.engineKind = engineKind
         self.database = database
         self.schema = schema
         self.onPreviewPlan = onPreviewPlan
@@ -62,7 +65,7 @@ public struct CreateTableSheet: View {
             ),
             AppDraftCreateColumn(
                 name: "name",
-                dataType: dialect == .mysql84 ? "varchar(64)" : "text",
+                dataType: engineKind == .mysql ? "varchar(64)" : "text",
                 nullable: false,
                 isPrimaryKey: false,
                 autoIncrementOrIdentity: false
@@ -83,11 +86,11 @@ public struct CreateTableSheet: View {
         let trimmedComment = tableComment.trimmingCharacters(in: .whitespacesAndNewlines)
         return AppCreateTableDraft(
             target: target,
-            dialect: dialect,
+            engineKind: engineKind,
             comment: trimmedComment.isEmpty ? nil : trimmedComment,
-            engine: dialect == .mysql84 ? engine : nil,
-            charset: dialect == .mysql84 ? charset : nil,
-            collation: dialect == .mysql84 && !collation.isEmpty ? collation : nil,
+            engine: engineKind == .mysql ? engine : nil,
+            charset: engineKind == .mysql ? charset : nil,
+            collation: engineKind == .mysql && !collation.isEmpty ? collation : nil,
             columns: columns
         )
     }
@@ -100,8 +103,31 @@ public struct CreateTableSheet: View {
         safetyProfile == .protected
     }
 
+    var ddlExecutionBlockedReason: String? {
+        if let matrix = capabilityMatrix {
+            switch matrix.singleTableDdl {
+            case let .unavailable(reason):
+                return reason
+            case .planOnly:
+                return "当前服务端处于「\(matrix.supportTier.rawValue)」模式，新建表仅支持预览与复制 DDL，不可直接执行。"
+            case .readOnly:
+                return "当前会话处于只读模式，不可直接创建新表。"
+            case .executable, .verifiable:
+                return nil
+            }
+        }
+        if safetyProfile == .readOnlyGuard {
+            return "当前连接启用了「只读护栏」，已阻止在目标库创建新表。"
+        }
+        return nil
+    }
+
     var canSubmit: Bool {
-        guard !isSubmitting, safetyProfile != .readOnlyGuard, case .success = previewResult else { return false }
+        guard !isSubmitting,
+              ddlExecutionBlockedReason == nil,
+              case let .success(plan) = previewResult,
+              plan.eligibility != .blockedByPolicy
+        else { return false }
         if requiresProtectedConfirm {
             return protectedConfirmText.trimmingCharacters(in: .whitespacesAndNewlines) == database
         }
@@ -121,9 +147,9 @@ public struct CreateTableSheet: View {
                 )
             },
             content: {
-                if safetyProfile == .readOnlyGuard {
+                if let blockedReason = ddlExecutionBlockedReason {
                     AppInlineCallout(
-                        "当前连接启用了「只读护栏」，已阻止在目标库创建新表。",
+                        blockedReason,
                         systemImage: "lock.fill",
                         color: SemanticTokens.warningAccent
                     )

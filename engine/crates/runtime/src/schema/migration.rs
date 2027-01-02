@@ -5,12 +5,12 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tableray_domain::{
-    CompareSide, DatabaseSchemaSnapshot, Dialect, DialectNormalizer, DialectSqlEmitter,
+    CompareSide, DatabaseSchemaSnapshot, DialectNormalizer, DialectSqlEmitter, DialectSyntax,
     DiffSignificance, EngineError, ErrorCategory, ExecutionPhase, KnownEffect,
     MigrationAllowedAction, MigrationBundleMode, MigrationBundleReceipt, MigrationPlan,
     MigrationPlanRequest, MigrationRenderOptions, MigrationStep, MigrationStepPhase, PrecheckItem,
     RenameDecision, SchemaCompareOptions, SchemaDiffAction, SchemaDiffItem, SchemaRiskLevel,
-    TableSchemaSnapshot, new_plan_id, quote_mysql_ident,
+    TableSchemaSnapshot, new_plan_id,
 };
 
 use crate::schema::compare::{
@@ -25,18 +25,19 @@ pub fn prepare_migration_plan(
     target: &DatabaseSchemaSnapshot,
     normalizer: &dyn DialectNormalizer,
     emitter: &dyn DialectSqlEmitter,
+    syntax: &dyn DialectSyntax,
     request: &MigrationPlanRequest,
 ) -> Result<MigrationPlan, EngineError> {
-    if emitter.dialect() != desired.endpoint.dialect {
+    if emitter.engine_kind() != desired.endpoint.engine_kind {
         return Err(EngineError::new(
             ErrorCategory::Internal,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
             format!(
-                "注入的 DialectSqlEmitter（{:?}）与快照方言（{:?}）不匹配。",
-                emitter.dialect(),
-                desired.endpoint.dialect
+                "注入的 DialectSqlEmitter（{}）与快照引擎（{}）不匹配。",
+                emitter.engine_kind().as_slug(),
+                desired.endpoint.engine_kind.as_slug()
             ),
             "请检查核心引擎初始化配置。",
         ));
@@ -48,12 +49,13 @@ pub fn prepare_migration_plan(
         desired,
         target,
         normalizer,
+        syntax,
         &SchemaCompareOptions {
             filter_metadata_only: false,
         },
     )?;
 
-    let match_by_name_only = desired.endpoint.dialect == Dialect::MySql84
+    let match_by_name_only = !syntax.uses_schema_namespace()
         || matches!(
             (&desired.scope, &target.scope),
             (
@@ -229,18 +231,15 @@ pub fn prepare_migration_plan(
         if item.risk_level > overall_risk {
             overall_risk = item.risk_level;
         }
-        if desired.endpoint.dialect == Dialect::Postgres17
+        if syntax.uses_schema_namespace()
             && target_schema_override.is_none()
             && matches!(item.action, SchemaDiffAction::CreateTable { .. })
             && let Some(schema_name) = item.schema_name.as_deref()
-            && schema_name != "public"
+            && Some(schema_name) != syntax.default_schema_name()
             && !existing_target_schemas.contains(schema_name)
             && created_schemas.insert(schema_name.to_owned())
+            && let Some(schema_sql) = syntax.create_schema_if_not_exists_sql(schema_name)
         {
-            let schema_sql = format!(
-                "CREATE SCHEMA IF NOT EXISTS {}",
-                tableray_domain::quote_pg_ident(schema_name)
-            );
             staged_steps.push((
                 MigrationStepPhase::CreateTable,
                 String::new(),
@@ -334,7 +333,7 @@ pub fn prepare_migration_plan(
         plan_id: new_plan_id(),
         allowed_action: MigrationAllowedAction::ExportOnly,
         binding_mode: request.binding_mode,
-        dialect: desired.endpoint.dialect,
+        engine_kind: desired.endpoint.engine_kind,
         desired_endpoint: desired.endpoint.clone(),
         target_endpoint: target.endpoint.clone(),
         desired_display: desired.display.clone(),
@@ -351,6 +350,8 @@ pub fn prepare_migration_plan(
         unresolved_renames,
         uncovered_items: full_diff.unsupported_or_uncovered,
         permission_gaps: full_diff.permission_gaps,
+        compatibility_warnings: full_diff.compatibility_warnings,
+        target_db_use_hint: syntax.migration_target_db_hint(&target.endpoint.database),
         rendered_sql: String::new(),
         rendered_sql_deterministic: String::new(),
         created_at,
@@ -379,10 +380,7 @@ pub fn prepare_migration_plan(
 #[must_use]
 pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOptions) -> String {
     let mut out = String::new();
-    let dialect_name = match plan.dialect {
-        Dialect::MySql84 => "MySQL 8.4",
-        Dialect::Postgres17 => "PostgreSQL 17",
-    };
+    let dialect_name = plan.engine_kind.display_name();
 
     // Block 1: Header metadata
     out.push_str(
@@ -392,14 +390,14 @@ pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOption
     out.push_str(
         "-- ============================================================================\n",
     );
-    out.push_str(&format!("-- 方言引擎: {dialect_name}\n"));
+    out.push_str(&format!("-- 引擎家族: {dialect_name}\n"));
     out.push_str(&format!(
         "-- 期望结构（源端）: {} [{}] | db={} | schema={} | version={} | config_rev={} | snap_rev={}\n",
         plan.desired_display.connection_name,
         plan.desired_display.environment_tag.name,
         plan.desired_endpoint.database,
         plan.desired_endpoint.schema.as_deref().unwrap_or("-"),
-        plan.desired_endpoint.dialect_version,
+        plan.desired_endpoint.server_version,
         plan.desired_endpoint.config_revision,
         plan.desired_snapshot_revision,
     ));
@@ -409,7 +407,7 @@ pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOption
         plan.target_display.environment_tag.name,
         plan.target_endpoint.database,
         plan.target_endpoint.schema.as_deref().unwrap_or("-"),
-        plan.target_endpoint.dialect_version,
+        plan.target_endpoint.server_version,
         plan.target_endpoint.config_revision,
         plan.target_snapshot_revision,
     ));
@@ -427,11 +425,12 @@ pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOption
         plan.uncovered_items.len() + plan.permission_gaps.len(),
     ));
     out.push_str(&format!("-- 事务语义提示: {}\n", plan.transaction_notice));
-    if plan.dialect == Dialect::MySql84 {
-        out.push_str(&format!(
-            "-- 建议先确认目标库：USE {};\n",
-            quote_mysql_ident(&plan.target_endpoint.database)
-        ));
+    for warning in &plan.compatibility_warnings {
+        out.push_str(&format!("-- [兼容告警] {warning}\n"));
+    }
+    if let Some(hint) = &plan.target_db_use_hint {
+        out.push_str(hint);
+        out.push('\n');
     }
     out.push_str(
         "-- ============================================================================\n\n",
@@ -567,11 +566,9 @@ pub fn render_migration_sql(plan: &MigrationPlan, options: MigrationRenderOption
 pub fn render_prechecks_sql(plan: &MigrationPlan) -> String {
     let mut out = String::new();
     out.push_str("-- TableRay 跨环境结构迁移前置预检查询（只读）\n");
-    if plan.dialect == Dialect::MySql84 {
-        out.push_str(&format!(
-            "-- 建议先确认目标库：USE {};\n\n",
-            quote_mysql_ident(&plan.target_endpoint.database)
-        ));
+    if let Some(hint) = &plan.target_db_use_hint {
+        out.push_str(hint);
+        out.push_str("\n\n");
     } else {
         out.push('\n');
     }
@@ -872,19 +869,85 @@ mod tests {
     use tableray_domain::{
         ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointDisplay, CompareEndpointIdentity,
         ConnectionId, DATABASE_SCHEMA_SNAPSHOT_V1, DialectColumnMeta, DialectIndexMeta,
-        DialectNormalizer, DialectSqlEmitter, DialectTableMeta, EmittedMigrationSql,
-        EnvironmentTag, IndexKeyPart, IndexKind, IndexSchemaSpec, IndexSortDirection,
+        DialectNormalizer, DialectSqlEmitter, DialectSyntax, DialectTableMeta, EmittedMigrationSql,
+        EngineKind, EnvironmentTag, IndexKeyPart, IndexKind, IndexSchemaSpec, IndexSortDirection,
         MigrationAllowedAction, NormalizedColumnMeta, NormalizedColumnSpec, NormalizedDefaultKind,
         NormalizedIndexKeyPart, NormalizedIndexMeta, NormalizedIndexSpec, NormalizedTableMeta,
         NormalizedTableSpec, NormalizedTypeFamily, ObjectIdentity, ObjectType, PlanBindingMode,
-        PrecheckItem, PrecheckSeverity, ProfileDraft, SafetyProfile, SnapshotScopeKind, SshPolicy,
-        TableSchemaSnapshot, TlsPolicy,
+        PrecheckItem, PrecheckSeverity, ProfileDraft, SafetyProfile, SnapshotScopeKind,
+        SqlLexerProfile, SshPolicy, TableSchemaSnapshot, TlsPolicy, TypedValue, quote_mysql_ident,
     };
+
+    struct StubSyntax;
+    impl DialectSyntax for StubSyntax {
+        fn engine_kind(&self) -> EngineKind {
+            EngineKind::MySql
+        }
+        fn default_port(&self) -> u16 {
+            3306
+        }
+        fn uses_schema_namespace(&self) -> bool {
+            false
+        }
+        fn default_schema_name(&self) -> Option<&'static str> {
+            None
+        }
+        fn requires_reconnect_on_database_switch(&self) -> bool {
+            false
+        }
+        fn quote_identifier(&self, ident: &str) -> String {
+            quote_mysql_ident(ident)
+        }
+        fn qualify_object(&self, target: &ObjectIdentity) -> String {
+            format!(
+                "{}.{}",
+                quote_mysql_ident(&target.database),
+                quote_mysql_ident(&target.object_name)
+            )
+        }
+        fn bind_placeholder(&self, _one_based_index: usize) -> String {
+            "?".to_owned()
+        }
+        fn case_insensitive_like_op(&self) -> &'static str {
+            "LIKE"
+        }
+        fn supports_drop_table_cascade(&self) -> bool {
+            false
+        }
+        fn emit_empty_insert_sql(&self, qualified_table: &str) -> String {
+            format!("INSERT INTO {qualified_table} () VALUES ();")
+        }
+        fn empty_table_meta_fallback(&self) -> DialectTableMeta {
+            DialectTableMeta::MySql {
+                engine: None,
+                charset: None,
+                collation: None,
+                row_format: None,
+                auto_increment: None,
+                is_partitioned: false,
+            }
+        }
+        fn lexer_profile(&self) -> SqlLexerProfile {
+            SqlLexerProfile::mysql_default()
+        }
+        fn format_preview_literal(&self, _value: &TypedValue) -> String {
+            "NULL".to_owned()
+        }
+        fn migration_target_db_hint(&self, database: &str) -> Option<String> {
+            Some(format!(
+                "-- 建议先确认目标库：USE {};",
+                quote_mysql_ident(database)
+            ))
+        }
+        fn sample_preview_create_table_sql(&self) -> &'static str {
+            "CREATE TABLE `orders` (`id` bigint);"
+        }
+    }
 
     struct StubNormalizer;
     impl DialectNormalizer for StubNormalizer {
-        fn dialect(&self) -> Dialect {
-            Dialect::MySql84
+        fn engine_kind(&self) -> EngineKind {
+            EngineKind::MySql
         }
         fn normalize_table(&self, snapshot: &TableSchemaSnapshot) -> NormalizedTableSpec {
             NormalizedTableSpec {
@@ -971,8 +1034,8 @@ mod tests {
 
     struct StubEmitter;
     impl DialectSqlEmitter for StubEmitter {
-        fn dialect(&self) -> Dialect {
-            Dialect::MySql84
+        fn engine_kind(&self) -> EngineKind {
+            EngineKind::MySql
         }
         fn emit_step_sql(
             &self,
@@ -1068,8 +1131,8 @@ mod tests {
                 object_type: ObjectType::Table,
                 object_name: "orders".to_owned(),
             },
-            dialect: Dialect::MySql84,
-            dialect_version: "8.4.4".to_owned(),
+            engine_kind: EngineKind::MySql,
+            server_version: "8.4.4".to_owned(),
             snapshot_revision: 1,
             schema_digest: "d".to_owned(),
             captured_at: "2027-01-01T00:00:00Z".to_owned(),
@@ -1112,8 +1175,8 @@ mod tests {
                 connection_id: ConnectionId(conn_id.to_owned()),
                 config_revision: config_rev,
                 account_context: "dev".to_owned(),
-                dialect: Dialect::MySql84,
-                dialect_version: "8.4.4".to_owned(),
+                engine_kind: EngineKind::MySql,
+                server_version: "8.4.4".to_owned(),
                 database: "sales".to_owned(),
                 schema: None,
             },
@@ -1174,8 +1237,15 @@ mod tests {
             pg_index_concurrently: false,
         };
 
-        let plan =
-            prepare_migration_plan(&desired, &target, &StubNormalizer, &StubEmitter, &req).unwrap();
+        let plan = prepare_migration_plan(
+            &desired,
+            &target,
+            &StubNormalizer,
+            &StubEmitter,
+            &StubSyntax,
+            &req,
+        )
+        .unwrap();
         assert_eq!(plan.allowed_action, MigrationAllowedAction::ExportOnly);
         // Redundant `idx_note` rebuild MUST be suppressed after confirmed rename `note -> order_note`!
         assert_eq!(plan.steps.len(), 2);
@@ -1216,11 +1286,14 @@ mod tests {
     #[test]
     fn protected_and_readonly_endpoints_never_persist_plans_and_online_mode_checks_revision() {
         let tmp = tempfile::tempdir().unwrap();
-        let engine = crate::CoreEngineFacade::initialize_with_adapters(
+        let engine = crate::CoreEngineFacade::initialize_with_spi_adapters(
             crate::CoreEngineConfig::with_data_dir(tmp.path()),
+            vec![],
+            vec![std::sync::Arc::new(StubSyntax)],
             vec![],
             vec![std::sync::Arc::new(StubNormalizer)],
             vec![std::sync::Arc::new(StubEmitter)],
+            vec![],
         )
         .unwrap();
 
@@ -1231,7 +1304,7 @@ mod tests {
                 group_name: "g".to_owned(),
                 environment_tag: EnvironmentTag::dev(),
                 safety_profile: SafetyProfile::Standard,
-                dialect: Dialect::MySql84,
+                engine_kind: EngineKind::MySql,
                 host: "127.0.0.1".to_owned(),
                 port: 3306,
                 username: "dev".to_owned(),
@@ -1251,7 +1324,7 @@ mod tests {
                 group_name: "g".to_owned(),
                 environment_tag: EnvironmentTag::prod(),
                 safety_profile: SafetyProfile::Protected,
-                dialect: Dialect::MySql84,
+                engine_kind: EngineKind::MySql,
                 host: "127.0.0.1".to_owned(),
                 port: 3307,
                 username: "prod".to_owned(),

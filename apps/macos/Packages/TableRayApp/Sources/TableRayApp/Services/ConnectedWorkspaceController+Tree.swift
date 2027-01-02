@@ -29,7 +29,7 @@ public extension ConnectedWorkspaceController {
     }
 
     func rebuildFocusedTreeFromCache() {
-        guard let focusedDb = activeDatabaseName, profile.dialect == .mysql84 else { return }
+        guard let focusedDb = activeDatabaseName, !profile.engineKind.usesSchemaNamespace else { return }
         treeRoots = makeTypeGroupedSections(for: activeDatabaseCachedObjects, database: focusedDb)
     }
 
@@ -70,7 +70,7 @@ private extension ConnectedWorkspaceController {
         database: String,
         sessionId: UInt64
     ) async {
-        if profile.dialect == .postgres17 {
+        if profile.engineKind.usesSchemaNamespace {
             await loadFocusedPostgresTree(database: database, sessionId: sessionId)
         } else {
             await loadFocusedMySqlTree(database: database, sessionId: sessionId)
@@ -180,7 +180,7 @@ private extension ConnectedWorkspaceController {
 
     func expandDatabaseNode(_ node: ObjectTreeNode, database: String, sessionId: UInt64) async {
         do {
-            if profile.dialect == .postgres17 {
+            if profile.engineKind.usesSchemaNamespace {
                 let schemas = try await engine.listSchemas(sessionId: sessionId, database: database)
                 let userSchemas = schemas.filter { !$0.isSystem }
                 let schemaNodes = userSchemas.map { schema in

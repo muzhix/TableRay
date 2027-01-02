@@ -72,6 +72,7 @@ enum EngineM3BridgeMapper {
             deleteCount: plan.deleteCount,
             changedCellCount: plan.changedCellCount,
             previewSql: plan.previewSql,
+            readablePreviewSql: plan.readablePreviewSql,
             requiresProtectedConfirmation: plan.requiresProtectedConfirmation,
             protectedTargetLabel: plan.protectedTargetLabel,
             unacknowledgedDbVerifications: plan.unacknowledgedDbVerifications,

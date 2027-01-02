@@ -612,9 +612,9 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func engineInfo()  -> FfiEngineInfo
     
-    func executeScriptRun(sessionId: UInt64, connectionId: String, dialect: FfiDialect, fullSql: String, rowCap: UInt64?) async throws  -> FfiScriptRunReport
+    func executeScriptRun(sessionId: UInt64, connectionId: String, engineKind: FfiEngineKind, fullSql: String, rowCap: UInt64?) async throws  -> FfiScriptRunReport
     
-    func executeSqlMulti(sessionId: UInt64, dialect: FfiDialect, fullSql: String, scope: FfiExecScope, rowCap: UInt64?) async throws  -> FfiMultiResultExecutionReport
+    func executeSqlMulti(sessionId: UInt64, engineKind: FfiEngineKind, fullSql: String, scope: FfiExecScope, rowCap: UInt64?) async throws  -> FfiMultiResultExecutionReport
     
     func exportImportRemainingCsv(taskId: String, outputPath: String) throws  -> FfiRemainingCsvExportOutcome
     
@@ -651,7 +651,7 @@ public protocol CoreEngineHandleProtocol : AnyObject {
     
     func listRecentSqlFiles(connectionId: String, limit: UInt32) throws  -> [FfiRecentSqlFileEntry]
     
-    func listSavedQueries(connectionId: String, dialect: FfiDialect, searchText: String?, databaseFilter: String?) throws  -> [FfiSavedQueryEntry]
+    func listSavedQueries(connectionId: String, engineKind: FfiEngineKind, searchText: String?, databaseFilter: String?) throws  -> [FfiSavedQueryEntry]
     
     func listSchemas(sessionId: UInt64, database: String) async throws  -> [FfiSchemaNamespaceEntry]
     
@@ -1065,13 +1065,13 @@ open func engineInfo() -> FfiEngineInfo {
 })
 }
     
-open func executeScriptRun(sessionId: UInt64, connectionId: String, dialect: FfiDialect, fullSql: String, rowCap: UInt64?)async throws  -> FfiScriptRunReport {
+open func executeScriptRun(sessionId: UInt64, connectionId: String, engineKind: FfiEngineKind, fullSql: String, rowCap: UInt64?)async throws  -> FfiScriptRunReport {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_tableray_ffi_fn_method_coreenginehandle_execute_script_run(
                     self.uniffiClonePointer(),
-                    FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(connectionId),FfiConverterTypeFfiDialect.lower(dialect),FfiConverterString.lower(fullSql),FfiConverterOptionUInt64.lower(rowCap)
+                    FfiConverterUInt64.lower(sessionId),FfiConverterString.lower(connectionId),FfiConverterTypeFfiEngineKind.lower(engineKind),FfiConverterString.lower(fullSql),FfiConverterOptionUInt64.lower(rowCap)
                 )
             },
             pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
@@ -1082,13 +1082,13 @@ open func executeScriptRun(sessionId: UInt64, connectionId: String, dialect: Ffi
         )
 }
     
-open func executeSqlMulti(sessionId: UInt64, dialect: FfiDialect, fullSql: String, scope: FfiExecScope, rowCap: UInt64?)async throws  -> FfiMultiResultExecutionReport {
+open func executeSqlMulti(sessionId: UInt64, engineKind: FfiEngineKind, fullSql: String, scope: FfiExecScope, rowCap: UInt64?)async throws  -> FfiMultiResultExecutionReport {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_tableray_ffi_fn_method_coreenginehandle_execute_sql_multi(
                     self.uniffiClonePointer(),
-                    FfiConverterUInt64.lower(sessionId),FfiConverterTypeFfiDialect.lower(dialect),FfiConverterString.lower(fullSql),FfiConverterTypeFfiExecScope.lower(scope),FfiConverterOptionUInt64.lower(rowCap)
+                    FfiConverterUInt64.lower(sessionId),FfiConverterTypeFfiEngineKind.lower(engineKind),FfiConverterString.lower(fullSql),FfiConverterTypeFfiExecScope.lower(scope),FfiConverterOptionUInt64.lower(rowCap)
                 )
             },
             pollFunc: ffi_tableray_ffi_rust_future_poll_rust_buffer,
@@ -1296,11 +1296,11 @@ open func listRecentSqlFiles(connectionId: String, limit: UInt32)throws  -> [Ffi
 })
 }
     
-open func listSavedQueries(connectionId: String, dialect: FfiDialect, searchText: String?, databaseFilter: String?)throws  -> [FfiSavedQueryEntry] {
+open func listSavedQueries(connectionId: String, engineKind: FfiEngineKind, searchText: String?, databaseFilter: String?)throws  -> [FfiSavedQueryEntry] {
     return try  FfiConverterSequenceTypeFfiSavedQueryEntry.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_tableray_ffi_fn_method_coreenginehandle_list_saved_queries(self.uniffiClonePointer(),
         FfiConverterString.lower(connectionId),
-        FfiConverterTypeFfiDialect.lower(dialect),
+        FfiConverterTypeFfiEngineKind.lower(engineKind),
         FfiConverterOptionString.lower(searchText),
         FfiConverterOptionString.lower(databaseFilter),$0
     )
@@ -2180,8 +2180,12 @@ public func FfiConverterTypeFfiCancelReceipt_lower(_ value: FfiCancelReceipt) ->
 
 
 public struct FfiCapabilityMatrix {
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let serverVersion: String
+    public let parsedVersion: FfiServerVersion?
+    public let serverFlavorLabel: String
+    public let supportTier: FfiSupportTier
+    public let degradedReasons: [String]
     public let baselineVerified: Bool
     public let accountContext: String
     public let safetyProfile: FfiSafetyProfile
@@ -2196,9 +2200,13 @@ public struct FfiCapabilityMatrix {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(dialect: FfiDialect, serverVersion: String, baselineVerified: Bool, accountContext: String, safetyProfile: FfiSafetyProfile, serverReadOnlyEnforced: Bool, browseData: FfiCapabilityLevel, executeQuery: FfiCapabilityLevel, rowEdit: FfiCapabilityLevel, singleTableDdl: FfiCapabilityLevel, crossEnvCompare: FfiCapabilityLevel, exportData: FfiCapabilityLevel, importData: FfiCapabilityLevel) {
-        self.dialect = dialect
+    public init(engineKind: FfiEngineKind, serverVersion: String, parsedVersion: FfiServerVersion?, serverFlavorLabel: String, supportTier: FfiSupportTier, degradedReasons: [String], baselineVerified: Bool, accountContext: String, safetyProfile: FfiSafetyProfile, serverReadOnlyEnforced: Bool, browseData: FfiCapabilityLevel, executeQuery: FfiCapabilityLevel, rowEdit: FfiCapabilityLevel, singleTableDdl: FfiCapabilityLevel, crossEnvCompare: FfiCapabilityLevel, exportData: FfiCapabilityLevel, importData: FfiCapabilityLevel) {
+        self.engineKind = engineKind
         self.serverVersion = serverVersion
+        self.parsedVersion = parsedVersion
+        self.serverFlavorLabel = serverFlavorLabel
+        self.supportTier = supportTier
+        self.degradedReasons = degradedReasons
         self.baselineVerified = baselineVerified
         self.accountContext = accountContext
         self.safetyProfile = safetyProfile
@@ -2217,10 +2225,22 @@ public struct FfiCapabilityMatrix {
 
 extension FfiCapabilityMatrix: Equatable, Hashable {
     public static func ==(lhs: FfiCapabilityMatrix, rhs: FfiCapabilityMatrix) -> Bool {
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.serverVersion != rhs.serverVersion {
+            return false
+        }
+        if lhs.parsedVersion != rhs.parsedVersion {
+            return false
+        }
+        if lhs.serverFlavorLabel != rhs.serverFlavorLabel {
+            return false
+        }
+        if lhs.supportTier != rhs.supportTier {
+            return false
+        }
+        if lhs.degradedReasons != rhs.degradedReasons {
             return false
         }
         if lhs.baselineVerified != rhs.baselineVerified {
@@ -2260,8 +2280,12 @@ extension FfiCapabilityMatrix: Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(serverVersion)
+        hasher.combine(parsedVersion)
+        hasher.combine(serverFlavorLabel)
+        hasher.combine(supportTier)
+        hasher.combine(degradedReasons)
         hasher.combine(baselineVerified)
         hasher.combine(accountContext)
         hasher.combine(safetyProfile)
@@ -2284,8 +2308,12 @@ public struct FfiConverterTypeFfiCapabilityMatrix: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCapabilityMatrix {
         return
             try FfiCapabilityMatrix(
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 serverVersion: FfiConverterString.read(from: &buf), 
+                parsedVersion: FfiConverterOptionTypeFfiServerVersion.read(from: &buf), 
+                serverFlavorLabel: FfiConverterString.read(from: &buf), 
+                supportTier: FfiConverterTypeFfiSupportTier.read(from: &buf), 
+                degradedReasons: FfiConverterSequenceString.read(from: &buf), 
                 baselineVerified: FfiConverterBool.read(from: &buf), 
                 accountContext: FfiConverterString.read(from: &buf), 
                 safetyProfile: FfiConverterTypeFfiSafetyProfile.read(from: &buf), 
@@ -2301,8 +2329,12 @@ public struct FfiConverterTypeFfiCapabilityMatrix: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: FfiCapabilityMatrix, into buf: inout [UInt8]) {
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterString.write(value.serverVersion, into: &buf)
+        FfiConverterOptionTypeFfiServerVersion.write(value.parsedVersion, into: &buf)
+        FfiConverterString.write(value.serverFlavorLabel, into: &buf)
+        FfiConverterTypeFfiSupportTier.write(value.supportTier, into: &buf)
+        FfiConverterSequenceString.write(value.degradedReasons, into: &buf)
         FfiConverterBool.write(value.baselineVerified, into: &buf)
         FfiConverterString.write(value.accountContext, into: &buf)
         FfiConverterTypeFfiSafetyProfile.write(value.safetyProfile, into: &buf)
@@ -2837,19 +2869,19 @@ public struct FfiCompareEndpointIdentity {
     public let connectionId: String
     public let configRevision: UInt64
     public let accountContext: String
-    public let dialect: FfiDialect
-    public let dialectVersion: String
+    public let engineKind: FfiEngineKind
+    public let serverVersion: String
     public let database: String
     public let schema: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connectionId: String, configRevision: UInt64, accountContext: String, dialect: FfiDialect, dialectVersion: String, database: String, schema: String?) {
+    public init(connectionId: String, configRevision: UInt64, accountContext: String, engineKind: FfiEngineKind, serverVersion: String, database: String, schema: String?) {
         self.connectionId = connectionId
         self.configRevision = configRevision
         self.accountContext = accountContext
-        self.dialect = dialect
-        self.dialectVersion = dialectVersion
+        self.engineKind = engineKind
+        self.serverVersion = serverVersion
         self.database = database
         self.schema = schema
     }
@@ -2868,10 +2900,10 @@ extension FfiCompareEndpointIdentity: Equatable, Hashable {
         if lhs.accountContext != rhs.accountContext {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
-        if lhs.dialectVersion != rhs.dialectVersion {
+        if lhs.serverVersion != rhs.serverVersion {
             return false
         }
         if lhs.database != rhs.database {
@@ -2887,8 +2919,8 @@ extension FfiCompareEndpointIdentity: Equatable, Hashable {
         hasher.combine(connectionId)
         hasher.combine(configRevision)
         hasher.combine(accountContext)
-        hasher.combine(dialect)
-        hasher.combine(dialectVersion)
+        hasher.combine(engineKind)
+        hasher.combine(serverVersion)
         hasher.combine(database)
         hasher.combine(schema)
     }
@@ -2905,8 +2937,8 @@ public struct FfiConverterTypeFfiCompareEndpointIdentity: FfiConverterRustBuffer
                 connectionId: FfiConverterString.read(from: &buf), 
                 configRevision: FfiConverterUInt64.read(from: &buf), 
                 accountContext: FfiConverterString.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
-                dialectVersion: FfiConverterString.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
+                serverVersion: FfiConverterString.read(from: &buf), 
                 database: FfiConverterString.read(from: &buf), 
                 schema: FfiConverterOptionString.read(from: &buf)
         )
@@ -2916,8 +2948,8 @@ public struct FfiConverterTypeFfiCompareEndpointIdentity: FfiConverterRustBuffer
         FfiConverterString.write(value.connectionId, into: &buf)
         FfiConverterUInt64.write(value.configRevision, into: &buf)
         FfiConverterString.write(value.accountContext, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
-        FfiConverterString.write(value.dialectVersion, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
+        FfiConverterString.write(value.serverVersion, into: &buf)
         FfiConverterString.write(value.database, into: &buf)
         FfiConverterOptionString.write(value.schema, into: &buf)
     }
@@ -3043,7 +3075,7 @@ public struct FfiConnectionProfile {
     public let groupName: String
     public let environmentTag: FfiEnvironmentTag
     public let safetyProfile: FfiSafetyProfile
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let host: String
     public let port: UInt16
     public let username: String
@@ -3057,13 +3089,13 @@ public struct FfiConnectionProfile {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connectionId: String, name: String, groupName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile, dialect: FfiDialect, host: String, port: UInt16, username: String, defaultDatabase: String?, timezonePolicy: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, credentialRef: String?, configRevision: UInt64, updatedAt: String) {
+    public init(connectionId: String, name: String, groupName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile, engineKind: FfiEngineKind, host: String, port: UInt16, username: String, defaultDatabase: String?, timezonePolicy: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, credentialRef: String?, configRevision: UInt64, updatedAt: String) {
         self.connectionId = connectionId
         self.name = name
         self.groupName = groupName
         self.environmentTag = environmentTag
         self.safetyProfile = safetyProfile
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.host = host
         self.port = port
         self.username = username
@@ -3096,7 +3128,7 @@ extension FfiConnectionProfile: Equatable, Hashable {
         if lhs.safetyProfile != rhs.safetyProfile {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.host != rhs.host {
@@ -3138,7 +3170,7 @@ extension FfiConnectionProfile: Equatable, Hashable {
         hasher.combine(groupName)
         hasher.combine(environmentTag)
         hasher.combine(safetyProfile)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(host)
         hasher.combine(port)
         hasher.combine(username)
@@ -3165,7 +3197,7 @@ public struct FfiConverterTypeFfiConnectionProfile: FfiConverterRustBuffer {
                 groupName: FfiConverterString.read(from: &buf), 
                 environmentTag: FfiConverterTypeFfiEnvironmentTag.read(from: &buf), 
                 safetyProfile: FfiConverterTypeFfiSafetyProfile.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 host: FfiConverterString.read(from: &buf), 
                 port: FfiConverterUInt16.read(from: &buf), 
                 username: FfiConverterString.read(from: &buf), 
@@ -3185,7 +3217,7 @@ public struct FfiConverterTypeFfiConnectionProfile: FfiConverterRustBuffer {
         FfiConverterString.write(value.groupName, into: &buf)
         FfiConverterTypeFfiEnvironmentTag.write(value.environmentTag, into: &buf)
         FfiConverterTypeFfiSafetyProfile.write(value.safetyProfile, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterString.write(value.host, into: &buf)
         FfiConverterUInt16.write(value.port, into: &buf)
         FfiConverterString.write(value.username, into: &buf)
@@ -3220,6 +3252,9 @@ public struct FfiConnectionTestResult {
     public let failureKind: FfiConnectionTestFailureKind?
     public let serverVersion: String?
     public let baselineVerified: Bool
+    public let supportTier: FfiSupportTier?
+    public let serverFlavorLabel: String?
+    public let degradedReasons: [String]
     public let tlsActive: Bool
     public let sessionTz: String?
     public let accountContext: String?
@@ -3228,11 +3263,14 @@ public struct FfiConnectionTestResult {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(ok: Bool, failureKind: FfiConnectionTestFailureKind?, serverVersion: String?, baselineVerified: Bool, tlsActive: Bool, sessionTz: String?, accountContext: String?, summary: String, nextAction: String) {
+    public init(ok: Bool, failureKind: FfiConnectionTestFailureKind?, serverVersion: String?, baselineVerified: Bool, supportTier: FfiSupportTier?, serverFlavorLabel: String?, degradedReasons: [String], tlsActive: Bool, sessionTz: String?, accountContext: String?, summary: String, nextAction: String) {
         self.ok = ok
         self.failureKind = failureKind
         self.serverVersion = serverVersion
         self.baselineVerified = baselineVerified
+        self.supportTier = supportTier
+        self.serverFlavorLabel = serverFlavorLabel
+        self.degradedReasons = degradedReasons
         self.tlsActive = tlsActive
         self.sessionTz = sessionTz
         self.accountContext = accountContext
@@ -3255,6 +3293,15 @@ extension FfiConnectionTestResult: Equatable, Hashable {
             return false
         }
         if lhs.baselineVerified != rhs.baselineVerified {
+            return false
+        }
+        if lhs.supportTier != rhs.supportTier {
+            return false
+        }
+        if lhs.serverFlavorLabel != rhs.serverFlavorLabel {
+            return false
+        }
+        if lhs.degradedReasons != rhs.degradedReasons {
             return false
         }
         if lhs.tlsActive != rhs.tlsActive {
@@ -3280,6 +3327,9 @@ extension FfiConnectionTestResult: Equatable, Hashable {
         hasher.combine(failureKind)
         hasher.combine(serverVersion)
         hasher.combine(baselineVerified)
+        hasher.combine(supportTier)
+        hasher.combine(serverFlavorLabel)
+        hasher.combine(degradedReasons)
         hasher.combine(tlsActive)
         hasher.combine(sessionTz)
         hasher.combine(accountContext)
@@ -3300,6 +3350,9 @@ public struct FfiConverterTypeFfiConnectionTestResult: FfiConverterRustBuffer {
                 failureKind: FfiConverterOptionTypeFfiConnectionTestFailureKind.read(from: &buf), 
                 serverVersion: FfiConverterOptionString.read(from: &buf), 
                 baselineVerified: FfiConverterBool.read(from: &buf), 
+                supportTier: FfiConverterOptionTypeFfiSupportTier.read(from: &buf), 
+                serverFlavorLabel: FfiConverterOptionString.read(from: &buf), 
+                degradedReasons: FfiConverterSequenceString.read(from: &buf), 
                 tlsActive: FfiConverterBool.read(from: &buf), 
                 sessionTz: FfiConverterOptionString.read(from: &buf), 
                 accountContext: FfiConverterOptionString.read(from: &buf), 
@@ -3313,6 +3366,9 @@ public struct FfiConverterTypeFfiConnectionTestResult: FfiConverterRustBuffer {
         FfiConverterOptionTypeFfiConnectionTestFailureKind.write(value.failureKind, into: &buf)
         FfiConverterOptionString.write(value.serverVersion, into: &buf)
         FfiConverterBool.write(value.baselineVerified, into: &buf)
+        FfiConverterOptionTypeFfiSupportTier.write(value.supportTier, into: &buf)
+        FfiConverterOptionString.write(value.serverFlavorLabel, into: &buf)
+        FfiConverterSequenceString.write(value.degradedReasons, into: &buf)
         FfiConverterBool.write(value.tlsActive, into: &buf)
         FfiConverterOptionString.write(value.sessionTz, into: &buf)
         FfiConverterOptionString.write(value.accountContext, into: &buf)
@@ -3338,7 +3394,7 @@ public func FfiConverterTypeFfiConnectionTestResult_lower(_ value: FfiConnection
 
 
 public struct FfiCopyAsRequest {
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let target: FfiObjectIdentity?
     public let columns: [FfiColumnMeta]
     public let rows: [FfiTypedRow]
@@ -3347,8 +3403,8 @@ public struct FfiCopyAsRequest {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(dialect: FfiDialect, target: FfiObjectIdentity?, columns: [FfiColumnMeta], rows: [FfiTypedRow], primaryKeyColumns: [String], format: FfiCopyAsFormat) {
-        self.dialect = dialect
+    public init(engineKind: FfiEngineKind, target: FfiObjectIdentity?, columns: [FfiColumnMeta], rows: [FfiTypedRow], primaryKeyColumns: [String], format: FfiCopyAsFormat) {
+        self.engineKind = engineKind
         self.target = target
         self.columns = columns
         self.rows = rows
@@ -3361,7 +3417,7 @@ public struct FfiCopyAsRequest {
 
 extension FfiCopyAsRequest: Equatable, Hashable {
     public static func ==(lhs: FfiCopyAsRequest, rhs: FfiCopyAsRequest) -> Bool {
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.target != rhs.target {
@@ -3383,7 +3439,7 @@ extension FfiCopyAsRequest: Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(target)
         hasher.combine(columns)
         hasher.combine(rows)
@@ -3400,7 +3456,7 @@ public struct FfiConverterTypeFfiCopyAsRequest: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiCopyAsRequest {
         return
             try FfiCopyAsRequest(
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 target: FfiConverterOptionTypeFfiObjectIdentity.read(from: &buf), 
                 columns: FfiConverterSequenceTypeFfiColumnMeta.read(from: &buf), 
                 rows: FfiConverterSequenceTypeFfiTypedRow.read(from: &buf), 
@@ -3410,7 +3466,7 @@ public struct FfiConverterTypeFfiCopyAsRequest: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: FfiCopyAsRequest, into buf: inout [UInt8]) {
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterOptionTypeFfiObjectIdentity.write(value.target, into: &buf)
         FfiConverterSequenceTypeFfiColumnMeta.write(value.columns, into: &buf)
         FfiConverterSequenceTypeFfiTypedRow.write(value.rows, into: &buf)
@@ -3437,7 +3493,7 @@ public func FfiConverterTypeFfiCopyAsRequest_lower(_ value: FfiCopyAsRequest) ->
 
 public struct FfiCreateTableDraft {
     public let target: FfiObjectIdentity
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let comment: String?
     public let engine: String?
     public let charset: String?
@@ -3446,9 +3502,9 @@ public struct FfiCreateTableDraft {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(target: FfiObjectIdentity, dialect: FfiDialect, comment: String?, engine: String?, charset: String?, collation: String?, columns: [FfiDraftCreateColumn]) {
+    public init(target: FfiObjectIdentity, engineKind: FfiEngineKind, comment: String?, engine: String?, charset: String?, collation: String?, columns: [FfiDraftCreateColumn]) {
         self.target = target
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.comment = comment
         self.engine = engine
         self.charset = charset
@@ -3464,7 +3520,7 @@ extension FfiCreateTableDraft: Equatable, Hashable {
         if lhs.target != rhs.target {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.comment != rhs.comment {
@@ -3487,7 +3543,7 @@ extension FfiCreateTableDraft: Equatable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(target)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(comment)
         hasher.combine(engine)
         hasher.combine(charset)
@@ -3505,7 +3561,7 @@ public struct FfiConverterTypeFfiCreateTableDraft: FfiConverterRustBuffer {
         return
             try FfiCreateTableDraft(
                 target: FfiConverterTypeFfiObjectIdentity.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 comment: FfiConverterOptionString.read(from: &buf), 
                 engine: FfiConverterOptionString.read(from: &buf), 
                 charset: FfiConverterOptionString.read(from: &buf), 
@@ -3516,7 +3572,7 @@ public struct FfiConverterTypeFfiCreateTableDraft: FfiConverterRustBuffer {
 
     public static func write(_ value: FfiCreateTableDraft, into buf: inout [UInt8]) {
         FfiConverterTypeFfiObjectIdentity.write(value.target, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterOptionString.write(value.comment, into: &buf)
         FfiConverterOptionString.write(value.engine, into: &buf)
         FfiConverterOptionString.write(value.charset, into: &buf)
@@ -4682,16 +4738,24 @@ public func FfiConverterTypeFfiDraftIndexKeyPart_lower(_ value: FfiDraftIndexKey
 
 
 public struct FfiDriverDescriptor {
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let driverCrate: String
     public let targetServerBaseline: String
+    public let defaultPort: UInt16
+    public let usesSchemaNamespace: Bool
+    public let defaultSchemaName: String?
+    public let requiresReconnectOnDatabaseSwitch: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(dialect: FfiDialect, driverCrate: String, targetServerBaseline: String) {
-        self.dialect = dialect
+    public init(engineKind: FfiEngineKind, driverCrate: String, targetServerBaseline: String, defaultPort: UInt16, usesSchemaNamespace: Bool, defaultSchemaName: String?, requiresReconnectOnDatabaseSwitch: Bool) {
+        self.engineKind = engineKind
         self.driverCrate = driverCrate
         self.targetServerBaseline = targetServerBaseline
+        self.defaultPort = defaultPort
+        self.usesSchemaNamespace = usesSchemaNamespace
+        self.defaultSchemaName = defaultSchemaName
+        self.requiresReconnectOnDatabaseSwitch = requiresReconnectOnDatabaseSwitch
     }
 }
 
@@ -4699,7 +4763,7 @@ public struct FfiDriverDescriptor {
 
 extension FfiDriverDescriptor: Equatable, Hashable {
     public static func ==(lhs: FfiDriverDescriptor, rhs: FfiDriverDescriptor) -> Bool {
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.driverCrate != rhs.driverCrate {
@@ -4708,13 +4772,29 @@ extension FfiDriverDescriptor: Equatable, Hashable {
         if lhs.targetServerBaseline != rhs.targetServerBaseline {
             return false
         }
+        if lhs.defaultPort != rhs.defaultPort {
+            return false
+        }
+        if lhs.usesSchemaNamespace != rhs.usesSchemaNamespace {
+            return false
+        }
+        if lhs.defaultSchemaName != rhs.defaultSchemaName {
+            return false
+        }
+        if lhs.requiresReconnectOnDatabaseSwitch != rhs.requiresReconnectOnDatabaseSwitch {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(driverCrate)
         hasher.combine(targetServerBaseline)
+        hasher.combine(defaultPort)
+        hasher.combine(usesSchemaNamespace)
+        hasher.combine(defaultSchemaName)
+        hasher.combine(requiresReconnectOnDatabaseSwitch)
     }
 }
 
@@ -4726,16 +4806,24 @@ public struct FfiConverterTypeFfiDriverDescriptor: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDriverDescriptor {
         return
             try FfiDriverDescriptor(
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 driverCrate: FfiConverterString.read(from: &buf), 
-                targetServerBaseline: FfiConverterString.read(from: &buf)
+                targetServerBaseline: FfiConverterString.read(from: &buf), 
+                defaultPort: FfiConverterUInt16.read(from: &buf), 
+                usesSchemaNamespace: FfiConverterBool.read(from: &buf), 
+                defaultSchemaName: FfiConverterOptionString.read(from: &buf), 
+                requiresReconnectOnDatabaseSwitch: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: FfiDriverDescriptor, into buf: inout [UInt8]) {
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterString.write(value.driverCrate, into: &buf)
         FfiConverterString.write(value.targetServerBaseline, into: &buf)
+        FfiConverterUInt16.write(value.defaultPort, into: &buf)
+        FfiConverterBool.write(value.usesSchemaNamespace, into: &buf)
+        FfiConverterOptionString.write(value.defaultSchemaName, into: &buf)
+        FfiConverterBool.write(value.requiresReconnectOnDatabaseSwitch, into: &buf)
     }
 }
 
@@ -6214,9 +6302,10 @@ public func FfiConverterTypeFfiMigrationBundleReceipt_lower(_ value: FfiMigratio
 public struct FfiMigrationPlan {
     public let planId: String
     public let allowedAction: String
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let overallRisk: FfiSchemaRiskLevel
     public let transactionNotice: String
+    public let compatibilityWarnings: [String]
     public let steps: [FfiMigrationStep]
     public let prechecks: [FfiPrecheckItem]
     public let unselectedItems: [String]
@@ -6235,15 +6324,16 @@ public struct FfiMigrationPlan {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(planId: String, allowedAction: String, dialect: FfiDialect, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, steps: [FfiMigrationStep], prechecks: [FfiPrecheckItem], unselectedItems: [String], unresolvedRenames: [String], uncoveredItems: [FfiUncoveredDiffEntry], permissionGaps: [FfiSchemaPermissionGap], renderedSql: String, renderedSqlDeterministic: String, renderedPrechecksSql: String, createdAt: String, persistedToLocalStore: Bool, 
+    public init(planId: String, allowedAction: String, engineKind: FfiEngineKind, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, compatibilityWarnings: [String], steps: [FfiMigrationStep], prechecks: [FfiPrecheckItem], unselectedItems: [String], unresolvedRenames: [String], uncoveredItems: [FfiUncoveredDiffEntry], permissionGaps: [FfiSchemaPermissionGap], renderedSql: String, renderedSqlDeterministic: String, renderedPrechecksSql: String, createdAt: String, persistedToLocalStore: Bool, 
         /**
          * Lossless JSON passed into `export_migration_bundle` (supports memory-only Protected/ReadOnlyGuard plans).
          */planJson: String) {
         self.planId = planId
         self.allowedAction = allowedAction
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.overallRisk = overallRisk
         self.transactionNotice = transactionNotice
+        self.compatibilityWarnings = compatibilityWarnings
         self.steps = steps
         self.prechecks = prechecks
         self.unselectedItems = unselectedItems
@@ -6269,13 +6359,16 @@ extension FfiMigrationPlan: Equatable, Hashable {
         if lhs.allowedAction != rhs.allowedAction {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.overallRisk != rhs.overallRisk {
             return false
         }
         if lhs.transactionNotice != rhs.transactionNotice {
+            return false
+        }
+        if lhs.compatibilityWarnings != rhs.compatibilityWarnings {
             return false
         }
         if lhs.steps != rhs.steps {
@@ -6320,9 +6413,10 @@ extension FfiMigrationPlan: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(planId)
         hasher.combine(allowedAction)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(overallRisk)
         hasher.combine(transactionNotice)
+        hasher.combine(compatibilityWarnings)
         hasher.combine(steps)
         hasher.combine(prechecks)
         hasher.combine(unselectedItems)
@@ -6348,9 +6442,10 @@ public struct FfiConverterTypeFfiMigrationPlan: FfiConverterRustBuffer {
             try FfiMigrationPlan(
                 planId: FfiConverterString.read(from: &buf), 
                 allowedAction: FfiConverterString.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 overallRisk: FfiConverterTypeFfiSchemaRiskLevel.read(from: &buf), 
                 transactionNotice: FfiConverterString.read(from: &buf), 
+                compatibilityWarnings: FfiConverterSequenceString.read(from: &buf), 
                 steps: FfiConverterSequenceTypeFfiMigrationStep.read(from: &buf), 
                 prechecks: FfiConverterSequenceTypeFfiPrecheckItem.read(from: &buf), 
                 unselectedItems: FfiConverterSequenceString.read(from: &buf), 
@@ -6369,9 +6464,10 @@ public struct FfiConverterTypeFfiMigrationPlan: FfiConverterRustBuffer {
     public static func write(_ value: FfiMigrationPlan, into buf: inout [UInt8]) {
         FfiConverterString.write(value.planId, into: &buf)
         FfiConverterString.write(value.allowedAction, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterTypeFfiSchemaRiskLevel.write(value.overallRisk, into: &buf)
         FfiConverterString.write(value.transactionNotice, into: &buf)
+        FfiConverterSequenceString.write(value.compatibilityWarnings, into: &buf)
         FfiConverterSequenceTypeFfiMigrationStep.write(value.steps, into: &buf)
         FfiConverterSequenceTypeFfiPrecheckItem.write(value.prechecks, into: &buf)
         FfiConverterSequenceString.write(value.unselectedItems, into: &buf)
@@ -7135,7 +7231,7 @@ public struct FfiProfileDraft {
     public let groupName: String
     public let environmentTag: FfiEnvironmentTag
     public let safetyProfile: FfiSafetyProfile
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let host: String
     public let port: UInt16
     public let username: String
@@ -7147,13 +7243,13 @@ public struct FfiProfileDraft {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connectionId: String?, name: String, groupName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile, dialect: FfiDialect, host: String, port: UInt16, username: String, defaultDatabase: String?, timezonePolicy: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, credentialRef: String?) {
+    public init(connectionId: String?, name: String, groupName: String, environmentTag: FfiEnvironmentTag, safetyProfile: FfiSafetyProfile, engineKind: FfiEngineKind, host: String, port: UInt16, username: String, defaultDatabase: String?, timezonePolicy: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, credentialRef: String?) {
         self.connectionId = connectionId
         self.name = name
         self.groupName = groupName
         self.environmentTag = environmentTag
         self.safetyProfile = safetyProfile
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.host = host
         self.port = port
         self.username = username
@@ -7184,7 +7280,7 @@ extension FfiProfileDraft: Equatable, Hashable {
         if lhs.safetyProfile != rhs.safetyProfile {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.host != rhs.host {
@@ -7220,7 +7316,7 @@ extension FfiProfileDraft: Equatable, Hashable {
         hasher.combine(groupName)
         hasher.combine(environmentTag)
         hasher.combine(safetyProfile)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(host)
         hasher.combine(port)
         hasher.combine(username)
@@ -7245,7 +7341,7 @@ public struct FfiConverterTypeFfiProfileDraft: FfiConverterRustBuffer {
                 groupName: FfiConverterString.read(from: &buf), 
                 environmentTag: FfiConverterTypeFfiEnvironmentTag.read(from: &buf), 
                 safetyProfile: FfiConverterTypeFfiSafetyProfile.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 host: FfiConverterString.read(from: &buf), 
                 port: FfiConverterUInt16.read(from: &buf), 
                 username: FfiConverterString.read(from: &buf), 
@@ -7263,7 +7359,7 @@ public struct FfiConverterTypeFfiProfileDraft: FfiConverterRustBuffer {
         FfiConverterString.write(value.groupName, into: &buf)
         FfiConverterTypeFfiEnvironmentTag.write(value.environmentTag, into: &buf)
         FfiConverterTypeFfiSafetyProfile.write(value.safetyProfile, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterString.write(value.host, into: &buf)
         FfiConverterUInt16.write(value.port, into: &buf)
         FfiConverterString.write(value.username, into: &buf)
@@ -8041,6 +8137,7 @@ public struct FfiRowChangePlan {
     public let deleteCount: UInt32
     public let changedCellCount: UInt32
     public let previewSql: [String]
+    public let readablePreviewSql: [String]
     public let requiresProtectedConfirmation: Bool
     public let protectedTargetLabel: String
     public let unacknowledgedDbVerifications: [String]
@@ -8048,7 +8145,7 @@ public struct FfiRowChangePlan {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(planId: String, target: FfiObjectIdentity, baseSchemaDigest: String, steps: [FfiRowPlanStep], insertCount: UInt32, updateCount: UInt32, deleteCount: UInt32, changedCellCount: UInt32, previewSql: [String], requiresProtectedConfirmation: Bool, protectedTargetLabel: String, unacknowledgedDbVerifications: [String], createdAt: String) {
+    public init(planId: String, target: FfiObjectIdentity, baseSchemaDigest: String, steps: [FfiRowPlanStep], insertCount: UInt32, updateCount: UInt32, deleteCount: UInt32, changedCellCount: UInt32, previewSql: [String], readablePreviewSql: [String], requiresProtectedConfirmation: Bool, protectedTargetLabel: String, unacknowledgedDbVerifications: [String], createdAt: String) {
         self.planId = planId
         self.target = target
         self.baseSchemaDigest = baseSchemaDigest
@@ -8058,6 +8155,7 @@ public struct FfiRowChangePlan {
         self.deleteCount = deleteCount
         self.changedCellCount = changedCellCount
         self.previewSql = previewSql
+        self.readablePreviewSql = readablePreviewSql
         self.requiresProtectedConfirmation = requiresProtectedConfirmation
         self.protectedTargetLabel = protectedTargetLabel
         self.unacknowledgedDbVerifications = unacknowledgedDbVerifications
@@ -8096,6 +8194,9 @@ extension FfiRowChangePlan: Equatable, Hashable {
         if lhs.previewSql != rhs.previewSql {
             return false
         }
+        if lhs.readablePreviewSql != rhs.readablePreviewSql {
+            return false
+        }
         if lhs.requiresProtectedConfirmation != rhs.requiresProtectedConfirmation {
             return false
         }
@@ -8121,6 +8222,7 @@ extension FfiRowChangePlan: Equatable, Hashable {
         hasher.combine(deleteCount)
         hasher.combine(changedCellCount)
         hasher.combine(previewSql)
+        hasher.combine(readablePreviewSql)
         hasher.combine(requiresProtectedConfirmation)
         hasher.combine(protectedTargetLabel)
         hasher.combine(unacknowledgedDbVerifications)
@@ -8145,6 +8247,7 @@ public struct FfiConverterTypeFfiRowChangePlan: FfiConverterRustBuffer {
                 deleteCount: FfiConverterUInt32.read(from: &buf), 
                 changedCellCount: FfiConverterUInt32.read(from: &buf), 
                 previewSql: FfiConverterSequenceString.read(from: &buf), 
+                readablePreviewSql: FfiConverterSequenceString.read(from: &buf), 
                 requiresProtectedConfirmation: FfiConverterBool.read(from: &buf), 
                 protectedTargetLabel: FfiConverterString.read(from: &buf), 
                 unacknowledgedDbVerifications: FfiConverterSequenceString.read(from: &buf), 
@@ -8162,6 +8265,7 @@ public struct FfiConverterTypeFfiRowChangePlan: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.deleteCount, into: &buf)
         FfiConverterUInt32.write(value.changedCellCount, into: &buf)
         FfiConverterSequenceString.write(value.previewSql, into: &buf)
+        FfiConverterSequenceString.write(value.readablePreviewSql, into: &buf)
         FfiConverterBool.write(value.requiresProtectedConfirmation, into: &buf)
         FfiConverterString.write(value.protectedTargetLabel, into: &buf)
         FfiConverterSequenceString.write(value.unacknowledgedDbVerifications, into: &buf)
@@ -8698,7 +8802,7 @@ public func FfiConverterTypeFfiSaveProfileResult_lower(_ value: FfiSaveProfileRe
 public struct FfiSavedQueryDraft {
     public let savedQueryId: String?
     public let connectionId: String?
-    public let dialect: FfiDialect?
+    public let engineKind: FfiEngineKind?
     public let title: String
     public let databaseName: String?
     public let schemaName: String?
@@ -8708,10 +8812,10 @@ public struct FfiSavedQueryDraft {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(savedQueryId: String?, connectionId: String?, dialect: FfiDialect?, title: String, databaseName: String?, schemaName: String?, sqlText: String, folderName: String, isPinned: Bool) {
+    public init(savedQueryId: String?, connectionId: String?, engineKind: FfiEngineKind?, title: String, databaseName: String?, schemaName: String?, sqlText: String, folderName: String, isPinned: Bool) {
         self.savedQueryId = savedQueryId
         self.connectionId = connectionId
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.title = title
         self.databaseName = databaseName
         self.schemaName = schemaName
@@ -8731,7 +8835,7 @@ extension FfiSavedQueryDraft: Equatable, Hashable {
         if lhs.connectionId != rhs.connectionId {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.title != rhs.title {
@@ -8758,7 +8862,7 @@ extension FfiSavedQueryDraft: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(savedQueryId)
         hasher.combine(connectionId)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(title)
         hasher.combine(databaseName)
         hasher.combine(schemaName)
@@ -8778,7 +8882,7 @@ public struct FfiConverterTypeFfiSavedQueryDraft: FfiConverterRustBuffer {
             try FfiSavedQueryDraft(
                 savedQueryId: FfiConverterOptionString.read(from: &buf), 
                 connectionId: FfiConverterOptionString.read(from: &buf), 
-                dialect: FfiConverterOptionTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterOptionTypeFfiEngineKind.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
                 databaseName: FfiConverterOptionString.read(from: &buf), 
                 schemaName: FfiConverterOptionString.read(from: &buf), 
@@ -8791,7 +8895,7 @@ public struct FfiConverterTypeFfiSavedQueryDraft: FfiConverterRustBuffer {
     public static func write(_ value: FfiSavedQueryDraft, into buf: inout [UInt8]) {
         FfiConverterOptionString.write(value.savedQueryId, into: &buf)
         FfiConverterOptionString.write(value.connectionId, into: &buf)
-        FfiConverterOptionTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterOptionTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterOptionString.write(value.databaseName, into: &buf)
         FfiConverterOptionString.write(value.schemaName, into: &buf)
@@ -8820,7 +8924,7 @@ public func FfiConverterTypeFfiSavedQueryDraft_lower(_ value: FfiSavedQueryDraft
 public struct FfiSavedQueryEntry {
     public let savedQueryId: String
     public let connectionId: String?
-    public let dialect: FfiDialect?
+    public let engineKind: FfiEngineKind?
     public let title: String
     public let databaseName: String?
     public let schemaName: String?
@@ -8833,10 +8937,10 @@ public struct FfiSavedQueryEntry {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(savedQueryId: String, connectionId: String?, dialect: FfiDialect?, title: String, databaseName: String?, schemaName: String?, sqlText: String, folderName: String, isPinned: Bool, createdAt: String, updatedAt: String, lastOpenedAt: String?) {
+    public init(savedQueryId: String, connectionId: String?, engineKind: FfiEngineKind?, title: String, databaseName: String?, schemaName: String?, sqlText: String, folderName: String, isPinned: Bool, createdAt: String, updatedAt: String, lastOpenedAt: String?) {
         self.savedQueryId = savedQueryId
         self.connectionId = connectionId
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.title = title
         self.databaseName = databaseName
         self.schemaName = schemaName
@@ -8859,7 +8963,7 @@ extension FfiSavedQueryEntry: Equatable, Hashable {
         if lhs.connectionId != rhs.connectionId {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.title != rhs.title {
@@ -8895,7 +8999,7 @@ extension FfiSavedQueryEntry: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(savedQueryId)
         hasher.combine(connectionId)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(title)
         hasher.combine(databaseName)
         hasher.combine(schemaName)
@@ -8918,7 +9022,7 @@ public struct FfiConverterTypeFfiSavedQueryEntry: FfiConverterRustBuffer {
             try FfiSavedQueryEntry(
                 savedQueryId: FfiConverterString.read(from: &buf), 
                 connectionId: FfiConverterOptionString.read(from: &buf), 
-                dialect: FfiConverterOptionTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterOptionTypeFfiEngineKind.read(from: &buf), 
                 title: FfiConverterString.read(from: &buf), 
                 databaseName: FfiConverterOptionString.read(from: &buf), 
                 schemaName: FfiConverterOptionString.read(from: &buf), 
@@ -8934,7 +9038,7 @@ public struct FfiConverterTypeFfiSavedQueryEntry: FfiConverterRustBuffer {
     public static func write(_ value: FfiSavedQueryEntry, into buf: inout [UInt8]) {
         FfiConverterString.write(value.savedQueryId, into: &buf)
         FfiConverterOptionString.write(value.connectionId, into: &buf)
-        FfiConverterOptionTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterOptionTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterOptionString.write(value.databaseName, into: &buf)
         FfiConverterOptionString.write(value.schemaName, into: &buf)
@@ -9875,6 +9979,104 @@ public func FfiConverterTypeFfiScriptStatementOutcome_lower(_ value: FfiScriptSt
 }
 
 
+public struct FfiServerVersion {
+    public let major: UInt32
+    public let minor: UInt32
+    public let patch: UInt32
+    public let raw: String
+    public let flavorCode: String
+    public let flavorLabel: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(major: UInt32, minor: UInt32, patch: UInt32, raw: String, flavorCode: String, flavorLabel: String) {
+        self.major = major
+        self.minor = minor
+        self.patch = patch
+        self.raw = raw
+        self.flavorCode = flavorCode
+        self.flavorLabel = flavorLabel
+    }
+}
+
+
+
+extension FfiServerVersion: Equatable, Hashable {
+    public static func ==(lhs: FfiServerVersion, rhs: FfiServerVersion) -> Bool {
+        if lhs.major != rhs.major {
+            return false
+        }
+        if lhs.minor != rhs.minor {
+            return false
+        }
+        if lhs.patch != rhs.patch {
+            return false
+        }
+        if lhs.raw != rhs.raw {
+            return false
+        }
+        if lhs.flavorCode != rhs.flavorCode {
+            return false
+        }
+        if lhs.flavorLabel != rhs.flavorLabel {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(major)
+        hasher.combine(minor)
+        hasher.combine(patch)
+        hasher.combine(raw)
+        hasher.combine(flavorCode)
+        hasher.combine(flavorLabel)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiServerVersion: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiServerVersion {
+        return
+            try FfiServerVersion(
+                major: FfiConverterUInt32.read(from: &buf), 
+                minor: FfiConverterUInt32.read(from: &buf), 
+                patch: FfiConverterUInt32.read(from: &buf), 
+                raw: FfiConverterString.read(from: &buf), 
+                flavorCode: FfiConverterString.read(from: &buf), 
+                flavorLabel: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiServerVersion, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.major, into: &buf)
+        FfiConverterUInt32.write(value.minor, into: &buf)
+        FfiConverterUInt32.write(value.patch, into: &buf)
+        FfiConverterString.write(value.raw, into: &buf)
+        FfiConverterString.write(value.flavorCode, into: &buf)
+        FfiConverterString.write(value.flavorLabel, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiServerVersion_lift(_ buf: RustBuffer) throws -> FfiServerVersion {
+    return try FfiConverterTypeFfiServerVersion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiServerVersion_lower(_ value: FfiServerVersion) -> RustBuffer {
+    return FfiConverterTypeFfiServerVersion.lower(value)
+}
+
+
 public struct FfiServerWarning {
     public let level: String
     public let code: UInt32?
@@ -9952,7 +10154,7 @@ public func FfiConverterTypeFfiServerWarning_lower(_ value: FfiServerWarning) ->
 public struct FfiSessionConnectRequest {
     public let connectionId: String
     public let configRevision: UInt64
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let host: String
     public let port: UInt16
     public let username: String
@@ -9968,10 +10170,10 @@ public struct FfiSessionConnectRequest {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(connectionId: String, configRevision: UInt64, dialect: FfiDialect, host: String, port: UInt16, username: String, password: String, database: String?, schema: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, sshPassword: String?, safetyProfile: FfiSafetyProfile, purpose: FfiSessionPurpose, timezonePolicy: String?) {
+    public init(connectionId: String, configRevision: UInt64, engineKind: FfiEngineKind, host: String, port: UInt16, username: String, password: String, database: String?, schema: String?, tlsPolicy: FfiTlsPolicy, sshPolicy: FfiSshPolicy, sshPassword: String?, safetyProfile: FfiSafetyProfile, purpose: FfiSessionPurpose, timezonePolicy: String?) {
         self.connectionId = connectionId
         self.configRevision = configRevision
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.host = host
         self.port = port
         self.username = username
@@ -9997,7 +10199,7 @@ extension FfiSessionConnectRequest: Equatable, Hashable {
         if lhs.configRevision != rhs.configRevision {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.host != rhs.host {
@@ -10042,7 +10244,7 @@ extension FfiSessionConnectRequest: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(connectionId)
         hasher.combine(configRevision)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(host)
         hasher.combine(port)
         hasher.combine(username)
@@ -10068,7 +10270,7 @@ public struct FfiConverterTypeFfiSessionConnectRequest: FfiConverterRustBuffer {
             try FfiSessionConnectRequest(
                 connectionId: FfiConverterString.read(from: &buf), 
                 configRevision: FfiConverterUInt64.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 host: FfiConverterString.read(from: &buf), 
                 port: FfiConverterUInt16.read(from: &buf), 
                 username: FfiConverterString.read(from: &buf), 
@@ -10087,7 +10289,7 @@ public struct FfiConverterTypeFfiSessionConnectRequest: FfiConverterRustBuffer {
     public static func write(_ value: FfiSessionConnectRequest, into buf: inout [UInt8]) {
         FfiConverterString.write(value.connectionId, into: &buf)
         FfiConverterUInt64.write(value.configRevision, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterString.write(value.host, into: &buf)
         FfiConverterUInt16.write(value.port, into: &buf)
         FfiConverterString.write(value.username, into: &buf)
@@ -10122,17 +10324,17 @@ public func FfiConverterTypeFfiSessionConnectRequest_lower(_ value: FfiSessionCo
 public struct FfiSessionHandle {
     public let sessionId: UInt64
     public let sessionGen: UInt64
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let purpose: FfiSessionPurpose
     public let sessionTz: String
     public let backendId: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(sessionId: UInt64, sessionGen: UInt64, dialect: FfiDialect, purpose: FfiSessionPurpose, sessionTz: String, backendId: String) {
+    public init(sessionId: UInt64, sessionGen: UInt64, engineKind: FfiEngineKind, purpose: FfiSessionPurpose, sessionTz: String, backendId: String) {
         self.sessionId = sessionId
         self.sessionGen = sessionGen
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.purpose = purpose
         self.sessionTz = sessionTz
         self.backendId = backendId
@@ -10149,7 +10351,7 @@ extension FfiSessionHandle: Equatable, Hashable {
         if lhs.sessionGen != rhs.sessionGen {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.purpose != rhs.purpose {
@@ -10167,7 +10369,7 @@ extension FfiSessionHandle: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(sessionId)
         hasher.combine(sessionGen)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(purpose)
         hasher.combine(sessionTz)
         hasher.combine(backendId)
@@ -10184,7 +10386,7 @@ public struct FfiConverterTypeFfiSessionHandle: FfiConverterRustBuffer {
             try FfiSessionHandle(
                 sessionId: FfiConverterUInt64.read(from: &buf), 
                 sessionGen: FfiConverterUInt64.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 purpose: FfiConverterTypeFfiSessionPurpose.read(from: &buf), 
                 sessionTz: FfiConverterString.read(from: &buf), 
                 backendId: FfiConverterString.read(from: &buf)
@@ -10194,7 +10396,7 @@ public struct FfiConverterTypeFfiSessionHandle: FfiConverterRustBuffer {
     public static func write(_ value: FfiSessionHandle, into buf: inout [UInt8]) {
         FfiConverterUInt64.write(value.sessionId, into: &buf)
         FfiConverterUInt64.write(value.sessionGen, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterTypeFfiSessionPurpose.write(value.purpose, into: &buf)
         FfiConverterString.write(value.sessionTz, into: &buf)
         FfiConverterString.write(value.backendId, into: &buf)
@@ -10220,7 +10422,7 @@ public func FfiConverterTypeFfiSessionHandle_lower(_ value: FfiSessionHandle) ->
 public struct FfiSessionStatusSnapshot {
     public let sessionId: UInt64
     public let sessionGen: UInt64
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let purpose: FfiSessionPurpose
     public let transactionState: FfiTransactionState
     public let currentDatabase: String?
@@ -10230,10 +10432,10 @@ public struct FfiSessionStatusSnapshot {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(sessionId: UInt64, sessionGen: UInt64, dialect: FfiDialect, purpose: FfiSessionPurpose, transactionState: FfiTransactionState, currentDatabase: String?, currentSearchPath: String?, sessionTz: String, disconnectedTransactionLost: Bool) {
+    public init(sessionId: UInt64, sessionGen: UInt64, engineKind: FfiEngineKind, purpose: FfiSessionPurpose, transactionState: FfiTransactionState, currentDatabase: String?, currentSearchPath: String?, sessionTz: String, disconnectedTransactionLost: Bool) {
         self.sessionId = sessionId
         self.sessionGen = sessionGen
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.purpose = purpose
         self.transactionState = transactionState
         self.currentDatabase = currentDatabase
@@ -10253,7 +10455,7 @@ extension FfiSessionStatusSnapshot: Equatable, Hashable {
         if lhs.sessionGen != rhs.sessionGen {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.purpose != rhs.purpose {
@@ -10280,7 +10482,7 @@ extension FfiSessionStatusSnapshot: Equatable, Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(sessionId)
         hasher.combine(sessionGen)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(purpose)
         hasher.combine(transactionState)
         hasher.combine(currentDatabase)
@@ -10300,7 +10502,7 @@ public struct FfiConverterTypeFfiSessionStatusSnapshot: FfiConverterRustBuffer {
             try FfiSessionStatusSnapshot(
                 sessionId: FfiConverterUInt64.read(from: &buf), 
                 sessionGen: FfiConverterUInt64.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 purpose: FfiConverterTypeFfiSessionPurpose.read(from: &buf), 
                 transactionState: FfiConverterTypeFfiTransactionState.read(from: &buf), 
                 currentDatabase: FfiConverterOptionString.read(from: &buf), 
@@ -10313,7 +10515,7 @@ public struct FfiConverterTypeFfiSessionStatusSnapshot: FfiConverterRustBuffer {
     public static func write(_ value: FfiSessionStatusSnapshot, into buf: inout [UInt8]) {
         FfiConverterUInt64.write(value.sessionId, into: &buf)
         FfiConverterUInt64.write(value.sessionGen, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterTypeFfiSessionPurpose.write(value.purpose, into: &buf)
         FfiConverterTypeFfiTransactionState.write(value.transactionState, into: &buf)
         FfiConverterOptionString.write(value.currentDatabase, into: &buf)
@@ -10343,7 +10545,7 @@ public struct FfiSingleTableDdlPlan {
     public let planId: String
     public let target: FfiObjectIdentity
     public let postApplyTarget: FfiObjectIdentity
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let baseSnapshotRevision: UInt64
     public let baseSchemaDigest: String
     public let eligibility: FfiDdlExecutionEligibility
@@ -10355,11 +10557,11 @@ public struct FfiSingleTableDdlPlan {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(planId: String, target: FfiObjectIdentity, postApplyTarget: FfiObjectIdentity, dialect: FfiDialect, baseSnapshotRevision: UInt64, baseSchemaDigest: String, eligibility: FfiDdlExecutionEligibility, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, steps: [FfiDdlPlanStep], combinedSql: String, uncoveredWarnings: [String]) {
+    public init(planId: String, target: FfiObjectIdentity, postApplyTarget: FfiObjectIdentity, engineKind: FfiEngineKind, baseSnapshotRevision: UInt64, baseSchemaDigest: String, eligibility: FfiDdlExecutionEligibility, overallRisk: FfiSchemaRiskLevel, transactionNotice: String, steps: [FfiDdlPlanStep], combinedSql: String, uncoveredWarnings: [String]) {
         self.planId = planId
         self.target = target
         self.postApplyTarget = postApplyTarget
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.baseSnapshotRevision = baseSnapshotRevision
         self.baseSchemaDigest = baseSchemaDigest
         self.eligibility = eligibility
@@ -10384,7 +10586,7 @@ extension FfiSingleTableDdlPlan: Equatable, Hashable {
         if lhs.postApplyTarget != rhs.postApplyTarget {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.baseSnapshotRevision != rhs.baseSnapshotRevision {
@@ -10418,7 +10620,7 @@ extension FfiSingleTableDdlPlan: Equatable, Hashable {
         hasher.combine(planId)
         hasher.combine(target)
         hasher.combine(postApplyTarget)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(baseSnapshotRevision)
         hasher.combine(baseSchemaDigest)
         hasher.combine(eligibility)
@@ -10441,7 +10643,7 @@ public struct FfiConverterTypeFfiSingleTableDdlPlan: FfiConverterRustBuffer {
                 planId: FfiConverterString.read(from: &buf), 
                 target: FfiConverterTypeFfiObjectIdentity.read(from: &buf), 
                 postApplyTarget: FfiConverterTypeFfiObjectIdentity.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 baseSnapshotRevision: FfiConverterUInt64.read(from: &buf), 
                 baseSchemaDigest: FfiConverterString.read(from: &buf), 
                 eligibility: FfiConverterTypeFfiDdlExecutionEligibility.read(from: &buf), 
@@ -10457,7 +10659,7 @@ public struct FfiConverterTypeFfiSingleTableDdlPlan: FfiConverterRustBuffer {
         FfiConverterString.write(value.planId, into: &buf)
         FfiConverterTypeFfiObjectIdentity.write(value.target, into: &buf)
         FfiConverterTypeFfiObjectIdentity.write(value.postApplyTarget, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterUInt64.write(value.baseSnapshotRevision, into: &buf)
         FfiConverterString.write(value.baseSchemaDigest, into: &buf)
         FfiConverterTypeFfiDdlExecutionEligibility.write(value.eligibility, into: &buf)
@@ -10552,7 +10754,7 @@ public func FfiConverterTypeFfiSortSpec_lower(_ value: FfiSortSpec) -> RustBuffe
 
 
 public struct FfiSqlExportOptions {
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let content: FfiSqlDumpContent
     public let insertStyle: FfiSqlInsertStyle
     public let includeColumnNames: Bool
@@ -10567,8 +10769,8 @@ public struct FfiSqlExportOptions {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(dialect: FfiDialect, content: FfiSqlDumpContent, insertStyle: FfiSqlInsertStyle, includeColumnNames: Bool, includeDropTable: Bool, dropCascade: Bool, wrapInTransaction: Bool, disableForeignKeyChecks: Bool, syncAutoIncrementOrSequence: Bool, includeIndexesAndConstraints: Bool, overrideTargetTableName: String?, lineEnding: FfiLineEnding) {
-        self.dialect = dialect
+    public init(engineKind: FfiEngineKind, content: FfiSqlDumpContent, insertStyle: FfiSqlInsertStyle, includeColumnNames: Bool, includeDropTable: Bool, dropCascade: Bool, wrapInTransaction: Bool, disableForeignKeyChecks: Bool, syncAutoIncrementOrSequence: Bool, includeIndexesAndConstraints: Bool, overrideTargetTableName: String?, lineEnding: FfiLineEnding) {
+        self.engineKind = engineKind
         self.content = content
         self.insertStyle = insertStyle
         self.includeColumnNames = includeColumnNames
@@ -10587,7 +10789,7 @@ public struct FfiSqlExportOptions {
 
 extension FfiSqlExportOptions: Equatable, Hashable {
     public static func ==(lhs: FfiSqlExportOptions, rhs: FfiSqlExportOptions) -> Bool {
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.content != rhs.content {
@@ -10627,7 +10829,7 @@ extension FfiSqlExportOptions: Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(content)
         hasher.combine(insertStyle)
         hasher.combine(includeColumnNames)
@@ -10650,7 +10852,7 @@ public struct FfiConverterTypeFfiSqlExportOptions: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSqlExportOptions {
         return
             try FfiSqlExportOptions(
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 content: FfiConverterTypeFfiSqlDumpContent.read(from: &buf), 
                 insertStyle: FfiConverterTypeFfiSqlInsertStyle.read(from: &buf), 
                 includeColumnNames: FfiConverterBool.read(from: &buf), 
@@ -10666,7 +10868,7 @@ public struct FfiConverterTypeFfiSqlExportOptions: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: FfiSqlExportOptions, into buf: inout [UInt8]) {
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterTypeFfiSqlDumpContent.write(value.content, into: &buf)
         FfiConverterTypeFfiSqlInsertStyle.write(value.insertStyle, into: &buf)
         FfiConverterBool.write(value.includeColumnNames, into: &buf)
@@ -10953,7 +11155,7 @@ public func FfiConverterTypeFfiTableKeyInfo_lower(_ value: FfiTableKeyInfo) -> R
 
 public struct FfiTableSchemaDraft {
     public let target: FfiObjectIdentity
-    public let dialect: FfiDialect
+    public let engineKind: FfiEngineKind
     public let baseSnapshotRevision: UInt64
     public let baseSchemaDigest: String
     public let alterTable: FfiDraftAlterTable?
@@ -10965,9 +11167,9 @@ public struct FfiTableSchemaDraft {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(target: FfiObjectIdentity, dialect: FfiDialect, baseSnapshotRevision: UInt64, baseSchemaDigest: String, alterTable: FfiDraftAlterTable?, addColumns: [FfiDraftAddColumn], alterColumns: [FfiDraftAlterColumn], dropColumns: [String], addIndexes: [FfiDraftAddIndex], dropIndexes: [String]) {
+    public init(target: FfiObjectIdentity, engineKind: FfiEngineKind, baseSnapshotRevision: UInt64, baseSchemaDigest: String, alterTable: FfiDraftAlterTable?, addColumns: [FfiDraftAddColumn], alterColumns: [FfiDraftAlterColumn], dropColumns: [String], addIndexes: [FfiDraftAddIndex], dropIndexes: [String]) {
         self.target = target
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.baseSnapshotRevision = baseSnapshotRevision
         self.baseSchemaDigest = baseSchemaDigest
         self.alterTable = alterTable
@@ -10986,7 +11188,7 @@ extension FfiTableSchemaDraft: Equatable, Hashable {
         if lhs.target != rhs.target {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
         if lhs.baseSnapshotRevision != rhs.baseSnapshotRevision {
@@ -11018,7 +11220,7 @@ extension FfiTableSchemaDraft: Equatable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(target)
-        hasher.combine(dialect)
+        hasher.combine(engineKind)
         hasher.combine(baseSnapshotRevision)
         hasher.combine(baseSchemaDigest)
         hasher.combine(alterTable)
@@ -11039,7 +11241,7 @@ public struct FfiConverterTypeFfiTableSchemaDraft: FfiConverterRustBuffer {
         return
             try FfiTableSchemaDraft(
                 target: FfiConverterTypeFfiObjectIdentity.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
                 baseSnapshotRevision: FfiConverterUInt64.read(from: &buf), 
                 baseSchemaDigest: FfiConverterString.read(from: &buf), 
                 alterTable: FfiConverterOptionTypeFfiDraftAlterTable.read(from: &buf), 
@@ -11053,7 +11255,7 @@ public struct FfiConverterTypeFfiTableSchemaDraft: FfiConverterRustBuffer {
 
     public static func write(_ value: FfiTableSchemaDraft, into buf: inout [UInt8]) {
         FfiConverterTypeFfiObjectIdentity.write(value.target, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
         FfiConverterUInt64.write(value.baseSnapshotRevision, into: &buf)
         FfiConverterString.write(value.baseSchemaDigest, into: &buf)
         FfiConverterOptionTypeFfiDraftAlterTable.write(value.alterTable, into: &buf)
@@ -11083,8 +11285,8 @@ public func FfiConverterTypeFfiTableSchemaDraft_lower(_ value: FfiTableSchemaDra
 
 public struct FfiTableSchemaSnapshot {
     public let identity: FfiObjectIdentity
-    public let dialect: FfiDialect
-    public let dialectVersion: String
+    public let engineKind: FfiEngineKind
+    public let serverVersion: String
     public let snapshotRevision: UInt64
     public let schemaDigest: String
     public let capturedAt: String
@@ -11100,10 +11302,10 @@ public struct FfiTableSchemaSnapshot {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(identity: FfiObjectIdentity, dialect: FfiDialect, dialectVersion: String, snapshotRevision: UInt64, schemaDigest: String, capturedAt: String, comment: String?, columns: [FfiColumnSchemaSpec], indexes: [FfiIndexSchemaSpec], foreignKeys: [FfiForeignKeySpec], checkConstraints: [FfiCheckConstraintSpec], triggers: [FfiTriggerSummary], tableMeta: FfiDialectTableMeta, rawDdl: String, uncoveredItems: [FfiUncoveredSchemaItem]) {
+    public init(identity: FfiObjectIdentity, engineKind: FfiEngineKind, serverVersion: String, snapshotRevision: UInt64, schemaDigest: String, capturedAt: String, comment: String?, columns: [FfiColumnSchemaSpec], indexes: [FfiIndexSchemaSpec], foreignKeys: [FfiForeignKeySpec], checkConstraints: [FfiCheckConstraintSpec], triggers: [FfiTriggerSummary], tableMeta: FfiDialectTableMeta, rawDdl: String, uncoveredItems: [FfiUncoveredSchemaItem]) {
         self.identity = identity
-        self.dialect = dialect
-        self.dialectVersion = dialectVersion
+        self.engineKind = engineKind
+        self.serverVersion = serverVersion
         self.snapshotRevision = snapshotRevision
         self.schemaDigest = schemaDigest
         self.capturedAt = capturedAt
@@ -11126,10 +11328,10 @@ extension FfiTableSchemaSnapshot: Equatable, Hashable {
         if lhs.identity != rhs.identity {
             return false
         }
-        if lhs.dialect != rhs.dialect {
+        if lhs.engineKind != rhs.engineKind {
             return false
         }
-        if lhs.dialectVersion != rhs.dialectVersion {
+        if lhs.serverVersion != rhs.serverVersion {
             return false
         }
         if lhs.snapshotRevision != rhs.snapshotRevision {
@@ -11173,8 +11375,8 @@ extension FfiTableSchemaSnapshot: Equatable, Hashable {
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(identity)
-        hasher.combine(dialect)
-        hasher.combine(dialectVersion)
+        hasher.combine(engineKind)
+        hasher.combine(serverVersion)
         hasher.combine(snapshotRevision)
         hasher.combine(schemaDigest)
         hasher.combine(capturedAt)
@@ -11199,8 +11401,8 @@ public struct FfiConverterTypeFfiTableSchemaSnapshot: FfiConverterRustBuffer {
         return
             try FfiTableSchemaSnapshot(
                 identity: FfiConverterTypeFfiObjectIdentity.read(from: &buf), 
-                dialect: FfiConverterTypeFfiDialect.read(from: &buf), 
-                dialectVersion: FfiConverterString.read(from: &buf), 
+                engineKind: FfiConverterTypeFfiEngineKind.read(from: &buf), 
+                serverVersion: FfiConverterString.read(from: &buf), 
                 snapshotRevision: FfiConverterUInt64.read(from: &buf), 
                 schemaDigest: FfiConverterString.read(from: &buf), 
                 capturedAt: FfiConverterString.read(from: &buf), 
@@ -11218,8 +11420,8 @@ public struct FfiConverterTypeFfiTableSchemaSnapshot: FfiConverterRustBuffer {
 
     public static func write(_ value: FfiTableSchemaSnapshot, into buf: inout [UInt8]) {
         FfiConverterTypeFfiObjectIdentity.write(value.identity, into: &buf)
-        FfiConverterTypeFfiDialect.write(value.dialect, into: &buf)
-        FfiConverterString.write(value.dialectVersion, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value.engineKind, into: &buf)
+        FfiConverterString.write(value.serverVersion, into: &buf)
         FfiConverterUInt64.write(value.snapshotRevision, into: &buf)
         FfiConverterString.write(value.schemaDigest, into: &buf)
         FfiConverterString.write(value.capturedAt, into: &buf)
@@ -13611,70 +13813,6 @@ extension FfiDdlStepTargetKind: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
-public enum FfiDialect {
-    
-    case mySql84
-    case postgres17
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeFfiDialect: FfiConverterRustBuffer {
-    typealias SwiftType = FfiDialect
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiDialect {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .mySql84
-        
-        case 2: return .postgres17
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: FfiDialect, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .mySql84:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .postgres17:
-            writeInt(&buf, Int32(2))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFfiDialect_lift(_ buf: RustBuffer) throws -> FfiDialect {
-    return try FfiConverterTypeFfiDialect.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeFfiDialect_lower(_ value: FfiDialect) -> RustBuffer {
-    return FfiConverterTypeFfiDialect.lower(value)
-}
-
-
-
-extension FfiDialect: Equatable, Hashable {}
-
-
-
-// Note that we don't yet support `indirect` for enums.
-// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
-
 public enum FfiDialectColumnMeta {
     
     case mySql(charset: String?, collation: String?, autoIncrement: Bool, onUpdateExpression: String?, generationExpression: String?, generationKind: String?, extraRaw: String
@@ -14111,6 +14249,70 @@ public func FfiConverterTypeFfiDiffSignificance_lower(_ value: FfiDiffSignifican
 
 
 extension FfiDiffSignificance: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum FfiEngineKind {
+    
+    case mySql
+    case postgres
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiEngineKind: FfiConverterRustBuffer {
+    typealias SwiftType = FfiEngineKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiEngineKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .mySql
+        
+        case 2: return .postgres
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiEngineKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .mySql:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .postgres:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiEngineKind_lift(_ buf: RustBuffer) throws -> FfiEngineKind {
+    return try FfiConverterTypeFfiEngineKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiEngineKind_lower(_ value: FfiEngineKind) -> RustBuffer {
+    return FfiConverterTypeFfiEngineKind.lower(value)
+}
+
+
+
+extension FfiEngineKind: Equatable, Hashable {}
 
 
 
@@ -16787,6 +16989,77 @@ extension FfiSshPolicy: Equatable, Hashable {}
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
+public enum FfiSupportTier {
+    
+    case tier1Verified
+    case tier2CompatibleDegraded
+    case tier3ReadOnlyFallback
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiSupportTier: FfiConverterRustBuffer {
+    typealias SwiftType = FfiSupportTier
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiSupportTier {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .tier1Verified
+        
+        case 2: return .tier2CompatibleDegraded
+        
+        case 3: return .tier3ReadOnlyFallback
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiSupportTier, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .tier1Verified:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .tier2CompatibleDegraded:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .tier3ReadOnlyFallback:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSupportTier_lift(_ buf: RustBuffer) throws -> FfiSupportTier {
+    return try FfiConverterTypeFfiSupportTier.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiSupportTier_lower(_ value: FfiSupportTier) -> RustBuffer {
+    return FfiConverterTypeFfiSupportTier.lower(value)
+}
+
+
+
+extension FfiSupportTier: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
 public enum FfiTaskKind {
     
     case rowApply
@@ -17958,6 +18231,30 @@ fileprivate struct FfiConverterOptionTypeFfiScriptFailedStatement: FfiConverterR
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeFfiServerVersion: FfiConverterRustBuffer {
+    typealias SwiftType = FfiServerVersion?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiServerVersion.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiServerVersion.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeFfiTypedBatch: FfiConverterRustBuffer {
     typealias SwiftType = FfiTypedBatch?
 
@@ -18030,8 +18327,8 @@ fileprivate struct FfiConverterOptionTypeFfiConnectionTestFailureKind: FfiConver
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeFfiDialect: FfiConverterRustBuffer {
-    typealias SwiftType = FfiDialect?
+fileprivate struct FfiConverterOptionTypeFfiEngineKind: FfiConverterRustBuffer {
+    typealias SwiftType = FfiEngineKind?
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
         guard let value = value else {
@@ -18039,13 +18336,13 @@ fileprivate struct FfiConverterOptionTypeFfiDialect: FfiConverterRustBuffer {
             return
         }
         writeInt(&buf, Int8(1))
-        FfiConverterTypeFfiDialect.write(value, into: &buf)
+        FfiConverterTypeFfiEngineKind.write(value, into: &buf)
     }
 
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
-        case 1: return try FfiConverterTypeFfiDialect.read(from: &buf)
+        case 1: return try FfiConverterTypeFfiEngineKind.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -18094,6 +18391,30 @@ fileprivate struct FfiConverterOptionTypeFfiErrorCategory: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeFfiErrorCategory.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFfiSupportTier: FfiConverterRustBuffer {
+    typealias SwiftType = FfiSupportTier?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiSupportTier.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiSupportTier.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -19673,10 +19994,10 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_engine_info() != 60488) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_execute_script_run() != 37848) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_execute_script_run() != 44489) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_execute_sql_multi() != 14763) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_execute_sql_multi() != 1794) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_export_import_remaining_csv() != 32349) {
@@ -19727,7 +20048,7 @@ private var initializationResult: InitializationResult = {
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_recent_sql_files() != 57532) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_saved_queries() != 11822) {
+    if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_saved_queries() != 45087) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tableray_ffi_checksum_method_coreenginehandle_list_schemas() != 58645) {

@@ -55,7 +55,7 @@ private extension SchemaCompareDetailBottomView {
             }
             Spacer()
             if viewModel.bottomTab == .migrationSql {
-                if viewModel.diff?.desiredEndpoint.dialect == .postgres17 {
+                if viewModel.diff?.desiredEndpoint.engineKind == .postgres {
                     Toggle(
                         isOn: Binding(
                             get: { viewModel.pgIndexConcurrently },
@@ -123,7 +123,7 @@ private extension SchemaCompareDetailBottomView {
                 Divider()
                 ReadOnlySqlCodeView(
                     text: plan.renderedSql,
-                    dialect: plan.dialect,
+                    dialect: plan.engineKind,
                     fontSize: preferences.sqlDefaultFontSize,
                     wordWrap: wordWrap
                 )
@@ -136,7 +136,7 @@ private extension SchemaCompareDetailBottomView {
 
     private var prechecksTab: some View {
         let items = viewModel.plan?.prechecks ?? []
-        let dialect = viewModel.plan?.dialect ?? viewModel.desiredProfile?.dialect ?? .mysql84
+        let dialect = viewModel.plan?.engineKind ?? viewModel.desiredProfile?.engineKind ?? .mysql
         return Group {
             if items.isEmpty {
                 emptyTabHint("当前已勾选的迁移步骤无额外高风险前置预检查询。")
@@ -153,7 +153,7 @@ private extension SchemaCompareDetailBottomView {
         }
     }
 
-    private func precheckCard(_ item: AppPrecheckItem, dialect: AppDialect) -> some View {
+    private func precheckCard(_ item: AppPrecheckItem, dialect: AppEngineKind) -> some View {
         let sevMeta: (label: String, color: Color) = switch item.severity {
         case .info: ("常规核验", SemanticTokens.interactiveAccent)
         case .warning: ("注意核验", SemanticTokens.warningAccent)
@@ -202,7 +202,7 @@ private extension SchemaCompareDetailBottomView {
         )
     }
 
-    private func highlightedPrecheckSql(_ sql: String, dialect: AppDialect) -> AttributedString {
+    private func highlightedPrecheckSql(_ sql: String, dialect: AppEngineKind) -> AttributedString {
         let nsAttr = NSMutableAttributedString(
             string: sql,
             attributes: [.foregroundColor: SemanticTokens.sqlPlainNSColor]

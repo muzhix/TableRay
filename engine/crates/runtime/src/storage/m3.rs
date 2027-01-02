@@ -834,6 +834,7 @@ mod tests {
                 delete_count: 0,
                 changed_cell_count: 1,
                 preview_sql: Vec::new(),
+                readable_preview_sql: Vec::new(),
                 requires_protected_confirmation: false,
                 protected_target_label: "sales".to_owned(),
                 unacknowledged_db_verifications: Vec::new(),

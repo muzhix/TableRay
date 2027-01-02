@@ -21,7 +21,7 @@ private struct HostedSqlEditor {
         let container = SqlEditorContainerNSView(frame: NSRect(x: 0, y: 0, width: 720, height: 420))
         window.contentView = container
         let textView = container.textView
-        textView.completionDialect = .mysql84
+        textView.completionDialect = .mysql
         textView.completionMetadataProvider = { Self.sampleMetadata }
         window.makeFirstResponder(textView)
         return HostedSqlEditor(window: window, container: container, textView: textView)
@@ -44,7 +44,7 @@ private struct HostedSqlEditor {
         let coordinator = SqlEditorViewRepresentable.Coordinator(
             parent: SqlEditorViewRepresentable(
                 text: .constant(""),
-                dialect: .mysql84,
+                dialect: .mysql,
                 onSelectionChange: { _ in },
                 onRunShortcut: {},
                 onCancelShortcut: {},
@@ -69,7 +69,7 @@ private struct HostedSqlEditor {
             SqlEditorViewRepresentable(
                 text: .constant(text),
                 tabId: tabId,
-                dialect: .mysql84,
+                dialect: .mysql,
                 completionMetadataProvider: { Self.sampleMetadata },
                 onSelectionChange: { _ in },
                 onRunShortcut: {},

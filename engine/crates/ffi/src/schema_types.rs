@@ -8,7 +8,7 @@ use tableray_domain::{
 };
 
 use crate::m3_types::{FfiExecutionReceiptRecord, FfiTaskJobRecord};
-use crate::{FfiDialect, FfiObjectIdentity};
+use crate::{FfiEngineKind, FfiObjectIdentity};
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum FfiDialectTableMeta {
@@ -149,8 +149,8 @@ pub struct FfiUncoveredSchemaItem {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiTableSchemaSnapshot {
     pub identity: FfiObjectIdentity,
-    pub dialect: FfiDialect,
-    pub dialect_version: String,
+    pub engine_kind: FfiEngineKind,
+    pub server_version: String,
     pub snapshot_revision: u64,
     pub schema_digest: String,
     pub captured_at: String,
@@ -238,7 +238,7 @@ pub struct FfiDraftAlterTable {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiTableSchemaDraft {
     pub target: FfiObjectIdentity,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
     pub alter_table: Option<FfiDraftAlterTable>,
@@ -292,7 +292,7 @@ pub struct FfiSingleTableDdlPlan {
     pub plan_id: String,
     pub target: FfiObjectIdentity,
     pub post_apply_target: FfiObjectIdentity,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
     pub eligibility: FfiDdlExecutionEligibility,
@@ -568,8 +568,8 @@ impl From<TableSchemaSnapshot> for FfiTableSchemaSnapshot {
     fn from(v: TableSchemaSnapshot) -> Self {
         Self {
             identity: v.identity.into(),
-            dialect: v.dialect.into(),
-            dialect_version: v.dialect_version,
+            engine_kind: v.engine_kind.into(),
+            server_version: v.server_version,
             snapshot_revision: v.snapshot_revision,
             schema_digest: v.schema_digest,
             captured_at: v.captured_at,
@@ -678,7 +678,7 @@ impl From<FfiTableSchemaDraft> for TableSchemaDraft {
     fn from(v: FfiTableSchemaDraft) -> Self {
         Self {
             target: v.target.into(),
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             base_snapshot_revision: v.base_snapshot_revision,
             base_schema_digest: v.base_schema_digest,
             alter_table: v.alter_table.map(Into::into),
@@ -747,7 +747,7 @@ impl From<SingleTableDdlPlan> for FfiSingleTableDdlPlan {
             plan_id: v.plan_id,
             target: v.target.into(),
             post_apply_target: v.post_apply_target.into(),
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             base_snapshot_revision: v.base_snapshot_revision,
             base_schema_digest: v.base_schema_digest,
             eligibility: v.eligibility.into(),

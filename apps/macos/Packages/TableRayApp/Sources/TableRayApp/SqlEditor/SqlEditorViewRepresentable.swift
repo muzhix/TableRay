@@ -18,7 +18,7 @@ public struct SqlJumpTarget: Sendable, Equatable {
 public struct SqlEditorViewRepresentable: NSViewRepresentable {
     @Binding public var text: String
     public let tabId: String?
-    public let dialect: AppDialect
+    public let dialect: AppEngineKind
     public let fontSize: CGFloat
     public let jumpTarget: SqlJumpTarget?
     public let completionMetadataProvider: (() -> SqlCompletionMetadata)?
@@ -31,7 +31,7 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
     public init(
         text: Binding<String>,
         tabId: String? = nil,
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         fontSize: CGFloat = 13,
         jumpTarget: SqlJumpTarget? = nil,
         completionMetadataProvider: (() -> SqlCompletionMetadata)? = nil,
@@ -145,7 +145,7 @@ public struct SqlEditorViewRepresentable: NSViewRepresentable {
         weak var containerView: SqlEditorContainerNSView?
         weak var textView: SqlTextKit2TextView?
         var lastTabId: String?
-        var lastDialect: AppDialect
+        var lastDialect: AppEngineKind
         var lastFontSize: CGFloat
         var lastJumpToken: UInt64 = 0
 

@@ -29,7 +29,7 @@ struct M2ConnectionAndWorkspaceTests {
                 groupName: "QA",
                 environmentTag: .test,
                 safetyProfile: .protected,
-                dialect: .postgres17,
+                engineKind: .postgres,
                 host: "127.0.0.1",
                 port: 15432,
                 username: "tableray_ro",
@@ -49,7 +49,7 @@ struct M2ConnectionAndWorkspaceTests {
                 groupName: "QA-2",
                 environmentTag: .staging,
                 safetyProfile: .protected,
-                dialect: .postgres17,
+                engineKind: .postgres,
                 host: "127.0.0.1",
                 port: 15432,
                 username: "tableray_ro",
@@ -163,8 +163,8 @@ struct M2ConnectionAndWorkspaceTests {
         #expect(ConnectionFormHelper.sanitizePortInput("70000").port == nil)
         #expect(ConnectionFormHelper.sanitizePortInput("").port == nil)
 
-        let endpoint = ConnectionFormHelper.formatEndpoint(dialect: .mysql84, host: "127.0.0.1", port: 3306)
-        #expect(endpoint == "MySQL 8.4 · 127.0.0.1:3306")
+        let endpoint = ConnectionFormHelper.formatEndpoint(dialect: .mysql, host: "127.0.0.1", port: 3306)
+        #expect(endpoint == "MySQL · 127.0.0.1:3306")
         #expect(!endpoint.contains(","))
     }
 
@@ -180,7 +180,7 @@ struct M2ConnectionAndWorkspaceTests {
                 name: "Staging MySQL",
                 environmentTag: .staging,
                 safetyProfile: .protected,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 host: "127.0.0.1",
                 port: 3306,
                 username: "ro",
@@ -331,7 +331,7 @@ struct WorkspaceRedesignTests {
                 groupName: "默认分组",
                 environmentTag: .dev,
                 safetyProfile: .standard,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 host: "127.0.0.1",
                 port: 1,
                 username: "root",

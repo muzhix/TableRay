@@ -6,14 +6,14 @@ import SwiftUI
 /// native FindBar (`⌘F`), and optional word wrap.
 public struct ReadOnlySqlCodeView: NSViewRepresentable {
     public let text: String
-    public let dialect: AppDialect
+    public let dialect: AppEngineKind
     public let fontSize: CGFloat
     public let wordWrap: Bool
     public let onEscape: (() -> Void)?
 
     public init(
         text: String,
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         fontSize: CGFloat = 13,
         wordWrap: Bool = false,
         onEscape: (() -> Void)? = nil
@@ -111,7 +111,7 @@ public struct ReadOnlySqlCodeView: NSViewRepresentable {
         var parent: ReadOnlySqlCodeView
         weak var containerView: SqlEditorContainerNSView?
         weak var textView: SqlTextKit2TextView?
-        var lastDialect: AppDialect
+        var lastDialect: AppEngineKind
         var lastFontSize: CGFloat
         var lastWordWrap: Bool
 

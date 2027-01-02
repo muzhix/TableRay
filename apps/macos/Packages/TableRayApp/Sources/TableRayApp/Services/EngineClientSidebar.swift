@@ -49,14 +49,14 @@ public extension EngineClient {
 
     func listSavedQueries(
         connectionId: String,
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         searchText: String? = nil,
         databaseFilter: String? = nil
     ) throws -> [AppSavedQueryEntry] {
         do {
             return try handle.listSavedQueries(
                 connectionId: connectionId,
-                dialect: EngineBridgeMapper.toFfiDialect(dialect),
+                engineKind: EngineBridgeMapper.toFfiEngineKind(engineKind),
                 searchText: searchText,
                 databaseFilter: databaseFilter
             ).map(Self.mapSavedQueryEntry)
@@ -71,7 +71,7 @@ public extension EngineClient {
             let ffiDraft = FfiSavedQueryDraft(
                 savedQueryId: draft.savedQueryId,
                 connectionId: draft.connectionId,
-                dialect: draft.dialect.map(EngineBridgeMapper.toFfiDialect),
+                engineKind: draft.engineKind.map(EngineBridgeMapper.toFfiEngineKind),
                 title: draft.title,
                 databaseName: draft.databaseName,
                 schemaName: draft.schemaName,
@@ -178,7 +178,7 @@ public extension EngineClient {
         AppSavedQueryEntry(
             savedQueryId: item.savedQueryId,
             connectionId: item.connectionId,
-            dialect: item.dialect.map(EngineBridgeMapper.fromFfiDialect),
+            engineKind: item.engineKind.map(EngineBridgeMapper.fromFfiEngineKind),
             title: item.title,
             databaseName: item.databaseName,
             schemaName: item.schemaName,

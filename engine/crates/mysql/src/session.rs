@@ -7,13 +7,14 @@ use mysql_async::{Conn, OptsBuilder, Params, Row, SslOpts, Value};
 use tableray_domain::{
     BatchFlow, BatchLimits, BatchSink, BoxFuture, BrowsePageResult, BrowseSpec,
     CancelDispatchOutcome, CapabilityMatrix, ColumnMeta, ConnectionId, DatabaseDriver,
-    DatabaseEntry, Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
-    EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect, MultiResultExecutionReport,
-    NamedTypedValue, ObjectIdentity, ObjectSummary, RowIdentity, SafetyProfile,
-    SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
-    SqlStatementSpan, SshPolicy, SshTunnelSpec, StreamFinishSummary, TableEditCapability,
-    TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedRow,
-    TypedValue, validate_sql_identifier,
+    DatabaseEntry, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
+    EngineFeatureFlags, EngineKind, EphemeralCredential, ErrorCategory, ExecutionPhase,
+    KnownEffect, MultiResultExecutionReport, NamedTypedValue, ObjectIdentity, ObjectSummary,
+    RowIdentity, SafetyProfile, SchemaNamespaceEntry, ServerFlavor, ServerVersion,
+    SessionConnectRequest, SessionGeneration, SessionPurpose, SqlStatementSpan, SshPolicy,
+    SshTunnelSpec, StreamFinishSummary, SupportTier, TableEditCapability, TableKeyInfo,
+    TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch, TypedRow, TypedValue,
+    parse_server_version, probe_support_tier_and_features, validate_sql_identifier,
 };
 use tableray_transport::{
     TlsClientPlan, TunnelLease, build_tls_client_plan, shared_ssh_tunnel_provider,
@@ -159,11 +160,16 @@ impl DriverCancelHandle for MySqlCancelHandle {
     }
 }
 
-/// Isolated physical MySQL 8.4 session bound to a `SessionGeneration` and server `CONNECTION_ID()`.
+/// Isolated physical MySQL session bound to a `SessionGeneration`, `ServerVersion`, and `CONNECTION_ID()`.
 pub struct MySqlSession {
     pub(crate) conn: Conn,
     connection_id: u64,
     server_uuid: String,
+    raw_server_version: String,
+    parsed_version: Option<ServerVersion>,
+    support_tier: SupportTier,
+    features: EngineFeatureFlags,
+    capability_matrix: CapabilityMatrix,
     account_context: String,
     current_database: Option<String>,
     session_gen: SessionGeneration,
@@ -305,13 +311,16 @@ impl MySqlSession {
             })?
             .map_err(|err| map_mysql_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
 
-        let account_context = format!("{}@{}:{}", params.user, params.host, params.port);
         let initial_db = params.database.clone();
 
-        let (connection_id, session_tz, server_uuid): (u64, String, String) = conn
-            .query_first(
-                "SELECT CONNECTION_ID(), @@SESSION.time_zone, COALESCE(@@GLOBAL.server_uuid, '')",
-            )
+        // 1. Universal handshake probe across MySQL 5.7/8.0/8.4/9.x, MariaDB, and TiDB.
+        let (raw_server_version, connection_id, current_user, session_tz): (
+            String,
+            u64,
+            String,
+            String,
+        ) = conn
+            .query_first("SELECT VERSION(), CONNECTION_ID(), CURRENT_USER(), @@SESSION.time_zone")
             .await
             .map_err(|err| map_mysql_error(&err, ExecutionPhase::Connect, KnownEffect::None))?
             .ok_or_else(|| {
@@ -320,19 +329,36 @@ impl MySqlSession {
                     ExecutionPhase::Connect,
                     KnownEffect::None,
                     false,
-                    "Failed to query MySQL CONNECTION_ID(), session time_zone, and server_uuid.",
+                    "Failed to query MySQL VERSION(), CONNECTION_ID(), CURRENT_USER(), and time_zone.",
                     "Retry establishing the connection.",
                 )
             })?;
 
+        let account_context = if current_user.trim().is_empty() {
+            format!("{}@{}:{}", params.user, params.host, params.port)
+        } else {
+            current_user
+        };
+        let parsed_version = parse_server_version(EngineKind::MySql, &raw_server_version);
+        let (support_tier, features, _) =
+            probe_support_tier_and_features(EngineKind::MySql, parsed_version.as_ref());
+
+        // 2. Instance identity probe (never queries @@GLOBAL.server_uuid on MariaDB/variants).
+        let server_uuid = probe_instance_identity(&mut conn, parsed_version.as_ref()).await;
+
+        // 3. Version-routed ReadOnlyGuard enforcement (`tx_read_only` < 5.7.20 vs `transaction_read_only`).
+        let ro_var = read_only_var_name(parsed_version.as_ref());
+        let mut server_read_only_enforced = false;
         if params.safety_profile == SafetyProfile::ReadOnlyGuard
             && purpose != SessionPurpose::Control
         {
-            conn.query_drop("SET SESSION transaction_read_only = ON")
+            let set_sql = format!("SET SESSION {ro_var} = ON");
+            conn.query_drop(set_sql)
                 .await
                 .map_err(|err| map_mysql_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
+            let verify_sql = format!("SELECT @@SESSION.{ro_var}");
             let ro_flag: Option<u8> = conn
-                .query_first("SELECT @@SESSION.transaction_read_only")
+                .query_first(verify_sql)
                 .await
                 .map_err(|err| map_mysql_error(&err, ExecutionPhase::Connect, KnownEffect::None))?;
             if ro_flag != Some(1) {
@@ -341,11 +367,28 @@ impl MySqlSession {
                     ExecutionPhase::Connect,
                     KnownEffect::None,
                     false,
-                    "ReadOnlyGuard verification failed: MySQL session did not activate transaction_read_only=ON.",
+                    format!(
+                        "ReadOnlyGuard verification failed: MySQL session did not activate {ro_var}=ON."
+                    ),
                     "Aborting connection to avoid unprotected writes.",
                 ));
             }
+            server_read_only_enforced = true;
+        } else if purpose != SessionPurpose::Control {
+            let check_sql = format!("SELECT COALESCE(@@SESSION.{ro_var}, 0)");
+            let ro_flag: Option<u8> = conn.query_first(check_sql).await.ok().flatten();
+            server_read_only_enforced = ro_flag == Some(1);
         }
+
+        let capability_matrix = CapabilityMatrix::derive_from_probe(
+            EngineKind::MySql,
+            raw_server_version.clone(),
+            parsed_version.clone(),
+            account_context.clone(),
+            params.safety_profile,
+            server_read_only_enforced,
+            Vec::new(),
+        );
 
         let cancel_handle = Arc::new(MySqlCancelHandle {
             connection_id: control_connection_id,
@@ -366,13 +409,19 @@ impl MySqlSession {
             phase = "connect",
             session_gen = session_gen.0,
             mysql_pid = connection_id,
-            "MySQL 8.4 session established"
+            support_tier = ?support_tier,
+            "MySQL session established"
         );
 
         Ok(Self {
             conn,
             connection_id,
             server_uuid,
+            raw_server_version,
+            parsed_version,
+            support_tier,
+            features,
+            capability_matrix,
             account_context,
             current_database: initial_db,
             session_gen,
@@ -495,8 +544,8 @@ impl MySqlSession {
 }
 
 impl DriverSession for MySqlSession {
-    fn dialect(&self) -> Dialect {
-        Dialect::MySql84
+    fn engine_kind(&self) -> EngineKind {
+        EngineKind::MySql
     }
 
     fn session_gen(&self) -> SessionGeneration {
@@ -531,11 +580,23 @@ impl DriverSession for MySqlSession {
         Arc::clone(&self.cancel_handle) as Arc<dyn DriverCancelHandle>
     }
 
+    fn cached_capability_matrix(&self) -> Option<CapabilityMatrix> {
+        Some(self.capability_matrix.clone())
+    }
+
     fn inspect_capabilities<'a>(
         &'a mut self,
     ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>> {
         Box::pin(async move {
-            crate::metadata::inspect_capabilities(&mut self.conn, self.safety_profile).await
+            let matrix = crate::metadata::inspect_capabilities(
+                &mut self.conn,
+                self.safety_profile,
+                &self.raw_server_version,
+                self.parsed_version.as_ref(),
+            )
+            .await?;
+            self.capability_matrix = matrix.clone();
+            Ok(matrix)
         })
     }
 
@@ -585,6 +646,8 @@ impl DriverSession for MySqlSession {
                 &mut self.conn,
                 target,
                 self.safety_profile,
+                self.parsed_version.as_ref(),
+                self.support_tier,
             )
             .await
         })
@@ -602,7 +665,13 @@ impl DriverSession for MySqlSession {
         target: &'a ObjectIdentity,
     ) -> BoxFuture<'a, Result<TableSchemaSnapshot, EngineError>> {
         Box::pin(async move {
-            crate::schema::capture_table_schema_snapshot(&mut self.conn, target).await
+            crate::schema::capture_table_schema_snapshot(
+                &mut self.conn,
+                target,
+                &self.raw_server_version,
+                &self.features,
+            )
+            .await
         })
     }
 
@@ -618,6 +687,8 @@ impl DriverSession for MySqlSession {
                 endpoint,
                 display,
                 scope,
+                &self.raw_server_version,
+                &self.features,
             )
             .await
         })
@@ -1070,6 +1141,40 @@ impl DriverSession for MySqlSession {
     }
 }
 
+/// Returns the MySQL session read-only variable name safe for the detected version (`ME1-04`).
+/// MySQL < 5.7.20 only exposes `tx_read_only`; 5.7.20+ / 8.0 / 8.4 / 9.x / MariaDB expose `transaction_read_only`.
+#[must_use]
+pub(crate) fn read_only_var_name(version: Option<&ServerVersion>) -> &'static str {
+    if let Some(v) = version
+        && v.flavor == ServerFlavor::MySqlOfficial
+        && (v.major, v.minor, v.patch) < (5, 7, 20)
+    {
+        return "tx_read_only";
+    }
+    "transaction_read_only"
+}
+
+/// Probes a stable server instance identity for `KILL QUERY` verification without crashing on MariaDB.
+async fn probe_instance_identity(conn: &mut Conn, version: Option<&ServerVersion>) -> String {
+    let try_server_uuid =
+        version.is_some_and(|v| v.flavor == ServerFlavor::MySqlOfficial && v.major >= 5);
+    if try_server_uuid
+        && let Ok(Some(uuid)) = conn
+            .query_first::<String, _>("SELECT COALESCE(@@GLOBAL.server_uuid, '')")
+            .await
+        && !uuid.trim().is_empty()
+    {
+        return uuid;
+    }
+    if let Ok(Some(sid)) = conn
+        .query_first::<String, _>("SELECT CONCAT('sid:', @@GLOBAL.server_id)")
+        .await
+    {
+        return sid;
+    }
+    String::new()
+}
+
 pub(crate) fn quote_mysql_ident(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
 }
@@ -1104,13 +1209,27 @@ pub(crate) fn map_mysql_error(
 ) -> EngineError {
     match err {
         mysql_async::Error::Server(srv) => {
-            let category = match srv.code {
-                1045 | 1698 | 2061 => ErrorCategory::Auth,
-                1044 | 1142 | 1143 | 1227 | 1792 => ErrorCategory::Permission,
-                1064 => ErrorCategory::Syntax,
-                1062 | 1451 | 1452 => ErrorCategory::Constraint,
-                1317 | 1969 => ErrorCategory::Cancelled,
-                _ => ErrorCategory::Protocol,
+            let msg_lower = srv.message.to_ascii_lowercase();
+            let is_auth_plugin_mismatch = matches!(srv.code, 1251 | 2059)
+                || msg_lower.contains("caching_sha2_password")
+                || msg_lower.contains("mysql_native_password")
+                || msg_lower.contains("authentication plugin");
+            let category = if is_auth_plugin_mismatch {
+                ErrorCategory::Auth
+            } else {
+                match srv.code {
+                    1045 | 1698 | 2061 => ErrorCategory::Auth,
+                    1044 | 1142 | 1143 | 1227 | 1792 => ErrorCategory::Permission,
+                    1064 => ErrorCategory::Syntax,
+                    1062 | 1451 | 1452 => ErrorCategory::Constraint,
+                    1317 | 1969 => ErrorCategory::Cancelled,
+                    _ => ErrorCategory::Protocol,
+                }
+            };
+            let next_action = if is_auth_plugin_mismatch {
+                "检测到 MySQL 认证插件不匹配（如 caching_sha2_password / mysql_native_password）；请确认服务端认证插件配置，或在开启 TLS 后重试（TableRay 绝不静默降级 TLS）。"
+            } else {
+                "Inspect the MySQL error code and verify permissions or statement syntax."
             };
             EngineError::new(
                 category,
@@ -1118,7 +1237,7 @@ pub(crate) fn map_mysql_error(
                 known_effect,
                 false,
                 format!("MySQL error {} ({}): {}", srv.code, srv.state, srv.message),
-                "Inspect the MySQL error code and verify permissions or statement syntax.",
+                next_action,
             )
             .with_server_meta(
                 Some(u32::from(srv.code)),
@@ -1126,14 +1245,39 @@ pub(crate) fn map_mysql_error(
                 err.to_string(),
             )
         }
-        mysql_async::Error::Io(_) | mysql_async::Error::Other(_) => EngineError::new(
-            ErrorCategory::Network,
-            phase,
-            known_effect,
-            false,
-            format!("MySQL transport/TLS error: {err}"),
-            "Verify host reachability, TLS policy, and server certificates.",
-        ),
+        mysql_async::Error::Io(_) | mysql_async::Error::Other(_) => {
+            let err_lower = err.to_string().to_ascii_lowercase();
+            let is_auth_plugin = err_lower.contains("caching_sha2_password")
+                || err_lower.contains("mysql_native_password")
+                || err_lower.contains("authentication plugin");
+            if is_auth_plugin {
+                return EngineError::new(
+                    ErrorCategory::Auth,
+                    phase,
+                    known_effect,
+                    false,
+                    format!("MySQL 认证插件握手失败: {err}"),
+                    "请检查账号使用的认证插件（MySQL 5.7/8.0/8.4 间默认插件存在差异），或启用 TLS 传输加密后重试。",
+                );
+            }
+            let is_tls_version = err_lower.contains("protocolversion")
+                || err_lower.contains("tls")
+                || err_lower.contains("ssl")
+                || err_lower.contains("handshakefailure");
+            let next_action = if is_tls_version {
+                "TLS 握手失败：请核对服务端最低 TLS 协议版本（MySQL 5.7 旧实例可能仅支持 TLS 1.2 以下或自签名证书）、自定义 CA 与 TLS 档位（TableRay 绝不静默降级 TLS）。"
+            } else {
+                "Verify host reachability, TLS policy, and server certificates."
+            };
+            EngineError::new(
+                ErrorCategory::Network,
+                phase,
+                known_effect,
+                false,
+                format!("MySQL transport/TLS error: {err}"),
+                next_action,
+            )
+        }
         _ => EngineError::new(
             ErrorCategory::Protocol,
             phase,

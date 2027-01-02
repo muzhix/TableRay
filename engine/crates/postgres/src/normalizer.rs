@@ -1,13 +1,13 @@
 use tableray_domain::{
-    ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointIdentity, Dialect, DialectColumnMeta,
+    ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointIdentity, DialectColumnMeta,
     DialectIndexMeta, DialectNormalizer, DialectSqlEmitter, DialectTableMeta, EmittedMigrationSql,
-    EngineError, ErrorCategory, ExecutionPhase, IndexKind, IndexSchemaSpec, IndexSortDirection,
-    KnownEffect, MigrationStepPhase, NormalizedColumnMeta, NormalizedColumnSpec,
-    NormalizedDefaultKind, NormalizedIndexKeyPart, NormalizedIndexMeta, NormalizedIndexSpec,
-    NormalizedTableMeta, NormalizedTableSpec, NormalizedTypeFamily, PrecheckItem, PrecheckSeverity,
-    SchemaDiffAction, SchemaDiffItem, TableSchemaSnapshot, UncoveredSchemaItem,
-    format_column_default_clause, quote_pg_ident, quote_sql_string, validate_dialect_token,
-    validate_sql_identifier,
+    EngineError, EngineKind, ErrorCategory, ExecutionPhase, IndexKind, IndexSchemaSpec,
+    IndexSortDirection, KnownEffect, MigrationStepPhase, NormalizedColumnMeta,
+    NormalizedColumnSpec, NormalizedDefaultKind, NormalizedIndexKeyPart, NormalizedIndexMeta,
+    NormalizedIndexSpec, NormalizedTableMeta, NormalizedTableSpec, NormalizedTypeFamily,
+    PrecheckItem, PrecheckSeverity, SchemaDiffAction, SchemaDiffItem, TableSchemaSnapshot,
+    UncoveredSchemaItem, format_column_default_clause, quote_pg_ident, quote_sql_string,
+    validate_dialect_token, validate_sql_identifier,
 };
 
 /// PostgreSQL 17 strongly-typed dialect normalizer (`plan-m5.md §3.2.2`).
@@ -19,8 +19,8 @@ pub struct PostgresNormalizer;
 pub struct PostgresMigrationEmitter;
 
 impl DialectNormalizer for PostgresNormalizer {
-    fn dialect(&self) -> Dialect {
-        Dialect::Postgres17
+    fn engine_kind(&self) -> EngineKind {
+        EngineKind::Postgres
     }
 
     fn normalize_table(&self, snapshot: &TableSchemaSnapshot) -> NormalizedTableSpec {
@@ -281,8 +281,8 @@ impl DialectNormalizer for PostgresNormalizer {
 }
 
 impl DialectSqlEmitter for PostgresMigrationEmitter {
-    fn dialect(&self) -> Dialect {
-        Dialect::Postgres17
+    fn engine_kind(&self) -> EngineKind {
+        EngineKind::Postgres
     }
 
     fn emit_step_sql(
@@ -896,7 +896,7 @@ fn format_pg_column_def(col: &ColumnSchemaSpec) -> Result<String, EngineError> {
         }
     } else {
         sql.push_str(&format_column_default_clause(
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             data_type,
             &col.default_value,
         ));
@@ -1023,7 +1023,7 @@ fn emit_pg_alter_column_steps(
                 format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} DROP DEFAULT")
             }
             def => {
-                let formatted = format_column_default_clause(Dialect::Postgres17, data_type, def);
+                let formatted = format_column_default_clause(EngineKind::Postgres, data_type, def);
                 let val_expr = formatted.trim_start().trim_start_matches("DEFAULT ");
                 format!("ALTER TABLE {tbl} ALTER COLUMN {col_q} SET DEFAULT {val_expr}")
             }
@@ -1471,8 +1471,8 @@ mod tests {
 
         let snap_a = TableSchemaSnapshot {
             identity: id.clone(),
-            dialect: Dialect::Postgres17,
-            dialect_version: "17.2".to_owned(),
+            engine_kind: EngineKind::Postgres,
+            server_version: "17.2".to_owned(),
             snapshot_revision: 1,
             schema_digest: "a".to_owned(),
             captured_at: "2027-01-01T00:00:00Z".to_owned(),

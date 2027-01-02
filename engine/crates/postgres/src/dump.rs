@@ -1,20 +1,28 @@
 use std::fmt::Write as _;
 
 use tableray_domain::{
-    ColumnDefaultKind, ColumnMeta, Dialect, DialectColumnMeta, DialectIndexMeta,
-    DialectSqlDumpEmitter, DialectTableMeta, EngineError, ErrorCategory, ExecutionPhase, IndexKind,
+    ColumnDefaultKind, ColumnMeta, DialectColumnMeta, DialectIndexMeta, DialectSqlDumpEmitter,
+    DialectTableMeta, EngineError, EngineKind, ErrorCategory, ExecutionPhase, IndexKind,
     IndexSortDirection, KnownEffect, ObjectIdentity, SqlDumpHeaderContext, SqlExportOptions,
     SqlInsertStyle, TableSchemaSnapshot, TypedValue, UncoveredSchemaItem, quote_pg_ident,
     quote_sql_string, validate_sql_identifier,
 };
 
-/// PostgreSQL 17 SQL script export & Copy-As emitter (`ADR-0013`).
+/// PostgreSQL SQL script export & Copy-As emitter (`ADR-0013`, `ADR-0014`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PostgresSqlDumpEmitter;
 
 impl DialectSqlDumpEmitter for PostgresSqlDumpEmitter {
-    fn dialect(&self) -> Dialect {
-        Dialect::Postgres17
+    fn engine_kind(&self) -> EngineKind {
+        EngineKind::Postgres
+    }
+
+    fn wraps_table_data_in_tx(&self) -> bool {
+        false
+    }
+
+    fn default_disable_foreign_key_checks(&self) -> bool {
+        false
     }
 
     fn emit_file_header(&self, ctx: &SqlDumpHeaderContext, opts: &SqlExportOptions) -> String {
@@ -673,7 +681,7 @@ mod tests {
                 max_bytes_per_stmt: 65536,
             },
             ..SqlExportOptions::quick_dump(
-                Dialect::Postgres17,
+                EngineKind::Postgres,
                 tableray_domain::SqlDumpContent::DataOnly,
             )
         };

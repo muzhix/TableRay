@@ -147,7 +147,7 @@ extension TablePropertiesEditSheet {
                 }
             }
             if let plan = previewPlan {
-                ReadOnlySqlCodeView(text: plan.combinedSql, dialect: snapshot.dialect, wordWrap: true)
+                ReadOnlySqlCodeView(text: plan.combinedSql, dialect: snapshot.engineKind, wordWrap: true)
                     .frame(height: 92)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(

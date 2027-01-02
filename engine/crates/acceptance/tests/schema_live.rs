@@ -2,8 +2,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tableray_domain::{
     ColumnDefaultKind, ColumnPosition, ConnectionId, CreateTableDraft, DdlApplyOutcome,
-    DdlExecutionEligibility, Dialect, DraftAddColumn, DraftAddIndex, DraftAlterColumn,
-    DraftAlterTable, DraftCreateColumn, DraftIndexKeyPart, EnvironmentTag, EphemeralCredential,
+    DdlExecutionEligibility, DraftAddColumn, DraftAddIndex, DraftAlterColumn, DraftAlterTable,
+    DraftCreateColumn, DraftIndexKeyPart, EngineKind, EnvironmentTag, EphemeralCredential,
     ErrorCategory, ExecScope, IndexKind, IndexSortDirection, ObjectIdentity, ObjectType,
     ProfileDraft, SafetyProfile, SessionPurpose, SshPolicy, TableSchemaDraft, TlsPolicy,
     WriteApproval,
@@ -37,7 +37,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
             group_name: "test".to_owned(),
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
-            dialect: Dialect::MySql84,
+            engine_kind: EngineKind::MySql,
             host: "127.0.0.1".to_owned(),
             port: 13306,
             username: "tableray_rw".to_owned(),
@@ -74,7 +74,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     engine
         .execute_sql_multi(
             mysql_sess.session_id,
-            Dialect::MySql84,
+            EngineKind::MySql,
             &create_mysql,
             ExecScope::AllStatements,
             None,
@@ -111,7 +111,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
 
     let mysql_draft = TableSchemaDraft {
         target: mysql_target.clone(),
-        dialect: Dialect::MySql84,
+        engine_kind: EngineKind::MySql,
         base_snapshot_revision: snap.snapshot_revision,
         base_schema_digest: snap.schema_digest.clone(),
         alter_table: Some(DraftAlterTable {
@@ -195,7 +195,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     // 1b. Low-risk MySQL alter default only (uses instant ALTER COLUMN SET DEFAULT '1')
     let mysql_default_draft = TableSchemaDraft {
         target: mysql_target.clone(),
-        dialect: Dialect::MySql84,
+        engine_kind: EngineKind::MySql,
         base_snapshot_revision: snap_after_add.snapshot_revision,
         base_schema_digest: snap_after_add.schema_digest.clone(),
         alter_table: None,
@@ -253,7 +253,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     let mysql_renamed_tbl = format!("{mysql_tbl}_v2");
     let mysql_high_draft = TableSchemaDraft {
         target: mysql_target.clone(),
-        dialect: Dialect::MySql84,
+        engine_kind: EngineKind::MySql,
         base_snapshot_revision: snap_after_def.snapshot_revision,
         base_schema_digest: snap_after_def.schema_digest.clone(),
         alter_table: Some(DraftAlterTable {
@@ -337,7 +337,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     let _ = engine
         .execute_sql_multi(
             mysql_sess.session_id,
-            Dialect::MySql84,
+            EngineKind::MySql,
             &format!(
                 "DROP TABLE IF EXISTS `sales_dev`.`{mysql_tbl}`, `sales_dev`.`{mysql_renamed_tbl}`"
             ),
@@ -355,7 +355,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
             group_name: "test".to_owned(),
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
-            dialect: Dialect::Postgres17,
+            engine_kind: EngineKind::Postgres,
             host: "127.0.0.1".to_owned(),
             port: 15432,
             username: "tableray_rw".to_owned(),
@@ -390,7 +390,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     engine
         .execute_sql_multi(
             pg_sess.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             &create_pg,
             ExecScope::AllStatements,
             None,
@@ -425,7 +425,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
 
     let pg_draft = TableSchemaDraft {
         target: pg_target.clone(),
-        dialect: Dialect::Postgres17,
+        engine_kind: EngineKind::Postgres,
         base_snapshot_revision: pg_snap.snapshot_revision,
         base_schema_digest: pg_snap.schema_digest.clone(),
         alter_table: Some(DraftAlterTable {
@@ -507,7 +507,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     // 2b. PG CONCURRENTLY index (non-tx execution) + string default '1'
     let pg_conc_draft = TableSchemaDraft {
         target: pg_target.clone(),
-        dialect: Dialect::Postgres17,
+        engine_kind: EngineKind::Postgres,
         base_snapshot_revision: pg_snap_after.snapshot_revision,
         base_schema_digest: pg_snap_after.schema_digest.clone(),
         alter_table: None,
@@ -582,7 +582,7 @@ async fn live_dual_engine_schema_snapshot_and_whitelist_ddl() {
     let _ = engine
         .execute_sql_multi(
             pg_sess.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             &format!("DROP TABLE IF EXISTS \"public\".\"{pg_tbl}\""),
             ExecScope::AllStatements,
             None,
@@ -611,7 +611,7 @@ async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
             group_name: "test".to_owned(),
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
-            dialect: Dialect::MySql84,
+            engine_kind: EngineKind::MySql,
             host: "127.0.0.1".to_owned(),
             port: 13306,
             username: "tableray_rw".to_owned(),
@@ -636,7 +636,7 @@ async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
     };
     let mysql_draft = CreateTableDraft {
         target: mysql_target.clone(),
-        dialect: Dialect::MySql84,
+        engine_kind: EngineKind::MySql,
         comment: Some("新建表测试".to_owned()),
         engine: Some("InnoDB".to_owned()),
         charset: Some("utf8mb4".to_owned()),
@@ -746,7 +746,7 @@ async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
     let _ = engine
         .execute_sql_multi(
             mysql_sess.session_id,
-            Dialect::MySql84,
+            EngineKind::MySql,
             &format!("DROP TABLE IF EXISTS `sales_dev`.`{mysql_tbl}`"),
             ExecScope::AllStatements,
             None,
@@ -762,7 +762,7 @@ async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
             group_name: "test".to_owned(),
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
-            dialect: Dialect::Postgres17,
+            engine_kind: EngineKind::Postgres,
             host: "127.0.0.1".to_owned(),
             port: 15432,
             username: "tableray_rw".to_owned(),
@@ -786,7 +786,7 @@ async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
             object_type: ObjectType::Table,
             object_name: pg_tbl.clone(),
         },
-        dialect: Dialect::Postgres17,
+        engine_kind: EngineKind::Postgres,
         comment: Some("PG 新建表测试".to_owned()),
         engine: None,
         charset: None,
@@ -873,7 +873,7 @@ async fn live_dual_engine_create_table_plan_apply_and_duplicate_guard() {
     let _ = engine
         .execute_sql_multi(
             pg_sess.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             &format!("DROP TABLE IF EXISTS \"public\".\"{pg_tbl}\""),
             ExecScope::AllStatements,
             None,

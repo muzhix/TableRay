@@ -2,6 +2,21 @@ import Foundation
 
 // MARK: - Export & Copy-As Specification Models (`blueprint.md §8`, `ADR-0013`)
 
+public enum AppCsvExportMode: String, Sendable, Equatable, CaseIterable {
+    case rfc4180Lossless
+    case spreadsheetSafe
+}
+
+public enum AppCsvNullSentinel: Sendable, Equatable {
+    case emptyUnquoted
+    case custom(String)
+}
+
+public enum AppJsonExportStyle: String, Sendable, Equatable, CaseIterable {
+    case jsonArray
+    case ndjson
+}
+
 public enum AppTextFileEncoding: String, CaseIterable, Identifiable, Sendable, Equatable {
     case utf8
     case utf8Bom
@@ -67,7 +82,7 @@ public enum AppSqlInsertStyle: Sendable, Equatable {
 }
 
 public struct AppSqlExportOptions: Sendable, Equatable {
-    public var dialect: AppDialect
+    public var engineKind: AppEngineKind
     public var content: AppSqlDumpContent
     public var insertStyle: AppSqlInsertStyle
     public var includeColumnNames: Bool
@@ -81,7 +96,7 @@ public struct AppSqlExportOptions: Sendable, Equatable {
     public var lineEnding: AppLineEnding
 
     public init(
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         content: AppSqlDumpContent = .structureAndData,
         insertStyle: AppSqlInsertStyle = .extended(maxRowsPerStmt: 500, maxBytesPerStmt: 1_048_576),
         includeColumnNames: Bool = true,
@@ -94,14 +109,14 @@ public struct AppSqlExportOptions: Sendable, Equatable {
         overrideTargetTableName: String? = nil,
         lineEnding: AppLineEnding = .unixLf
     ) {
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.content = content
         self.insertStyle = insertStyle
         self.includeColumnNames = includeColumnNames
         self.includeDropTable = includeDropTable
         self.dropCascade = dropCascade
         self.wrapInTransaction = wrapInTransaction
-        self.disableForeignKeyChecks = disableForeignKeyChecks ?? (dialect == .mysql84)
+        self.disableForeignKeyChecks = disableForeignKeyChecks ?? engineKind.defaultDisableForeignKeyChecks
         self.syncAutoIncrementOrSequence = syncAutoIncrementOrSequence
         self.includeIndexesAndConstraints = includeIndexesAndConstraints
         self.overrideTargetTableName = overrideTargetTableName
@@ -246,7 +261,7 @@ public enum AppCopyAsFormat: Sendable, Equatable {
 }
 
 public struct AppCopyAsRequest: Sendable, Equatable {
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let target: AppObjectIdentity?
     public let columns: [AppColumnMeta]
     public let rows: [AppTypedRow]
@@ -254,14 +269,14 @@ public struct AppCopyAsRequest: Sendable, Equatable {
     public let format: AppCopyAsFormat
 
     public init(
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         target: AppObjectIdentity?,
         columns: [AppColumnMeta],
         rows: [AppTypedRow],
         primaryKeyColumns: [String],
         format: AppCopyAsFormat
     ) {
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.target = target
         self.columns = columns
         self.rows = rows

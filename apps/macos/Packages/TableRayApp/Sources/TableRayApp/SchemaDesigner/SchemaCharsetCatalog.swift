@@ -97,7 +97,7 @@ public enum SchemaCharsetCatalog {
     }
 
     /// Returns true only for string/character column types that legally support `CHARACTER SET` / `COLLATE`.
-    public static func supportsCharsetOrCollation(dataType: String, dialect: AppDialect) -> Bool {
+    public static func supportsCharsetOrCollation(dataType: String, dialect: AppEngineKind) -> Bool {
         let normalized = dataType
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
@@ -106,10 +106,10 @@ public enum SchemaCharsetCatalog {
             .map(String.init)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch dialect {
-        case .mysql84:
+        case .mysql:
             let base = normalized.split(separator: " ").first.map(String.init) ?? ""
             return ["char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set"].contains(base)
-        case .postgres17:
+        case .postgres:
             return ["text", "varchar", "character varying", "character", "char", "bpchar", "citext"]
                 .contains(normalized)
         }

@@ -27,7 +27,7 @@ public struct ExportSubmissionRequest: Sendable, Equatable {
 public struct ExportSheetView: View {
     public let engine: EngineClient
     public let targetLabel: String
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let environmentTag: EnvironmentTag?
     public let safetyProfile: AppSafetyProfile
     public let availableColumns: [AppColumnMeta]
@@ -106,7 +106,7 @@ public struct ExportSheetView: View {
     public init(
         engine: EngineClient,
         targetLabel: String,
-        dialect: AppDialect = .mysql84,
+        engineKind: AppEngineKind = .mysql,
         environmentTag: EnvironmentTag? = nil,
         safetyProfile: AppSafetyProfile = .standard,
         availableColumns: [AppColumnMeta] = [],
@@ -123,7 +123,7 @@ public struct ExportSheetView: View {
     ) {
         self.engine = engine
         self.targetLabel = targetLabel
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.environmentTag = environmentTag
         self.safetyProfile = safetyProfile
         self.availableColumns = availableColumns
@@ -147,7 +147,7 @@ public struct ExportSheetView: View {
         }
         _scopeChoice = State(initialValue: initialScope)
         _formatKind = State(initialValue: (initialFormatIsSql || !multiTables.isEmpty) ? .sql : .csv)
-        _sqlDisableFkChecks = State(initialValue: dialect == .mysql84)
+        _sqlDisableFkChecks = State(initialValue: engineKind.defaultDisableForeignKeyChecks)
         _checkedColumnNames = State(initialValue: Set(availableColumns.map(\.name)))
         _checkedMultiTableIds = State(initialValue: Set(multiTables.map(Self.tableKey)))
     }

@@ -123,9 +123,10 @@ public struct AppMigrationPlan: Sendable, Equatable, Identifiable {
     public var id: String { planId }
     public let planId: String
     public let allowedAction: String
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let overallRisk: AppSchemaRiskLevel
     public let transactionNotice: String
+    public let compatibilityWarnings: [String]
     public let steps: [AppMigrationStep]
     public let prechecks: [AppPrecheckItem]
     public let unselectedItems: [String]
@@ -142,9 +143,10 @@ public struct AppMigrationPlan: Sendable, Equatable, Identifiable {
     public init(
         planId: String,
         allowedAction: String,
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         overallRisk: AppSchemaRiskLevel,
         transactionNotice: String,
+        compatibilityWarnings: [String] = [],
         steps: [AppMigrationStep],
         prechecks: [AppPrecheckItem],
         unselectedItems: [String],
@@ -160,9 +162,10 @@ public struct AppMigrationPlan: Sendable, Equatable, Identifiable {
     ) {
         self.planId = planId
         self.allowedAction = allowedAction
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.overallRisk = overallRisk
         self.transactionNotice = transactionNotice
+        self.compatibilityWarnings = compatibilityWarnings
         self.steps = steps
         self.prechecks = prechecks
         self.unselectedItems = unselectedItems

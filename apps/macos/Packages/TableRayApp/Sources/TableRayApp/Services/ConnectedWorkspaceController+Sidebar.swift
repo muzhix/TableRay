@@ -10,7 +10,7 @@ public extension ConnectedWorkspaceController {
         let dbFilter = savedQueriesCurrentDbOnly ? activeDatabaseName : nil
         savedQueries = (try? engine.listSavedQueries(
             connectionId: profile.connectionId,
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             searchText: savedQuerySearchText.isEmpty ? nil : savedQuerySearchText,
             databaseFilter: dbFilter
         )) ?? []
@@ -44,7 +44,7 @@ public extension ConnectedWorkspaceController {
         let draft = AppSavedQueryDraft(
             savedQueryId: entry.savedQueryId,
             connectionId: entry.connectionId,
-            dialect: entry.dialect,
+            engineKind: entry.engineKind,
             title: entry.title,
             databaseName: entry.databaseName,
             schemaName: entry.schemaName,

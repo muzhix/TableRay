@@ -4,15 +4,15 @@ use tableray_domain::{
     EnvironmentTag, ExecScope, FilterCondition, FilterOperator, MultiResultExecutionReport,
     ObjectIdentity, ObjectSummary, PaginationStability, ProfileDraft, QueryHistoryEntry,
     QueryHistoryPage, RecentSqlFileEntry, ResultSetSummary, SafetyProfile, SaveProfileResult,
-    SavedQueryDraft, SavedQueryEntry, SchemaNamespaceEntry, SemanticColorToken, ServerWarning,
-    SortSpec, TableKeyInfo, TransactionState, VerificationItem, VerificationScope,
-    VerificationSourceKind, VerificationStatus, WorkspaceLayoutRecord,
+    SavedQueryDraft, SavedQueryEntry, SchemaNamespaceEntry, SemanticColorToken, ServerVersion,
+    ServerWarning, SortSpec, SupportTier, TableKeyInfo, TransactionState, VerificationItem,
+    VerificationScope, VerificationSourceKind, VerificationStatus, WorkspaceLayoutRecord,
 };
 use tableray_runtime::SessionStatusSnapshot;
 
 use crate::m4_types::FfiSshPolicy;
 use crate::{
-    FfiColumnMeta, FfiDialect, FfiError, FfiNamedTypedValue, FfiObjectIdentity, FfiObjectType,
+    FfiColumnMeta, FfiEngineKind, FfiError, FfiNamedTypedValue, FfiObjectIdentity, FfiObjectType,
     FfiSafetyProfile, FfiSessionPurpose, FfiTlsPolicy, FfiTypedRow, FfiTypedValue,
 };
 
@@ -40,7 +40,7 @@ pub struct FfiConnectionProfile {
     pub group_name: String,
     pub environment_tag: FfiEnvironmentTag,
     pub safety_profile: FfiSafetyProfile,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -60,7 +60,7 @@ pub struct FfiProfileDraft {
     pub group_name: String,
     pub environment_tag: FfiEnvironmentTag,
     pub safety_profile: FfiSafetyProfile,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -77,6 +77,23 @@ pub struct FfiSaveProfileResult {
     pub revision_incremented: bool,
 }
 
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum FfiSupportTier {
+    Tier1Verified,
+    Tier2CompatibleDegraded,
+    Tier3ReadOnlyFallback,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FfiServerVersion {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    pub raw: String,
+    pub flavor_code: String,
+    pub flavor_label: String,
+}
+
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum FfiCapabilityLevel {
     Unavailable { reason: String },
@@ -88,8 +105,12 @@ pub enum FfiCapabilityLevel {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiCapabilityMatrix {
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub server_version: String,
+    pub parsed_version: Option<FfiServerVersion>,
+    pub server_flavor_label: String,
+    pub support_tier: FfiSupportTier,
+    pub degraded_reasons: Vec<String>,
     pub baseline_verified: bool,
     pub account_context: String,
     pub safety_profile: FfiSafetyProfile,
@@ -118,6 +139,9 @@ pub struct FfiConnectionTestResult {
     pub failure_kind: Option<FfiConnectionTestFailureKind>,
     pub server_version: Option<String>,
     pub baseline_verified: bool,
+    pub support_tier: Option<FfiSupportTier>,
+    pub server_flavor_label: Option<String>,
+    pub degraded_reasons: Vec<String>,
     pub tls_active: bool,
     pub session_tz: Option<String>,
     pub account_context: Option<String>,
@@ -266,7 +290,7 @@ pub struct FfiMultiResultExecutionReport {
 pub struct FfiSessionStatusSnapshot {
     pub session_id: u64,
     pub session_gen: u64,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub purpose: FfiSessionPurpose,
     pub transaction_state: FfiTransactionState,
     pub current_database: Option<String>,
@@ -311,7 +335,7 @@ pub struct FfiQueryHistoryPage {
 pub struct FfiSavedQueryEntry {
     pub saved_query_id: String,
     pub connection_id: Option<String>,
-    pub dialect: Option<FfiDialect>,
+    pub engine_kind: Option<FfiEngineKind>,
     pub title: String,
     pub database_name: Option<String>,
     pub schema_name: Option<String>,
@@ -327,7 +351,7 @@ pub struct FfiSavedQueryEntry {
 pub struct FfiSavedQueryDraft {
     pub saved_query_id: Option<String>,
     pub connection_id: Option<String>,
-    pub dialect: Option<FfiDialect>,
+    pub engine_kind: Option<FfiEngineKind>,
     pub title: String,
     pub database_name: Option<String>,
     pub schema_name: Option<String>,
@@ -489,7 +513,7 @@ impl From<ConnectionProfile> for FfiConnectionProfile {
             group_name: v.group_name,
             environment_tag: v.environment_tag.into(),
             safety_profile: v.safety_profile.into(),
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             host: v.host,
             port: v.port,
             username: v.username,
@@ -512,7 +536,7 @@ impl From<FfiProfileDraft> for ProfileDraft {
             group_name: v.group_name,
             environment_tag: v.environment_tag.into(),
             safety_profile: v.safety_profile.into(),
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             host: v.host,
             port: v.port,
             username: v.username,
@@ -534,6 +558,29 @@ impl From<SaveProfileResult> for FfiSaveProfileResult {
     }
 }
 
+impl From<SupportTier> for FfiSupportTier {
+    fn from(v: SupportTier) -> Self {
+        match v {
+            SupportTier::Tier1Verified => Self::Tier1Verified,
+            SupportTier::Tier2CompatibleDegraded => Self::Tier2CompatibleDegraded,
+            SupportTier::Tier3ReadOnlyFallback => Self::Tier3ReadOnlyFallback,
+        }
+    }
+}
+
+impl From<ServerVersion> for FfiServerVersion {
+    fn from(v: ServerVersion) -> Self {
+        Self {
+            major: v.major,
+            minor: v.minor,
+            patch: v.patch,
+            raw: v.raw,
+            flavor_code: v.flavor.code(),
+            flavor_label: v.flavor.display_label(),
+        }
+    }
+}
+
 impl From<CapabilityLevel> for FfiCapabilityLevel {
     fn from(v: CapabilityLevel) -> Self {
         match v {
@@ -549,8 +596,12 @@ impl From<CapabilityLevel> for FfiCapabilityLevel {
 impl From<CapabilityMatrix> for FfiCapabilityMatrix {
     fn from(v: CapabilityMatrix) -> Self {
         Self {
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             server_version: v.server_version,
+            parsed_version: v.parsed_version.map(Into::into),
+            server_flavor_label: v.server_flavor.display_label(),
+            support_tier: v.support_tier.into(),
+            degraded_reasons: v.degraded_reasons,
             baseline_verified: v.baseline_verified,
             account_context: v.account_context,
             safety_profile: v.safety_profile.into(),
@@ -585,6 +636,9 @@ impl From<ConnectionTestResult> for FfiConnectionTestResult {
             failure_kind: v.failure_kind.map(Into::into),
             server_version: v.server_version,
             baseline_verified: v.baseline_verified,
+            support_tier: v.support_tier.map(Into::into),
+            server_flavor_label: v.server_flavor.map(|f| f.display_label()),
+            degraded_reasons: v.degraded_reasons,
             tls_active: v.tls_active,
             session_tz: v.session_tz,
             account_context: v.account_context,
@@ -799,7 +853,7 @@ impl From<SessionStatusSnapshot> for FfiSessionStatusSnapshot {
         Self {
             session_id: v.session_id,
             session_gen: v.session_gen.0,
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             purpose: v.purpose.into(),
             transaction_state: v.transaction_state.into(),
             current_database: v.current_database,
@@ -856,7 +910,7 @@ impl From<SavedQueryEntry> for FfiSavedQueryEntry {
         Self {
             saved_query_id: v.saved_query_id,
             connection_id: v.connection_id.map(|c| c.0),
-            dialect: v.dialect.map(Into::into),
+            engine_kind: v.engine_kind.map(Into::into),
             title: v.title,
             database_name: v.database_name,
             schema_name: v.schema_name,
@@ -875,7 +929,7 @@ impl From<FfiSavedQueryDraft> for SavedQueryDraft {
         Self {
             saved_query_id: v.saved_query_id,
             connection_id: v.connection_id.map(ConnectionId),
-            dialect: v.dialect.map(Into::into),
+            engine_kind: v.engine_kind.map(Into::into),
             title: v.title,
             database_name: v.database_name,
             schema_name: v.schema_name,

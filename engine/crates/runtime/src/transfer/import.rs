@@ -669,6 +669,29 @@ pub async fn start_csv_import_inner(
     );
     let mut apply_sess = driver.connect(connect_req, SessionGeneration(1)).await?;
 
+    // ADR-0014 zero-roundtrip engine write hard-gating: verify handshake-cached CapabilityMatrix
+    // before starting any precheck or batch insert.
+    if let Some(caps) = apply_sess.cached_capability_matrix()
+        && !caps.import_data.is_writable()
+    {
+        let _ = apply_sess.close().await;
+        let reason = match caps.import_data {
+            tableray_domain::CapabilityLevel::Unavailable { reason } => reason,
+            _ => format!(
+                "目标服务端 {}（{:?}）不支持数据导入写入（import_data = {:?}）。",
+                caps.server_version, caps.support_tier, caps.import_data
+            ),
+        };
+        return Err(EngineError::new(
+            ErrorCategory::Permission,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            reason,
+            "请切换至受支持的可写数据库实例后重试导入。",
+        ));
+    }
+
     let table_cap = match apply_sess
         .describe_table_edit_capability(&spec.target)
         .await

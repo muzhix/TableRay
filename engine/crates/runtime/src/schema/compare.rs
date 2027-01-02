@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tableray_domain::{
-    ColumnDefaultKind, ColumnSchemaSpec, CompareSide, DatabaseSchemaSnapshot, Dialect,
-    DialectNormalizer, DiffCategory, DiffObjectKind, DiffSignificance, EngineError, ErrorCategory,
+    ColumnDefaultKind, ColumnSchemaSpec, CompareSide, DatabaseSchemaSnapshot, DialectNormalizer,
+    DialectSyntax, DiffCategory, DiffObjectKind, DiffSignificance, EngineError, ErrorCategory,
     ExecutionPhase, IndexKind, IndexSchemaSpec, KnownEffect, NormalizedColumnMeta,
     NormalizedColumnSpec, NormalizedDefaultKind, NormalizedIndexMeta, NormalizedIndexSpec,
     NormalizedTableMeta, NormalizedTableSpec, RenameCandidate, SchemaCompareOptions, SchemaDiff,
@@ -11,45 +11,44 @@ use tableray_domain::{
 };
 
 /// Deterministically computes a five-category `SchemaDiff` between `desired` and `target` snapshots
-/// using the injected dialect-specific `DialectNormalizer` (`plan-m5.md §3.3.1`, `ADR-0012`).
+/// using the injected dialect-specific `DialectNormalizer` and `DialectSyntax` (`plan-m5.md §3.3.1`, `ADR-0012`, `ADR-0014`).
 pub fn diff_snapshots(
     desired: &DatabaseSchemaSnapshot,
     target: &DatabaseSchemaSnapshot,
     normalizer: &dyn DialectNormalizer,
+    syntax: &dyn DialectSyntax,
     options: &SchemaCompareOptions,
 ) -> Result<SchemaDiff, EngineError> {
-    // Hard entry gate: same dialect and same major.minor version only (MySQL 8.4.x / PG 17.x).
-    validate_compare_compatibility(&desired.endpoint, &target.endpoint)?;
+    // Hard entry gate: same engine, same flavor, same major.minor, Tier 1/2 only (`ADR-0014`).
+    let compatibility_warnings =
+        validate_compare_compatibility(&desired.endpoint, &target.endpoint)?;
 
-    if normalizer.dialect() != desired.endpoint.dialect {
+    if normalizer.engine_kind() != desired.endpoint.engine_kind {
         return Err(EngineError::new(
             ErrorCategory::Internal,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
             format!(
-                "注入的 DialectNormalizer（{:?}）与快照方言（{:?}）不匹配。",
-                normalizer.dialect(),
-                desired.endpoint.dialect
+                "注入的 DialectNormalizer（{}）与快照引擎（{}）不匹配。",
+                normalizer.engine_kind().as_slug(),
+                desired.endpoint.engine_kind.as_slug()
             ),
             "请检查引擎初始化时的方言适配器注册。",
         ));
     }
 
-    let match_by_table_name_only = matches!(
-        (&desired.scope, &target.scope, desired.endpoint.dialect),
-        (_, _, Dialect::MySql84)
-            | (
+    let match_by_table_name_only = !syntax.uses_schema_namespace()
+        || matches!(
+            (&desired.scope, &target.scope),
+            (
                 SnapshotScopeKind::SingleSchema { .. },
-                SnapshotScopeKind::SingleSchema { .. },
-                _
-            )
-            | (
+                SnapshotScopeKind::SingleSchema { .. }
+            ) | (
                 SnapshotScopeKind::SingleTable { .. },
-                SnapshotScopeKind::SingleTable { .. },
-                _
+                SnapshotScopeKind::SingleTable { .. }
             )
-    );
+        );
 
     let mut desired_tables: BTreeMap<String, &TableSchemaSnapshot> = BTreeMap::new();
     for tbl in &desired.tables {
@@ -245,6 +244,7 @@ pub fn diff_snapshots(
         rename_candidates,
         unsupported_or_uncovered: uncovered_set.into_iter().collect(),
         permission_gaps: permission_gaps_set.into_iter().collect(),
+        compatibility_warnings,
     })
 }
 
@@ -1473,14 +1473,74 @@ mod tests {
         CompareEndpointDisplay, CompareEndpointIdentity, ConnectionId, DATABASE_SCHEMA_SNAPSHOT_V1,
         DialectColumnMeta, DialectIndexMeta, DialectTableMeta, EnvironmentTag, IndexKeyPart,
         IndexSortDirection, NormalizedTypeFamily, ObjectIdentity, ObjectType, SafetyProfile,
-        UncoveredSchemaItem,
+        SqlLexerProfile, TypedValue, UncoveredSchemaItem, quote_mysql_ident,
     };
+
+    struct TestMySqlSyntax;
+    impl DialectSyntax for TestMySqlSyntax {
+        fn engine_kind(&self) -> tableray_domain::EngineKind {
+            tableray_domain::EngineKind::MySql
+        }
+        fn default_port(&self) -> u16 {
+            3306
+        }
+        fn uses_schema_namespace(&self) -> bool {
+            false
+        }
+        fn default_schema_name(&self) -> Option<&'static str> {
+            None
+        }
+        fn requires_reconnect_on_database_switch(&self) -> bool {
+            false
+        }
+        fn quote_identifier(&self, ident: &str) -> String {
+            quote_mysql_ident(ident)
+        }
+        fn qualify_object(&self, target: &ObjectIdentity) -> String {
+            format!(
+                "{}.{}",
+                quote_mysql_ident(&target.database),
+                quote_mysql_ident(&target.object_name)
+            )
+        }
+        fn bind_placeholder(&self, _one_based_index: usize) -> String {
+            "?".to_owned()
+        }
+        fn case_insensitive_like_op(&self) -> &'static str {
+            "LIKE"
+        }
+        fn supports_drop_table_cascade(&self) -> bool {
+            false
+        }
+        fn emit_empty_insert_sql(&self, qualified_table: &str) -> String {
+            format!("INSERT INTO {qualified_table} () VALUES ();")
+        }
+        fn empty_table_meta_fallback(&self) -> DialectTableMeta {
+            DialectTableMeta::MySql {
+                engine: None,
+                charset: None,
+                collation: None,
+                row_format: None,
+                auto_increment: None,
+                is_partitioned: false,
+            }
+        }
+        fn lexer_profile(&self) -> SqlLexerProfile {
+            SqlLexerProfile::mysql_default()
+        }
+        fn format_preview_literal(&self, _value: &TypedValue) -> String {
+            "NULL".to_owned()
+        }
+        fn sample_preview_create_table_sql(&self) -> &'static str {
+            "CREATE TABLE `orders` (`id` bigint);"
+        }
+    }
 
     struct TestMySqlNormalizer;
 
     impl DialectNormalizer for TestMySqlNormalizer {
-        fn dialect(&self) -> Dialect {
-            Dialect::MySql84
+        fn engine_kind(&self) -> tableray_domain::EngineKind {
+            tableray_domain::EngineKind::MySql
         }
 
         fn normalize_table(&self, snapshot: &TableSchemaSnapshot) -> NormalizedTableSpec {
@@ -1632,7 +1692,7 @@ mod tests {
         conn_id: &str,
         db: &str,
         version: &str,
-        dialect: Dialect,
+        engine_kind: tableray_domain::EngineKind,
         tables: Vec<TableSchemaSnapshot>,
     ) -> DatabaseSchemaSnapshot {
         DatabaseSchemaSnapshot {
@@ -1642,8 +1702,8 @@ mod tests {
                 connection_id: ConnectionId(conn_id.to_owned()),
                 config_revision: 1,
                 account_context: "dev".to_owned(),
-                dialect,
-                dialect_version: version.to_owned(),
+                engine_kind,
+                server_version: version.to_owned(),
                 database: db.to_owned(),
                 schema: None,
             },
@@ -1680,8 +1740,8 @@ mod tests {
                 object_type: ObjectType::Table,
                 object_name: name.to_owned(),
             },
-            dialect: Dialect::MySql84,
-            dialect_version: "8.4.4".to_owned(),
+            engine_kind: tableray_domain::EngineKind::MySql,
+            server_version: "8.4.4".to_owned(),
             snapshot_revision: 1,
             schema_digest: "tbl_digest".to_owned(),
             captured_at: "2027-01-01T00:00:00Z".to_owned(),
@@ -1710,24 +1770,44 @@ mod tests {
 
     #[test]
     fn rejects_cross_dialect_and_cross_major_minor_versions() {
-        let d = mk_snap("dev", "db", "8.4.4", Dialect::MySql84, vec![]);
-        let t_pg = mk_snap("pg", "db", "17.2", Dialect::Postgres17, vec![]);
+        let d = mk_snap(
+            "dev",
+            "db",
+            "8.4.4",
+            tableray_domain::EngineKind::MySql,
+            vec![],
+        );
+        let t_pg = mk_snap(
+            "pg",
+            "db",
+            "17.2",
+            tableray_domain::EngineKind::Postgres,
+            vec![],
+        );
         assert!(
             diff_snapshots(
                 &d,
                 &t_pg,
                 &TestMySqlNormalizer,
+                &TestMySqlSyntax,
                 &SchemaCompareOptions::default()
             )
             .is_err()
         );
 
-        let t_old_mysql = mk_snap("old", "db", "8.0.36", Dialect::MySql84, vec![]);
+        let t_old_mysql = mk_snap(
+            "old",
+            "db",
+            "8.0.36",
+            tableray_domain::EngineKind::MySql,
+            vec![],
+        );
         assert!(
             diff_snapshots(
                 &d,
                 &t_old_mysql,
                 &TestMySqlNormalizer,
+                &TestMySqlSyntax,
                 &SchemaCompareOptions::default()
             )
             .is_err()
@@ -1758,12 +1838,25 @@ mod tests {
             99999,
             None,
         );
-        let d = mk_snap("dev", "dev", "8.4.4", Dialect::MySql84, vec![t1]);
-        let t = mk_snap("test", "test", "8.4.5", Dialect::MySql84, vec![t2]);
+        let d = mk_snap(
+            "dev",
+            "dev",
+            "8.4.4",
+            tableray_domain::EngineKind::MySql,
+            vec![t1],
+        );
+        let t = mk_snap(
+            "test",
+            "test",
+            "8.4.5",
+            tableray_domain::EngineKind::MySql,
+            vec![t2],
+        );
         let diff = diff_snapshots(
             &d,
             &t,
             &TestMySqlNormalizer,
+            &TestMySqlSyntax,
             &SchemaCompareOptions::default(),
         )
         .unwrap();
@@ -1837,20 +1930,21 @@ mod tests {
             "dev",
             "dev",
             "8.4.4",
-            Dialect::MySql84,
+            tableray_domain::EngineKind::MySql,
             vec![desired_tbl.clone()],
         );
         let t = mk_snap(
             "test",
             "test",
             "8.4.4",
-            Dialect::MySql84,
+            tableray_domain::EngineKind::MySql,
             vec![target_tbl.clone()],
         );
         let diff = diff_snapshots(
             &d,
             &t,
             &TestMySqlNormalizer,
+            &TestMySqlSyntax,
             &SchemaCompareOptions::default(),
         )
         .unwrap();
@@ -1887,6 +1981,7 @@ mod tests {
             &d,
             &t,
             &TestMySqlNormalizer,
+            &TestMySqlSyntax,
             &SchemaCompareOptions {
                 filter_metadata_only: true,
             },

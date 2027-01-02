@@ -3,12 +3,13 @@ use std::time::Instant;
 
 use futures_util::TryStreamExt;
 use tableray_domain::{
-    BrowsePageResult, BrowseSpec, CapabilityLevel, CapabilityMatrix, ColumnEditInfo,
-    ColumnEditMode, ColumnMeta, ConnectionId, DatabaseEntry, Dialect, EngineError, ErrorCategory,
+    BrowsePageResult, BrowseSpec, CapabilityMatrix, ColumnEditInfo, ColumnEditMode, ColumnMeta,
+    ConnectionId, DatabaseEntry, EngineError, EngineFeatureFlags, EngineKind, ErrorCategory,
     ExecutionPhase, FilterOperator, KnownEffect, MultiResultExecutionReport, ObjectIdentity,
     ObjectSummary, ObjectType, PaginationStability, ResultSetSummary, SafetyProfile,
-    SchemaNamespaceEntry, SqlStatementSpan, TableEditCapability, TableKeyInfo, TransactionState,
-    compute_table_schema_digest, validate_sql_identifier,
+    SchemaNamespaceEntry, ServerFlavor, ServerVersion, SqlStatementSpan, SupportTier,
+    TableEditCapability, TableKeyInfo, TransactionState, compute_table_schema_digest,
+    validate_sql_identifier,
 };
 use tokio_postgres::Client;
 use tokio_postgres::types::ToSql;
@@ -19,47 +20,34 @@ use crate::session::{PgParamValue, map_pg_error, quote_pg_ident, typed_value_to_
 pub(crate) async fn inspect_capabilities(
     client: &Client,
     safety_profile: SafetyProfile,
+    cached_short_version: &str,
+    cached_parsed: Option<&ServerVersion>,
+    cached_account_context: &str,
 ) -> Result<CapabilityMatrix, EngineError> {
-    let row = client
+    let (account_context, server_read_only) = match client
         .query_one(
-            "SELECT current_setting('server_version'), current_user, current_setting('default_transaction_read_only')",
+            "SELECT current_user, current_setting('default_transaction_read_only')",
             &[],
         )
         .await
-        .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
-    let server_version: String = row.get(0);
-    let account_context: String = row.get(1);
-    let ro_setting: String = row.get(2);
-    let baseline_verified = server_version.starts_with("17.");
-    let server_read_only = ro_setting.eq_ignore_ascii_case("on");
-
-    let write_level = if server_read_only {
-        CapabilityLevel::ReadOnly
-    } else {
-        CapabilityLevel::Executable
+    {
+        Ok(row) => {
+            let acct: String = row.get(0);
+            let ro: String = row.get(1);
+            (acct, ro.eq_ignore_ascii_case("on"))
+        }
+        Err(_) => (cached_account_context.to_owned(), false),
     };
 
-    let matrix = CapabilityMatrix {
-        dialect: Dialect::Postgres17,
-        server_version,
-        baseline_verified,
+    Ok(CapabilityMatrix::derive_from_probe(
+        EngineKind::Postgres,
+        cached_short_version.to_owned(),
+        cached_parsed.cloned(),
         account_context,
         safety_profile,
-        server_read_only_enforced: server_read_only,
-        browse_data: CapabilityLevel::ReadOnly,
-        execute_query: CapabilityLevel::Executable,
-        row_edit: write_level.clone(),
-        single_table_ddl: if server_read_only {
-            CapabilityLevel::PlanOnly
-        } else {
-            CapabilityLevel::Executable
-        },
-        cross_env_compare: CapabilityLevel::PlanOnly,
-        export_data: CapabilityLevel::Executable,
-        import_data: write_level,
-    };
-
-    Ok(matrix.with_safety_profile_cap(safety_profile))
+        server_read_only,
+        Vec::new(),
+    ))
 }
 
 pub(crate) async fn list_databases(client: &Client) -> Result<Vec<DatabaseEntry>, EngineError> {
@@ -137,8 +125,49 @@ pub(crate) async fn list_objects(
     account_context: &str,
     database: &str,
     schema: &str,
+    flavor: &ServerFlavor,
 ) -> Result<Vec<ObjectSummary>, EngineError> {
     validate_sql_identifier(schema, "schema")?;
+
+    if *flavor != ServerFlavor::PostgresOfficial {
+        // Standard `information_schema` fallback for PG-wire derivative flavors (Redshift, CRDB, etc.).
+        let rows = client
+            .query(
+                "SELECT table_name, table_type
+                 FROM information_schema.tables
+                 WHERE table_schema = $1
+                 ORDER BY table_type ASC, table_name ASC",
+                &[&schema],
+            )
+            .await
+            .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
+        return Ok(rows
+            .into_iter()
+            .map(|row| {
+                let name: String = row.get(0);
+                let tbl_type: String = row.get(1);
+                let object_type = if tbl_type.eq_ignore_ascii_case("VIEW") {
+                    ObjectType::View
+                } else {
+                    ObjectType::Table
+                };
+                ObjectSummary {
+                    identity: ObjectIdentity {
+                        connection_id: connection_id.clone(),
+                        config_revision,
+                        account_context: account_context.to_owned(),
+                        database: database.to_owned(),
+                        schema: Some(schema.to_owned()),
+                        object_type,
+                        object_name: name,
+                    },
+                    estimated_rows: None,
+                    comment: None,
+                    is_accessible: true,
+                }
+            })
+            .collect());
+    }
 
     let rows = client
         .query(
@@ -191,10 +220,45 @@ pub(crate) async fn list_objects(
 pub(crate) async fn describe_table_keys(
     client: &Client,
     target: &ObjectIdentity,
+    flavor: &ServerFlavor,
 ) -> Result<TableKeyInfo, EngineError> {
     let schema = target.schema.as_deref().unwrap_or("public");
     validate_sql_identifier(schema, "schema")?;
     validate_sql_identifier(&target.object_name, "table")?;
+
+    if *flavor != ServerFlavor::PostgresOfficial {
+        let col_rows = client
+            .query(
+                "SELECT column_name, data_type, is_nullable
+                 FROM information_schema.columns
+                 WHERE table_schema = $1 AND table_name = $2
+                 ORDER BY ordinal_position ASC",
+                &[&schema, &target.object_name],
+            )
+            .await
+            .map_err(|err| map_pg_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
+        let columns: Vec<ColumnMeta> = col_rows
+            .into_iter()
+            .enumerate()
+            .map(|(idx, row)| {
+                let name: String = row.get(0);
+                let data_type: String = row.get(1);
+                let is_null: String = row.get(2);
+                ColumnMeta {
+                    ordinal: idx as u32,
+                    name,
+                    dialect_type: data_type,
+                    nullable: is_null.eq_ignore_ascii_case("YES"),
+                }
+            })
+            .collect();
+        return Ok(TableKeyInfo {
+            primary_key_columns: Vec::new(),
+            columns,
+            is_partitioned_parent: false,
+            is_foreign_table: false,
+        });
+    }
 
     let rel_row = client
         .query_opt(
@@ -271,10 +335,44 @@ pub(crate) async fn describe_table_edit_capability(
     client: &Client,
     target: &ObjectIdentity,
     safety_profile: SafetyProfile,
+    features: &EngineFeatureFlags,
+    flavor: &ServerFlavor,
+    support_tier: SupportTier,
 ) -> Result<TableEditCapability, EngineError> {
     let schema = target.schema.as_deref().unwrap_or("public");
     validate_sql_identifier(schema, "schema")?;
     validate_sql_identifier(&target.object_name, "table")?;
+
+    if *flavor != ServerFlavor::PostgresOfficial {
+        let keys = describe_table_keys(client, target, flavor).await?;
+        let reason = format!(
+            "当前服务端为 {}（只读兜底模式 Tier 3），已禁用图形行编辑。",
+            flavor.display_label()
+        );
+        let columns: Vec<ColumnEditInfo> = keys
+            .columns
+            .into_iter()
+            .map(|meta| ColumnEditInfo {
+                meta,
+                is_primary_key: false,
+                is_generated: false,
+                is_auto_increment_or_identity: false,
+                has_default: false,
+                edit_mode: ColumnEditMode::ReadOnly {
+                    reason: reason.clone(),
+                },
+            })
+            .collect();
+        let schema_digest = compute_table_schema_digest(target, &[], &columns);
+        return Ok(TableEditCapability {
+            target: target.clone(),
+            schema_digest,
+            editable: false,
+            read_only_reason: Some(reason),
+            primary_key_columns: Vec::new(),
+            columns,
+        });
+    }
 
     let rel_row = client
         .query_opt(
@@ -318,22 +416,32 @@ pub(crate) async fn describe_table_edit_capability(
     let ro_setting: String = ro_row.get(0);
     let server_read_only = ro_setting.eq_ignore_ascii_case("on");
 
+    let attgenerated_expr = if features.supports_generated_columns {
+        "a.attgenerated::text"
+    } else {
+        "''::text"
+    };
+    let attidentity_expr = if features.supports_identity_columns {
+        "a.attidentity::text"
+    } else {
+        "''::text"
+    };
+    let col_sql = format!(
+        "SELECT a.attname,
+                pg_catalog.format_type(a.atttypid, a.atttypmod),
+                NOT a.attnotnull,
+                {attgenerated_expr},
+                {attidentity_expr},
+                a.atthasdef,
+                t.typname,
+                t.typtype::text
+         FROM pg_catalog.pg_attribute a
+         JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+         WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
+         ORDER BY a.attnum ASC"
+    );
     let col_rows = client
-        .query(
-            "SELECT a.attname,
-                    pg_catalog.format_type(a.atttypid, a.atttypmod),
-                    NOT a.attnotnull,
-                    a.attgenerated::text,
-                    a.attidentity::text,
-                    a.atthasdef,
-                    t.typname,
-                    t.typtype::text
-             FROM pg_catalog.pg_attribute a
-             JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-             WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
-             ORDER BY a.attnum ASC",
-            &[&table_oid],
-        )
+        .query(&col_sql, &[&table_oid])
         .await
         .map_err(|err| map_pg_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
 
@@ -354,6 +462,8 @@ pub(crate) async fn describe_table_edit_capability(
 
     let read_only_reason = if safety_profile == SafetyProfile::ReadOnlyGuard {
         Some("当前连接启用了 ReadOnlyGuard 只读护栏，禁止图形编辑。".to_owned())
+    } else if support_tier == SupportTier::Tier3ReadOnlyFallback {
+        Some("当前服务端处于只读兜底模式（Tier 3），已禁用图形行编辑。".to_owned())
     } else if server_read_only {
         Some("当前 PostgreSQL 会话为只读模式，禁止图形编辑。".to_owned())
     } else if relkind == "p" {
@@ -363,7 +473,7 @@ pub(crate) async fn describe_table_edit_capability(
     } else if relkind != "r" {
         Some("仅支持 PostgreSQL 普通实体表原位编辑，视图/物化视图不可图形编辑。".to_owned())
     } else if primary_key_columns.is_empty() {
-        Some("当前表缺少主键，1.0 仅允许具备完整主键的单表原位编辑。".to_owned())
+        Some("当前表缺少主键，仅允许具备完整主键的单表原位编辑。".to_owned())
     } else if !can_insert && !can_update && !can_delete {
         Some("当前账号缺少该表的 INSERT / UPDATE / DELETE 写权限。".to_owned())
     } else {
@@ -385,7 +495,8 @@ pub(crate) async fn describe_table_edit_capability(
             let typtype: String = row.get(7);
 
             let is_primary_key = pk_set.contains(name.as_str());
-            let is_generated = !attgenerated.trim().is_empty();
+            let trimmed_gen = attgenerated.trim();
+            let is_generated = !trimmed_gen.is_empty();
             let is_identity_always = attidentity == "a";
             let is_auto_inc = attidentity == "a" || attidentity == "d";
             let has_default = atthasdef || is_auto_inc;
@@ -397,8 +508,13 @@ pub(crate) async fn describe_table_edit_capability(
                         .unwrap_or_else(|| "表不可编辑".to_owned()),
                 }
             } else if is_generated {
+                let gen_label = if trimmed_gen == "v" {
+                    "虚拟生成列（GENERATED VIRTUAL）"
+                } else {
+                    "生成列（GENERATED）"
+                };
                 ColumnEditMode::ReadOnly {
-                    reason: "PostgreSQL 生成列（GENERATED）不可直接编辑。".to_owned(),
+                    reason: format!("PostgreSQL {gen_label}不可直接编辑或覆盖。"),
                 }
             } else if is_identity_always {
                 ColumnEditMode::ReadOnly {

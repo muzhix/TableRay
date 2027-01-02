@@ -10,7 +10,7 @@ enum EngineM2BridgeMapper {
             groupName: profile.groupName,
             environmentTag: fromFfiEnvTag(profile.environmentTag),
             safetyProfile: fromFfiSafety(profile.safetyProfile),
-            dialect: EngineBridgeMapper.fromFfiDialect(profile.dialect),
+            engineKind: EngineBridgeMapper.fromFfiEngineKind(profile.engineKind),
             host: profile.host,
             port: profile.port,
             username: profile.username,
@@ -31,7 +31,7 @@ enum EngineM2BridgeMapper {
             groupName: draft.groupName,
             environmentTag: toFfiEnvTag(draft.environmentTag),
             safetyProfile: EngineBridgeMapper.toFfiSafety(draft.safetyProfile),
-            dialect: EngineBridgeMapper.toFfiDialect(draft.dialect),
+            engineKind: EngineBridgeMapper.toFfiEngineKind(draft.engineKind),
             host: draft.host,
             port: draft.port,
             username: draft.username,
@@ -49,6 +49,9 @@ enum EngineM2BridgeMapper {
             failureKind: res.failureKind.map(fromFfiFailureKind),
             serverVersion: res.serverVersion,
             baselineVerified: res.baselineVerified,
+            supportTier: res.supportTier.map(fromFfiSupportTier),
+            serverFlavorLabel: res.serverFlavorLabel,
+            degradedReasons: res.degradedReasons,
             tlsActive: res.tlsActive,
             sessionTz: res.sessionTz,
             accountContext: res.accountContext,
@@ -59,8 +62,12 @@ enum EngineM2BridgeMapper {
 
     static func fromFfiCapabilityMatrix(_ mat: FfiCapabilityMatrix) -> AppCapabilityMatrix {
         AppCapabilityMatrix(
-            dialect: EngineBridgeMapper.fromFfiDialect(mat.dialect),
+            engineKind: EngineBridgeMapper.fromFfiEngineKind(mat.engineKind),
             serverVersion: mat.serverVersion,
+            parsedVersion: mat.parsedVersion.map(fromFfiServerVersion),
+            serverFlavorLabel: mat.serverFlavorLabel,
+            supportTier: fromFfiSupportTier(mat.supportTier),
+            degradedReasons: mat.degradedReasons,
             baselineVerified: mat.baselineVerified,
             accountContext: mat.accountContext,
             safetyProfile: fromFfiSafety(mat.safetyProfile),
@@ -72,6 +79,25 @@ enum EngineM2BridgeMapper {
             crossEnvCompare: fromFfiCapLevel(mat.crossEnvCompare),
             exportData: fromFfiCapLevel(mat.exportData),
             importData: fromFfiCapLevel(mat.importData)
+        )
+    }
+
+    static func fromFfiSupportTier(_ tier: FfiSupportTier) -> AppSupportTier {
+        switch tier {
+        case .tier1Verified: .tier1Verified
+        case .tier2CompatibleDegraded: .tier2CompatibleDegraded
+        case .tier3ReadOnlyFallback: .tier3ReadOnlyFallback
+        }
+    }
+
+    static func fromFfiServerVersion(_ ver: FfiServerVersion) -> AppServerVersion {
+        AppServerVersion(
+            major: ver.major,
+            minor: ver.minor,
+            patch: ver.patch,
+            raw: ver.raw,
+            flavorCode: ver.flavorCode,
+            flavorLabel: ver.flavorLabel
         )
     }
 

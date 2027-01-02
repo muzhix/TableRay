@@ -110,7 +110,7 @@ extension IndexGridCoordinator: NSTextFieldDelegate {
 
     private func isAddedEnumColumn(_ colId: IndexGridColumnId) -> Bool {
         if colId == .kind || colId == .method { return true }
-        if colId == .status, parent.snapshot.dialect == .postgres17 { return true }
+        if colId == .status, parent.snapshot.engineKind == .postgres { return true }
         return false
     }
 
@@ -148,7 +148,7 @@ extension IndexGridCoordinator: NSTextFieldDelegate {
         let popover = NSPopover()
         popover.behavior = .transient
         let rootView = IndexColumnsPickerPopover(
-            dialect: parent.snapshot.dialect,
+            dialect: parent.snapshot.engineKind,
             tableName: parent.snapshot.identity.objectName,
             availableColumns: availableColumnsForIndex(),
             initialKeyParts: addIdx.keyParts,
@@ -240,7 +240,7 @@ extension IndexGridCoordinator: NSTextFieldDelegate {
         menu.minimumWidth = max(cell.bounds.width, 100)
         switch column {
         case .kind:
-            let kinds: [AppIndexKind] = parent.snapshot.dialect == .mysql84
+            let kinds: [AppIndexKind] = parent.snapshot.engineKind == .mysql
                 ? [.regular, .unique, .fulltext]
                 : [.regular, .unique]
             for kind in kinds {
@@ -249,7 +249,7 @@ extension IndexGridCoordinator: NSTextFieldDelegate {
                 }
             }
         case .method:
-            let methods = parent.snapshot.dialect == .mysql84
+            let methods = parent.snapshot.engineKind == .mysql
                 ? ["BTREE", "HASH"]
                 : ["btree", "hash", "gin", "gist", "brin"]
             for method in methods {

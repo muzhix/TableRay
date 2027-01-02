@@ -2,9 +2,9 @@ import Foundation
 
 /// Standard dialect data type presets for the AppKit inline `NSComboBox` inside `结构` grid.
 enum SchemaDataTypePresets {
-    static func presets(for dialect: AppDialect) -> [String] {
+    static func presets(for dialect: AppEngineKind) -> [String] {
         switch dialect {
-        case .mysql84:
+        case .mysql:
             [
                 "varchar(255)",
                 "varchar(64)",
@@ -19,7 +19,7 @@ enum SchemaDataTypePresets {
                 "mediumtext",
                 "tinyint(1)",
             ]
-        case .postgres17:
+        case .postgres:
             [
                 "varchar(255)",
                 "text",

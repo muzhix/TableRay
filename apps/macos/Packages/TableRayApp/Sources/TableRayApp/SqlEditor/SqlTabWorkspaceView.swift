@@ -34,6 +34,7 @@ public struct SqlTabWorkspaceView: View {
     public var body: some View {
         if let state {
             VStack(spacing: 0) {
+                tier3ReadOnlyFallbackBannerIfNeeded
                 transactionOrDisconnectBanner(state: state)
                 if state.isResultPaneExpanded, hasAnyResult(state: state) {
                     VSplitView {
@@ -200,6 +201,27 @@ public struct SqlTabWorkspaceView: View {
         }
     }
 
+    @ViewBuilder
+    private var tier3ReadOnlyFallbackBannerIfNeeded: some View {
+        if controller.capabilityMatrix?.supportTier == .tier3ReadOnlyFallback {
+            HStack(spacing: SemanticTokens.spacingSM) {
+                Image(systemName: "eye.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(SemanticTokens.warningAccent)
+                Text("只读兜底：图形写入已禁用，手写 SQL 需自行确认兼容性")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(SemanticTokens.primaryText)
+                Spacer()
+            }
+            .padding(.horizontal, SemanticTokens.spacingMD)
+            .padding(.vertical, 5)
+            .background(SemanticTokens.bannerWarningSurface)
+            Rectangle()
+                .fill(SemanticTokens.bannerWarningBorder)
+                .frame(height: 0.75)
+        }
+    }
+
     private func editorPane(state: SqlTabDocumentState) -> some View {
         let binding = Binding<String>(
             get: { state.sqlText },
@@ -210,7 +232,7 @@ public struct SqlTabWorkspaceView: View {
         return SqlEditorViewRepresentable(
             text: binding,
             tabId: tabId,
-            dialect: controller.profile.dialect,
+            dialect: controller.profile.engineKind,
             fontSize: effectiveFontSize,
             jumpTarget: state.jumpTarget,
             completionMetadataProvider: { controller.completionMetadata() },

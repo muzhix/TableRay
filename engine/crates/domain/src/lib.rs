@@ -19,8 +19,12 @@ pub(crate) mod sql_lexer;
 pub(crate) mod task;
 pub(crate) mod value;
 pub(crate) mod verification;
+pub(crate) mod version;
 
-pub use capability::{CapabilityMatrix, ConnectionTestFailureKind, ConnectionTestResult};
+pub use capability::{
+    CapabilityMatrix, ConnectionTestFailureKind, ConnectionTestResult, EngineFeatureFlags,
+    SupportTier,
+};
 pub use compare::{
     CompareEndpointDisplay, CompareEndpointIdentity, CompareSide, DATABASE_SCHEMA_SNAPSHOT_V1,
     DatabaseSchemaSnapshot, DialectNormalizer, DialectSqlEmitter, DiffCategory, DiffObjectKind,
@@ -54,8 +58,8 @@ pub use export::{
     TextFileEncoding, UnloadedCellLocator,
 };
 pub use identity::{
-    CapabilityLevel, ConnectionId, Dialect, EphemeralCredential, ObjectIdentity, ObjectType,
-    SafetyProfile, SessionGeneration, TlsPolicy,
+    CapabilityLevel, ConnectionId, EngineKind, EphemeralCredential, ObjectIdentity, ObjectType,
+    SafetyProfile, ServerFlavor, SessionGeneration, TlsPolicy,
 };
 pub use import::{
     CsvFormatOptions, DEFAULT_IMPORT_BATCH_ROWS, ImportColumnMapping, ImportConflictStrategy,
@@ -82,13 +86,15 @@ pub use session::{
     ScriptSkippedStatement, ScriptStatementOutcome, SessionPurpose, TransactionState,
 };
 pub use spi::{
-    BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome,
-    DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DialectSqlDumpEmitter, DriverCancelHandle,
-    DriverSession, NamedTypedValue, RowIdentity, SessionConnectRequest, SshTunnelSpec,
-    StreamFinishSummary, TunnelEndpoint, TunnelProvider, validate_sql_identifier,
+    BatchFlow, BatchLimits, BatchSink, BoxFuture, CancelDispatchOutcome, CompiledDdlSteps,
+    DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver, DialectDdlPlanner, DialectSqlDumpEmitter,
+    DialectSyntax, DriverCancelHandle, DriverSession, EngineRegistration, NamedTypedValue,
+    RowIdentity, SessionConnectRequest, SshTunnelSpec, StreamFinishSummary, TunnelEndpoint,
+    TunnelProvider, validate_sql_identifier,
 };
 pub use sql_lexer::{
-    ExecScope, SqlLocation, SqlStatementSpan, location_at_byte, split_sql_statements,
+    ExecScope, SqlLexerProfile, SqlLocation, SqlStatementSpan, location_at_byte,
+    split_sql_statements, split_sql_statements_with_profile,
 };
 pub use task::{
     AttentionSummary, ExecutionReceiptRecord, TaskJobRecord, TaskKind, TaskProgress, TaskStatus,
@@ -101,4 +107,8 @@ pub use verification::{
     QueryHistoryEntry, QueryHistoryPage, RecentSqlFileEntry, SavedQueryDraft, SavedQueryEntry,
     VerificationItem, VerificationScope, VerificationSourceKind, VerificationStatus,
     WorkspaceLayoutRecord,
+};
+pub use version::{
+    ServerVersion, decode_pg_version_num, parse_mysql_server_version,
+    parse_postgres_server_version, parse_server_version, probe_support_tier_and_features,
 };

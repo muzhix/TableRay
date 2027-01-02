@@ -1,8 +1,8 @@
 use std::time::Instant;
 
 use tableray_domain::{
-    CREATE_TABLE_BASE_DIGEST, ConnectionProfile, DatabaseDriver, DdlApplyOutcome,
-    DdlExecutionEligibility, Dialect, DialectTableMeta, EngineError, EphemeralCredential,
+    CREATE_TABLE_BASE_DIGEST, CapabilityLevel, ConnectionProfile, DatabaseDriver, DdlApplyOutcome,
+    DdlExecutionEligibility, DialectDdlPlanner, DialectSyntax, EngineError, EphemeralCredential,
     ErrorCategory, ExecutionPhase, KnownEffect, SafetyProfile, SessionGeneration, SessionPurpose,
     SingleTableDdlPlan, TableSchemaSnapshot, TaskKind, TaskProgress, TaskStatus,
     VerificationExpectedSummary, VerificationScope, VerificationSourceKind, WriteApproval,
@@ -20,6 +20,8 @@ use crate::task::verification::check_apply_gates;
 pub async fn apply_single_table_ddl_plan_inner(
     store: &LocalStore,
     driver: &dyn DatabaseDriver,
+    syntax: &dyn DialectSyntax,
+    planner: &dyn DialectDdlPlanner,
     profile: &ConnectionProfile,
     plan: &SingleTableDdlPlan,
     plan_status: &str,
@@ -49,8 +51,8 @@ pub async fn apply_single_table_ddl_plan_inner(
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
-            "ReadOnlyGuard 只读护栏禁止执行结构变更。",
-            "请切换连接安全护栏后再试。",
+            "当前连接策略或支持等级（只读护栏 / Tier 2 仅计划 / Tier 3 只读兜底）禁止在线执行结构变更。",
+            "请复制预览 DDL 并在审阅后手动执行，或切换至受支持的基线可写环境。",
         ));
     }
 
@@ -99,6 +101,29 @@ pub async fn apply_single_table_ddl_plan_inner(
         SessionPurpose::Apply,
     );
     let mut apply_sess = driver.connect(connect_req, SessionGeneration(1)).await?;
+
+    // ADR-0014 zero-roundtrip engine write hard-gating: inspect handshake-cached CapabilityMatrix
+    // before sending any DDL or write statement.
+    if let Some(caps) = apply_sess.cached_capability_matrix()
+        && !caps.single_table_ddl.is_writable()
+    {
+        let _ = apply_sess.close().await;
+        let reason = match caps.single_table_ddl {
+            CapabilityLevel::Unavailable { reason } => reason,
+            _ => format!(
+                "目标服务端 {}（{:?}）单表 DDL 已封顶为 {:?}，禁止在线执行结构变更。",
+                caps.server_version, caps.support_tier, caps.single_table_ddl
+            ),
+        };
+        return Err(EngineError::new(
+            ErrorCategory::Permission,
+            ExecutionPhase::Prepare,
+            KnownEffect::None,
+            false,
+            reason,
+            "请复制预览 DDL 在维护窗口审阅后手动执行，或升级至 Tier 1 基线版本。",
+        ));
+    }
 
     // Guard 4: For CreateTable plans, verify table does not already exist via lightweight catalog lookup
     // (propagating network/auth/permission/protocol errors directly);
@@ -164,7 +189,7 @@ pub async fn apply_single_table_ddl_plan_inner(
     )?;
     store.update_change_plan_status(&plan.plan_id, "applying")?;
 
-    if plan.dialect == Dialect::Postgres17 {
+    if planner.supports_transactional_ddl() {
         let tx_steps: Vec<_> = plan.steps.iter().filter(|s| !s.requires_non_tx).collect();
         let non_tx_steps: Vec<_> = plan.steps.iter().filter(|s| s.requires_non_tx).collect();
 
@@ -278,28 +303,13 @@ pub async fn apply_single_table_ddl_plan_inner(
         Err(err) => {
             let fallback = pre_snapshot.unwrap_or_else(|| TableSchemaSnapshot {
                 identity: plan.post_apply_target.clone(),
-                dialect: plan.dialect,
-                dialect_version: String::new(),
+                engine_kind: plan.engine_kind,
+                server_version: String::new(),
                 captured_at: crate::storage::utc_rfc3339_now(),
                 snapshot_revision: 1,
                 schema_digest: "post-create-readback-failed".to_owned(),
                 comment: None,
-                table_meta: match plan.dialect {
-                    Dialect::MySql84 => DialectTableMeta::MySql {
-                        engine: None,
-                        charset: None,
-                        collation: None,
-                        row_format: None,
-                        auto_increment: None,
-                        is_partitioned: false,
-                    },
-                    Dialect::Postgres17 => DialectTableMeta::Postgres {
-                        tablespace: None,
-                        relkind: "r".to_owned(),
-                        has_rls: false,
-                        is_partitioned: false,
-                    },
-                },
+                table_meta: syntax.empty_table_meta_fallback(),
                 columns: Vec::new(),
                 indexes: Vec::new(),
                 foreign_keys: Vec::new(),

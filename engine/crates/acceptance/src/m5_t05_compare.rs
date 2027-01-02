@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use tableray_domain::{
-    ConnectionId, ConnectionProfile, DatabaseSchemaSnapshot, Dialect, DiffSignificance,
+    ConnectionId, ConnectionProfile, DatabaseSchemaSnapshot, DiffSignificance, EngineKind,
     EnvironmentTag, EphemeralCredential, ExecScope, MigrationAllowedAction, MigrationBundleMode,
     MigrationPlanRequest, PlanBindingMode, ProfileDraft, RenameDecision, SafetyProfile,
     SchemaCompareOptions, SchemaDiffAction, SchemaRiskLevel, SessionConnectRequest, SessionPurpose,
@@ -19,20 +19,11 @@ pub async fn run_m5_t05_suite(
     cert_dir: &Path,
 ) -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
-    let facade = CoreEngineFacade::initialize_with_all_adapters(
+    let facade = CoreEngineFacade::initialize_with_engines(
         CoreEngineConfig::with_data_dir(dir.path()),
-        vec![tableray_mysql::driver(), tableray_postgres::driver()],
         vec![
-            tableray_mysql::normalizer(),
-            tableray_postgres::normalizer(),
-        ],
-        vec![
-            tableray_mysql::sql_emitter(),
-            tableray_postgres::sql_emitter(),
-        ],
-        vec![
-            tableray_mysql::sql_dump_emitter(),
-            tableray_postgres::sql_dump_emitter(),
+            tableray_mysql::registration(),
+            tableray_postgres::registration(),
         ],
     )
     .map_err(|e| format!("init facade with M5 adapters: {e}"))?;
@@ -410,7 +401,7 @@ fn verify_hard_boundaries(facade: &CoreEngineFacade) -> Result<(), String> {
 
     // 2. Cross-major.minor version rejection (MySQL 8.0 vs 8.4)
     let mut mysql_80 = mysql_desired.clone();
-    mysql_80.endpoint.dialect_version = "8.0.36".to_owned();
+    mysql_80.endpoint.server_version = "8.0.36".to_owned();
     let cross_mysql_ver =
         facade.diff_schema_snapshots(&mysql_desired, &mysql_80, &SchemaCompareOptions::default());
     if cross_mysql_ver.is_ok() {
@@ -419,7 +410,7 @@ fn verify_hard_boundaries(facade: &CoreEngineFacade) -> Result<(), String> {
 
     // 3. Cross-major version rejection (PG 16 vs 17)
     let mut pg_16 = pg_target.clone();
-    pg_16.endpoint.dialect_version = "16.4".to_owned();
+    pg_16.endpoint.server_version = "16.4".to_owned();
     let cross_pg_ver =
         facade.diff_schema_snapshots(&pg_target, &pg_16, &SchemaCompareOptions::default());
     if cross_pg_ver.is_ok() {
@@ -493,14 +484,14 @@ async fn verify_mysql_t05_live(
                KEY `idx_orders_phone` (`customer_phone`)\n\
              ) ENGINE=InnoDB AUTO_INCREMENT=88888 COMMENT='Orders table v1';"
         );
-        run_sql_strict(facade, admin_session.session_id, Dialect::MySql84, &setup_sql).await?;
+        run_sql_strict(facade, admin_session.session_id, EngineKind::MySql, &setup_sql).await?;
 
         // Test Protected / ReadOnlyGuard non-persistence boundary FIRST (before any Standard save)
         let db_path = data_dir.join("tableray.db");
         let dev_protected = register_profile(
             facade,
             &format!("t05_my_dev_prot_{suffix}"),
-            Dialect::MySql84,
+            EngineKind::MySql,
             port,
             "root",
             &dev_db,
@@ -511,7 +502,7 @@ async fn verify_mysql_t05_live(
         let tgt_protected = register_profile(
             facade,
             &format!("t05_my_tgt_prot_{suffix}"),
-            Dialect::MySql84,
+            EngineKind::MySql,
             port,
             "root",
             &target_db,
@@ -579,7 +570,7 @@ async fn verify_mysql_t05_live(
         let dev_std = register_profile(
             facade,
             &format!("t05_my_dev_std_{suffix}"),
-            Dialect::MySql84,
+            EngineKind::MySql,
             port,
             "root",
             &dev_db,
@@ -590,7 +581,7 @@ async fn verify_mysql_t05_live(
         let tgt_std = register_profile(
             facade,
             &format!("t05_my_tgt_std_{suffix}"),
-            Dialect::MySql84,
+            EngineKind::MySql,
             port,
             "root",
             &target_db,
@@ -718,7 +709,7 @@ async fn verify_mysql_t05_live(
         let exec_res = run_sql_strict(
             facade,
             target_session.session_id,
-            Dialect::MySql84,
+            EngineKind::MySql,
             &exported_sql,
         )
         .await;
@@ -776,7 +767,7 @@ async fn verify_mysql_t05_live(
         run_sql_strict(
             facade,
             admin_session.session_id,
-            Dialect::MySql84,
+            EngineKind::MySql,
             &format!("DROP TABLE IF EXISTS `{target_db}`.`audit_logs`;"),
         )
         .await?;
@@ -822,7 +813,7 @@ async fn verify_mysql_t05_live(
     let _ = run_sql_strict(
         facade,
         admin_session.session_id,
-        Dialect::MySql84,
+        EngineKind::MySql,
         &cleanup_sql,
     )
     .await;
@@ -863,14 +854,14 @@ async fn verify_postgres_t05_live(
         run_sql_strict(
             facade,
             admin_session.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             &format!("CREATE DATABASE \"{dev_db}\";"),
         )
         .await?;
         run_sql_strict(
             facade,
             admin_session.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             &format!("CREATE DATABASE \"{target_db}\";"),
         )
         .await?;
@@ -913,7 +904,7 @@ CREATE TABLE billing.orders (
 );
 SELECT setval(pg_get_serial_sequence('public.orders', 'id'), 500);
 "#;
-        let dev_init_res = run_sql_strict(facade, dev_setup_sess.session_id, Dialect::Postgres17, dev_ddl).await;
+        let dev_init_res = run_sql_strict(facade, dev_setup_sess.session_id, EngineKind::Postgres, dev_ddl).await;
         let _ = facade.close_session(dev_setup_sess.session_id).await;
         dev_init_res?;
 
@@ -952,7 +943,7 @@ CREATE TABLE billing.orders (
 );
 SELECT setval(pg_get_serial_sequence('public.orders', 'id'), 99999);
 "#;
-        let tgt_init_res = run_sql_strict(facade, tgt_setup_sess.session_id, Dialect::Postgres17, tgt_ddl).await;
+        let tgt_init_res = run_sql_strict(facade, tgt_setup_sess.session_id, EngineKind::Postgres, tgt_ddl).await;
         let _ = facade.close_session(tgt_setup_sess.session_id).await;
         tgt_init_res?;
 
@@ -961,7 +952,7 @@ SELECT setval(pg_get_serial_sequence('public.orders', 'id'), 99999);
         let dev_ro = register_profile(
             facade,
             &format!("t05_pg_dev_ro_{suffix}"),
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             port,
             "postgres",
             &dev_db,
@@ -972,7 +963,7 @@ SELECT setval(pg_get_serial_sequence('public.orders', 'id'), 99999);
         let tgt_std = register_profile(
             facade,
             &format!("t05_pg_tgt_std_{suffix}"),
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             port,
             "postgres",
             &target_db,
@@ -1073,7 +1064,7 @@ SELECT setval(pg_get_serial_sequence('public.orders', 'id'), 99999);
         let exec_res = run_sql_strict(
             facade,
             target_exec_sess.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             &ro_plan.rendered_sql_deterministic,
         )
         .await;
@@ -1122,7 +1113,7 @@ SELECT setval(pg_get_serial_sequence('public.orders', 'id'), 99999);
     let _ = run_sql_strict(
         facade,
         admin_session.session_id,
-        Dialect::Postgres17,
+        EngineKind::Postgres,
         &cleanup,
     )
     .await;
@@ -1135,7 +1126,7 @@ SELECT setval(pg_get_serial_sequence('public.orders', 'id'), 99999);
 fn register_profile(
     facade: &CoreEngineFacade,
     name: &str,
-    dialect: Dialect,
+    dialect: EngineKind,
     port: u16,
     username: &str,
     database: &str,
@@ -1150,7 +1141,7 @@ fn register_profile(
             group_name: "T05 Acceptance".to_owned(),
             environment_tag: env_tag,
             safety_profile: safety,
-            dialect,
+            engine_kind: dialect,
             host: "127.0.0.1".to_owned(),
             port,
             username: username.to_owned(),
@@ -1169,7 +1160,7 @@ fn register_profile(
 async fn run_sql_strict(
     facade: &CoreEngineFacade,
     session_id: u64,
-    dialect: Dialect,
+    dialect: EngineKind,
     sql: &str,
 ) -> Result<(), String> {
     let outcome = facade
@@ -1216,7 +1207,7 @@ fn mysql_req(
     SessionConnectRequest {
         connection_id: conn_id.clone(),
         config_revision: 1,
-        dialect: Dialect::MySql84,
+        engine_kind: EngineKind::MySql,
         host: "127.0.0.1".to_owned(),
         port,
         username: user.to_owned(),
@@ -1246,7 +1237,7 @@ fn pg_req(
     SessionConnectRequest {
         connection_id: conn_id.clone(),
         config_revision: 1,
-        dialect: Dialect::Postgres17,
+        engine_kind: EngineKind::Postgres,
         host: "127.0.0.1".to_owned(),
         port,
         username: user.to_owned(),

@@ -30,7 +30,7 @@ public extension AppConnectionProfile {
         groupName: String,
         environmentTag: EnvironmentTag,
         safetyProfile: AppSafetyProfile,
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         host: String,
         port: UInt16,
         username: String,
@@ -47,7 +47,7 @@ public extension AppConnectionProfile {
             groupName: groupName,
             environmentTag: environmentTag,
             safetyProfile: safetyProfile,
-            dialect: dialect,
+            engineKind: engineKind,
             host: host,
             port: port,
             username: username,
@@ -106,7 +106,7 @@ public struct AppDraftCreateColumn: Sendable, Equatable, Identifiable {
 
 public struct AppCreateTableDraft: Sendable, Equatable {
     public var target: AppObjectIdentity
-    public var dialect: AppDialect
+    public var engineKind: AppEngineKind
     public var comment: String?
     public var engine: String?
     public var charset: String?
@@ -115,7 +115,7 @@ public struct AppCreateTableDraft: Sendable, Equatable {
 
     public init(
         target: AppObjectIdentity,
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         comment: String? = nil,
         engine: String? = nil,
         charset: String? = nil,
@@ -123,7 +123,7 @@ public struct AppCreateTableDraft: Sendable, Equatable {
         columns: [AppDraftCreateColumn] = []
     ) {
         self.target = target
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.comment = comment
         self.engine = engine
         self.charset = charset

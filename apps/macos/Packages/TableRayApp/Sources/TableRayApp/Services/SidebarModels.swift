@@ -29,7 +29,7 @@ public enum AppQueryHistoryStatusFilter: String, Sendable, CaseIterable, Identif
 public struct AppSavedQueryEntry: Sendable, Equatable, Identifiable {
     public let savedQueryId: String
     public let connectionId: String?
-    public let dialect: AppDialect?
+    public let engineKind: AppEngineKind?
     public let title: String
     public let databaseName: String?
     public let schemaName: String?
@@ -47,7 +47,7 @@ public struct AppSavedQueryEntry: Sendable, Equatable, Identifiable {
 public struct AppSavedQueryDraft: Sendable, Equatable {
     public var savedQueryId: String?
     public var connectionId: String?
-    public var dialect: AppDialect?
+    public var engineKind: AppEngineKind?
     public var title: String
     public var databaseName: String?
     public var schemaName: String?
@@ -58,7 +58,7 @@ public struct AppSavedQueryDraft: Sendable, Equatable {
     public init(
         savedQueryId: String? = nil,
         connectionId: String? = nil,
-        dialect: AppDialect? = nil,
+        engineKind: AppEngineKind? = nil,
         title: String,
         databaseName: String? = nil,
         schemaName: String? = nil,
@@ -68,7 +68,7 @@ public struct AppSavedQueryDraft: Sendable, Equatable {
     ) {
         self.savedQueryId = savedQueryId
         self.connectionId = connectionId
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.title = title
         self.databaseName = databaseName
         self.schemaName = schemaName

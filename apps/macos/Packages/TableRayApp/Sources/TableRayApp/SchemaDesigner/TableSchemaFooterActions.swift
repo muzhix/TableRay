@@ -6,6 +6,7 @@ import SwiftUI
 public struct TableSchemaFooterActions: View {
     public let state: TableTabDocumentState
     public let profile: AppConnectionProfile
+    public let capabilityMatrix: AppCapabilityMatrix?
     public let isCompact: Bool
     public let canDeleteSelected: Bool
     public let deleteHelpText: String
@@ -32,9 +33,16 @@ public struct TableSchemaFooterActions: View {
         )
     }
 
+    private var allowsDdlDrafting: Bool {
+        if let matrix = capabilityMatrix {
+            return matrix.singleTableDdl.allowsDdlDraft
+        }
+        return safetyProfile != .readOnlyGuard
+    }
+
     public var body: some View {
         HStack(spacing: 5) {
-            if safetyProfile != .readOnlyGuard {
+            if allowsDdlDrafting {
                 addAndDeleteButtons
             }
 

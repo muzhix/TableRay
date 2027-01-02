@@ -47,8 +47,8 @@ public extension ConnectedWorkspaceController {
             statusMessage = "请先在左侧选择目标数据库后再新建表。"
             return
         }
-        let resolvedSchema: String? = if profile.dialect == .postgres17 {
-            schema ?? "public"
+        let resolvedSchema: String? = if profile.engineKind.usesSchemaNamespace {
+            schema ?? profile.engineKind.defaultSchemaName
         } else {
             nil
         }
@@ -222,7 +222,7 @@ public extension ConnectedWorkspaceController {
             let report = try await engine.executeScriptRun(
                 sessionId: sessionId,
                 connectionId: profile.connectionId,
-                dialect: profile.dialect,
+                engineKind: profile.engineKind,
                 fullSql: state.sqlText,
                 rowCap: 10000
             )

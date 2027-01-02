@@ -111,7 +111,7 @@ struct DatabaseMultiTableExportTests {
                 groupName: "开发",
                 environmentTag: .dev,
                 safetyProfile: .standard,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 host: "127.0.0.1",
                 port: 1,
                 username: "root",

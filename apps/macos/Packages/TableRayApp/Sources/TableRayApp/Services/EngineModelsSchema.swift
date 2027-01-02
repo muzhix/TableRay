@@ -267,8 +267,8 @@ public struct AppUncoveredSchemaItem: Sendable, Equatable, Identifiable {
 
 public struct AppTableSchemaSnapshot: Sendable, Equatable {
     public let identity: AppObjectIdentity
-    public let dialect: AppDialect
-    public let dialectVersion: String
+    public let engineKind: AppEngineKind
+    public let serverVersion: String
     public let snapshotRevision: UInt64
     public let schemaDigest: String
     public let capturedAt: String

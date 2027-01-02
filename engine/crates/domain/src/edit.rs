@@ -150,6 +150,8 @@ pub struct RowChangePlan {
     pub delete_count: u32,
     pub changed_cell_count: u32,
     pub preview_sql: Vec<String>,
+    #[serde(default)]
+    pub readable_preview_sql: Vec<String>,
     pub requires_protected_confirmation: bool,
     pub protected_target_label: String,
     pub unacknowledged_db_verifications: Vec<String>,

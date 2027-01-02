@@ -21,6 +21,9 @@ public struct SchemaCompareHeaderBar: View {
             if viewModel.hasStrictSafetyGuard {
                 safetyGuardBanner
             }
+            if let warnings = viewModel.plan?.compatibilityWarnings, !warnings.isEmpty {
+                compatibilityWarningsBanner(warnings: warnings)
+            }
             if let banner = viewModel.statusBanner {
                 statusNotificationBanner(message: banner.message, isWarning: banner.isWarning)
             }
@@ -174,6 +177,27 @@ public struct SchemaCompareHeaderBar: View {
             Rectangle().fill(SemanticTokens.bannerWarningBorder).frame(height: 1)
         }
         .accessibilityIdentifier("schemaCompare.safetyGuardBanner")
+    }
+
+    private func compatibilityWarningsBanner(warnings: [String]) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(SemanticTokens.warningAccent)
+                .padding(.top, 2)
+            Text("兼容模式：\(warnings.joined(separator: "；"))")
+                .font(.system(size: 11.5))
+                .foregroundStyle(SemanticTokens.primaryText)
+                .lineLimit(2)
+            Spacer()
+        }
+        .padding(.horizontal, SemanticTokens.spacingMD)
+        .padding(.vertical, 5)
+        .background(SemanticTokens.bannerWarningSurface)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(SemanticTokens.bannerWarningBorder).frame(height: 1)
+        }
+        .accessibilityIdentifier("schemaCompare.compatibilityModeBanner")
     }
 
     private func statusNotificationBanner(message: String, isWarning: Bool) -> some View {

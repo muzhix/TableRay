@@ -6,6 +6,7 @@ import SwiftUI
 public struct TablePropertiesEditSheet: View {
     public let snapshot: AppTableSchemaSnapshot
     public let profile: AppConnectionProfile
+    public let capabilityMatrix: AppCapabilityMatrix?
     public let isApplying: Bool
     public let applyError: String?
     public let onPreviewPlan: (AppDraftAlterTable) -> Result<AppSingleTableDdlPlan, Error>
@@ -29,6 +30,7 @@ public struct TablePropertiesEditSheet: View {
     public init(
         snapshot: AppTableSchemaSnapshot,
         profile: AppConnectionProfile,
+        capabilityMatrix: AppCapabilityMatrix? = nil,
         isApplying: Bool,
         applyError: String?,
         onPreviewPlan: @escaping (AppDraftAlterTable) -> Result<AppSingleTableDdlPlan, Error>,
@@ -37,6 +39,7 @@ public struct TablePropertiesEditSheet: View {
     ) {
         self.snapshot = snapshot
         self.profile = profile
+        self.capabilityMatrix = capabilityMatrix
         self.isApplying = isApplying
         self.applyError = applyError
         self.onPreviewPlan = onPreviewPlan
@@ -63,7 +66,17 @@ public struct TablePropertiesEditSheet: View {
     }
 
     var canEdit: Bool {
-        profile.safetyProfile != .readOnlyGuard
+        if let matrix = capabilityMatrix {
+            return matrix.singleTableDdl.allowsDdlDraft
+        }
+        return profile.safetyProfile != .readOnlyGuard
+    }
+
+    var canExecuteDdl: Bool {
+        if let matrix = capabilityMatrix {
+            return matrix.singleTableDdl.isExecutableOrVerifiable
+        }
+        return profile.safetyProfile != .readOnlyGuard
     }
 
     private var currentAlterDraft: AppDraftAlterTable? {
@@ -90,7 +103,7 @@ public struct TablePropertiesEditSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     basicInfoSection
                     Divider()
-                    if snapshot.dialect == .mysql84 {
+                    if snapshot.engineKind == .mysql {
                         mysqlStorageSection
                     } else {
                         postgresMetaSection
@@ -108,7 +121,7 @@ public struct TablePropertiesEditSheet: View {
             Divider()
             footerBar
         }
-        .frame(width: 580, height: snapshot.dialect == .mysql84 ? 630 : 470)
+        .frame(width: 580, height: snapshot.engineKind == .mysql ? 630 : 470)
         .background(SemanticTokens.windowBackground)
         .onChange(of: currentAlterDraft, initial: true) { _, newDraft in
             riskConfirmed = false
@@ -161,7 +174,7 @@ public struct TablePropertiesEditSheet: View {
 
     private var footerBar: some View {
         let draft = currentAlterDraft
-        let canExecutePlan = previewPlan != nil && previewPlan?.eligibility != .blockedByPolicy && canEdit
+        let canExecutePlan = previewPlan != nil && previewPlan?.eligibility != .blockedByPolicy && canExecuteDdl
         let needsRiskCheck = previewPlan?.eligibility == .confirmRequired
         let needsProtected = profile.safetyProfile == .protected
         let riskOk = !needsRiskCheck || riskConfirmed

@@ -1,7 +1,5 @@
 use rusqlite::{OptionalExtension, params};
-use tableray_domain::{
-    DatabaseSchemaSnapshot, Dialect, EngineError, ExecutionPhase, MigrationPlan,
-};
+use tableray_domain::{DatabaseSchemaSnapshot, EngineError, ExecutionPhase, MigrationPlan};
 
 use super::{LocalStore, storage_err};
 
@@ -14,10 +12,7 @@ impl LocalStore {
     ) -> Result<(), EngineError> {
         let snap = snapshot.clone();
         self.exec_sync(move |conn| {
-            let dialect_str = match snap.endpoint.dialect {
-                Dialect::MySql84 => "mysql84",
-                Dialect::Postgres17 => "postgres17",
-            };
+            let engine_kind_str = snap.endpoint.engine_kind.as_slug();
             let payload_json = serde_json::to_string(&snap).map_err(|err| {
                 storage_err(
                     ExecutionPhase::Prepare,
@@ -27,7 +22,7 @@ impl LocalStore {
             conn.execute(
                 "INSERT OR REPLACE INTO schema_snapshots (
                     snapshot_id, connection_id, config_revision, account_context,
-                    database_name, schema_name, dialect, dialect_version,
+                    database_name, schema_name, engine_kind, dialect_version,
                     snapshot_revision, schema_digest, payload_json, captured_at
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
@@ -37,8 +32,8 @@ impl LocalStore {
                     snap.endpoint.account_context,
                     snap.endpoint.database,
                     snap.endpoint.schema,
-                    dialect_str,
-                    snap.endpoint.dialect_version,
+                    engine_kind_str,
+                    snap.endpoint.server_version,
                     snap.snapshot_revision as i64,
                     snap.schema_digest,
                     payload_json,

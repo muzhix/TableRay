@@ -149,7 +149,7 @@ public struct SettingsView: View {
         return Text(
             RowChangeSqlPreviewFormatter.highlightedSql(
                 sampleSql,
-                dialect: .postgres17,
+                engineKind: .postgres,
                 fontSize: preferences.sqlDefaultFontSize
             )
         )

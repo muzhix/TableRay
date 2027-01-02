@@ -18,7 +18,8 @@ struct WorkspaceM4SheetsModifier: ViewModifier {
                 ?? "\(controller.profile.username)@\(controller.profile.host):\(controller.profile.port)",
             environmentTag: controller.profile.environmentTag,
             safetyProfile: controller.profile.safetyProfile,
-            dialect: controller.profile.dialect,
+            capabilityMatrix: controller.capabilityMatrix,
+            engineKind: controller.profile.engineKind,
             database: presentation.database,
             schema: presentation.schema,
             onPreviewPlan: { draft in

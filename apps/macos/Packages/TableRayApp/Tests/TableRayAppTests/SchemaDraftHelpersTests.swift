@@ -33,22 +33,22 @@ final class SchemaDraftHelpersTests: XCTestCase {
     }
 
     func testParseDefaultValueDistinguishesNullLiteralsAndExpressions() {
-        XCTAssertEqual(SchemaDraftHelpers.parseDefaultValue("", dialect: .mysql84), .none)
-        XCTAssertEqual(SchemaDraftHelpers.parseDefaultValue("  NULL ", dialect: .mysql84), .null)
+        XCTAssertEqual(SchemaDraftHelpers.parseDefaultValue("", dialect: .mysql), .none)
+        XCTAssertEqual(SchemaDraftHelpers.parseDefaultValue("  NULL ", dialect: .mysql), .null)
         XCTAssertEqual(
-            SchemaDraftHelpers.parseDefaultValue("CURRENT_TIMESTAMP(6)", dialect: .mysql84),
+            SchemaDraftHelpers.parseDefaultValue("CURRENT_TIMESTAMP(6)", dialect: .mysql),
             .expression("CURRENT_TIMESTAMP(6)")
         )
         XCTAssertEqual(
-            SchemaDraftHelpers.parseDefaultValue("gen_random_uuid()", dialect: .postgres17),
+            SchemaDraftHelpers.parseDefaultValue("gen_random_uuid()", dialect: .postgres),
             .expression("gen_random_uuid()")
         )
         XCTAssertEqual(
-            SchemaDraftHelpers.parseDefaultValue("'active'::text", dialect: .postgres17),
+            SchemaDraftHelpers.parseDefaultValue("'active'::text", dialect: .postgres),
             .expression("'active'::text")
         )
         XCTAssertEqual(
-            SchemaDraftHelpers.parseDefaultValue("pending", dialect: .mysql84),
+            SchemaDraftHelpers.parseDefaultValue("pending", dialect: .mysql),
             .literal("pending")
         )
     }
@@ -131,14 +131,14 @@ final class SchemaDraftHelpersTests: XCTestCase {
     }
 
     func testSchemaCharsetCatalogStringDetectionAndLinkedCollations() {
-        XCTAssertTrue(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "varchar(64)", dialect: .mysql84))
-        XCTAssertTrue(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "mediumtext", dialect: .mysql84))
-        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "bigint unsigned", dialect: .mysql84))
-        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "datetime(6)", dialect: .mysql84))
+        XCTAssertTrue(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "varchar(64)", dialect: .mysql))
+        XCTAssertTrue(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "mediumtext", dialect: .mysql))
+        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "bigint unsigned", dialect: .mysql))
+        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "datetime(6)", dialect: .mysql))
         XCTAssertTrue(
-            SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "character varying(64)", dialect: .postgres17)
+            SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "character varying(64)", dialect: .postgres)
         )
-        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "numeric(20,6)", dialect: .postgres17))
+        XCTAssertFalse(SchemaCharsetCatalog.supportsCharsetOrCollation(dataType: "numeric(20,6)", dialect: .postgres))
 
         XCTAssertEqual(SchemaCharsetCatalog.mysqlDefaultCollation(forCharset: "utf8mb4"), "utf8mb4_0900_ai_ci")
         XCTAssertEqual(SchemaCharsetCatalog.mysqlDefaultCollation(forCharset: "ascii"), "ascii_general_ci")
@@ -180,8 +180,8 @@ final class SchemaDraftHelpersTests: XCTestCase {
                 objectType: .table,
                 objectName: "orders"
             ),
-            dialect: .mysql84,
-            dialectVersion: "8.4.4",
+            engineKind: .mysql,
+            serverVersion: "8.4.4",
             snapshotRevision: 1,
             schemaDigest: "0123456789abcdef0123456789abcdef",
             capturedAt: "2026-12-29T00:00:00Z",

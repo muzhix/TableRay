@@ -12,7 +12,7 @@ struct M4FeaturesTests {
             groupName: "Prod",
             environmentTag: .prod,
             safetyProfile: .protected,
-            dialect: .mysql84,
+            engineKind: .mysql,
             host: "10.0.0.5",
             port: 3306,
             username: "app_ro",
@@ -32,7 +32,7 @@ struct M4FeaturesTests {
             groupName: "Prod",
             environmentTag: .prod,
             safetyProfile: .protected,
-            dialect: .mysql84,
+            engineKind: .mysql,
             host: "10.0.0.5",
             port: 3306,
             username: "app_ro",
@@ -66,7 +66,7 @@ struct M4FeaturesTests {
         let items1 = SqlCompletionEngine.suggest(
             in: sql1,
             cursorUTF16: sql1.utf16.count,
-            dialect: .mysql84,
+            dialect: .mysql,
             hasMarkedText: false,
             tables: tables,
             columnsByTable: cols
@@ -80,7 +80,7 @@ struct M4FeaturesTests {
         let items2 = SqlCompletionEngine.suggest(
             in: sql2,
             cursorUTF16: cursor2,
-            dialect: .postgres17,
+            dialect: .postgres,
             hasMarkedText: false,
             tables: tables,
             columnsByTable: cols
@@ -92,7 +92,7 @@ struct M4FeaturesTests {
         let itemsIme = SqlCompletionEngine.suggest(
             in: sql1,
             cursorUTF16: sql1.utf16.count,
-            dialect: .mysql84,
+            dialect: .mysql,
             hasMarkedText: true,
             tables: tables,
             columnsByTable: cols
@@ -143,7 +143,7 @@ struct M4FeaturesTests {
                 objectType: .table,
                 objectName: "m4_events"
             ),
-            dialect: .postgres17,
+            engineKind: .postgres,
             comment: "M4 事件表",
             columns: [
                 AppDraftCreateColumn(

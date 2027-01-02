@@ -7,7 +7,7 @@ struct SchemaCompareEndpointFormCard: View {
     let title: String
     let roleSubtitle: String
     let isTarget: Bool
-    let peerDialect: AppDialect?
+    let peerDialect: AppEngineKind?
     @Bindable var viewModel: SchemaCompareViewModel
 
     @State private var showInlinePassword = false
@@ -19,7 +19,7 @@ struct SchemaCompareEndpointFormCard: View {
             cardHeader
             connectionSelectorField
             databaseSelectorField
-            if selectedProfile?.dialect == .postgres17 {
+            if selectedProfile?.engineKind.usesSchemaNamespace == true {
                 schemaSelectorField
             }
             discoveryFooterRow
@@ -107,11 +107,11 @@ private extension SchemaCompareEndpointFormCard {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(SemanticTokens.secondaryText)
 
-            let compatible = viewModel.profiles.filter { peerDialect == nil || $0.dialect == peerDialect }
-            let incompatible = viewModel.profiles.filter { peerDialect != nil && $0.dialect != peerDialect }
+            let compatible = viewModel.profiles.filter { peerDialect == nil || $0.engineKind == peerDialect }
+            let incompatible = viewModel.profiles.filter { peerDialect != nil && $0.engineKind != peerDialect }
 
             SchemaCompareFullWidthMenuPicker(
-                title: selectedProfile.map { "\($0.name)（\($0.dialect.rawValue)）" } ?? "请选择连接…",
+                title: selectedProfile.map { "\($0.name)（\($0.engineKind.rawValue)）" } ?? "请选择连接…",
                 isPlaceholder: selectedProfile == nil,
                 isMonospaced: false
             ) {
@@ -122,7 +122,7 @@ private extension SchemaCompareEndpointFormCard {
                             viewModel.selectEndpointConnection(isTarget: isTarget, connectionId: profile.connectionId)
                         } label: {
                             HStack {
-                                Text("\(profile.name)（\(profile.dialect.rawValue) · \(profile.environmentTag.name)）")
+                                Text("\(profile.name)（\(profile.engineKind.rawValue) · \(profile.environmentTag.name)）")
                                 if profile.connectionId == selectedId {
                                     Image(systemName: "checkmark")
                                 }
@@ -141,7 +141,7 @@ private extension SchemaCompareEndpointFormCard {
                                     connectionId: profile.connectionId
                                 )
                             } label: {
-                                Text("\(profile.name)（\(profile.dialect.rawValue) · 不兼容）")
+                                Text("\(profile.name)（\(profile.engineKind.rawValue) · 不兼容）")
                             }
                         }
                     }

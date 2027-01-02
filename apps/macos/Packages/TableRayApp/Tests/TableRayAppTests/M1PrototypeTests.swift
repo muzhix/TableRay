@@ -188,8 +188,8 @@ struct M1PrototypeTests {
 
         // Verify MySQL 8.4 test orders, PG 17 test orders, and MySQL permission error through the exact same UI store.
         let targets = store.catalog
-        let mysqlOrders = targets.first { $0.dialect == .mysql84 && $0.identity.database == "sales_test" }
-        let pgOrders = targets.first { $0.dialect == .postgres17 && $0.identity.schema == "sales_test" }
+        let mysqlOrders = targets.first { $0.dialect == .mysql && $0.identity.database == "sales_test" }
+        let pgOrders = targets.first { $0.dialect == .postgres && $0.identity.schema == "sales_test" }
         let restricted = targets.first { $0.identity.objectName == "restricted_secrets" }
 
         if let mysqlOrders {

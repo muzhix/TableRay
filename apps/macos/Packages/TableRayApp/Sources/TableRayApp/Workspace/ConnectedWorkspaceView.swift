@@ -159,14 +159,19 @@ public struct ConnectedWorkspaceView: View {
         }
 
         ToolbarItem(placement: .principal) {
-            WorkspaceContextCapsule(
-                profile: controller.profile,
-                capabilityMatrix: controller.capabilityMatrix,
-                activeDatabase: controller.activeDatabaseName,
-                activeTab: controller.activeTab,
-                isCompact: isCompactWindow,
-                onCloseWorkspaceWindow: onCloseWorkspaceWindow
-            )
+            HStack(spacing: 6) {
+                WorkspaceContextCapsule(
+                    profile: controller.profile,
+                    capabilityMatrix: controller.capabilityMatrix,
+                    activeDatabase: controller.activeDatabaseName,
+                    activeTab: controller.activeTab,
+                    isCompact: isCompactWindow,
+                    onCloseWorkspaceWindow: onCloseWorkspaceWindow
+                )
+                if let caps = controller.capabilityMatrix, caps.isDegradedMode {
+                    WorkspaceCompatibilityModeCapsule(capabilityMatrix: caps)
+                }
+            }
         }
 
         ToolbarItemGroup(placement: .primaryAction) {

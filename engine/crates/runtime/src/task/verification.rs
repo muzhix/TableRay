@@ -382,7 +382,7 @@ fn format_object_label(target: &ObjectIdentity) -> String {
 mod tests {
     use super::*;
     use tableray_domain::{
-        ConnectionId, Dialect, EnvironmentTag, ObjectType, SshPolicy, TlsPolicy,
+        ConnectionId, EngineKind, EnvironmentTag, ObjectType, SshPolicy, TlsPolicy,
         VerificationSourceKind,
     };
 
@@ -393,7 +393,7 @@ mod tests {
             group_name: "Test".to_owned(),
             environment_tag: EnvironmentTag::staging(),
             safety_profile: safety,
-            dialect: Dialect::Postgres17,
+            engine_kind: EngineKind::Postgres,
             host: "127.0.0.1".to_owned(),
             port: 15432,
             username: "tableray".to_owned(),

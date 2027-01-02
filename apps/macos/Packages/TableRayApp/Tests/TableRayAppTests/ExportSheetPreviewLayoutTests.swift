@@ -155,7 +155,7 @@ struct ExportSheetPreviewLayoutTests {
         let view = ExportSheetView(
             engine: client,
             targetLabel: "t05_dev",
-            dialect: .mysql84,
+            engineKind: .mysql,
             environmentTag: .dev,
             safetyProfile: .standard,
             selectionRowCount: 0,

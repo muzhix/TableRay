@@ -138,12 +138,31 @@ if apps_macos.exists():
         if "TableRay.icon" in pbx_text and "Classic.xcassets" in pbx_text:
             errors.append("TableRay.xcodeproj must not reference both icon/TableRay.icon and icon/Classic.xcassets simultaneously (DESIGN.md §2.2)")
 
+# 4. Validate tableray-runtime contains zero EngineKind::MySql / EngineKind::Postgres branches in non-test source (ADR-0014)
+runtime_src = repo_root / "engine" / "crates" / "runtime" / "src"
+if runtime_src.exists():
+    import re
+    forbidden_engine_re = re.compile(r"\bEngineKind::(MySql|Postgres)\b")
+    for rs_path in sorted(runtime_src.rglob("*.rs")):
+        text = rs_path.read_text(encoding="utf-8", errors="ignore")
+        # Stop scanning at `#[cfg(test)]` so unit tests remain free to construct concrete fixtures.
+        non_test_text = text.split("#[cfg(test)]", 1)[0]
+        # Strip line comments (`//...`) and block comments (`/*...*/`) before checking.
+        stripped = re.sub(r"/\*.*?\*/", "", non_test_text, flags=re.DOTALL)
+        for line_no, raw_line in enumerate(stripped.splitlines(), start=1):
+            code_part = raw_line.split("//", 1)[0]
+            if forbidden_engine_re.search(code_part):
+                rel = rs_path.relative_to(repo_root).as_posix()
+                errors.append(
+                    f"tableray-runtime must not branch on concrete EngineKind variants outside tests ({rel}:{line_no}): {code_part.strip()}"
+                )
+
 if errors:
     for err in errors:
         print(f"[BOUNDARY VIOLATION] {err}", file=sys.stderr)
     sys.exit(1)
 
-print("Rust 7-crate DAG, no-I/O domain guard, rustls-only guard, and Swift/asset boundary checks passed.")
+print("Rust 7-crate DAG, no-I/O domain guard, runtime zero-EngineKind guard, rustls-only guard, and Swift/asset boundary checks passed.")
 PY
 
 tr_info "check-boundaries.sh passed."

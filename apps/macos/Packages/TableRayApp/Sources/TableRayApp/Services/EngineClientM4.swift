@@ -81,7 +81,7 @@ public extension EngineClient {
     func executeScriptRun(
         sessionId: UInt64,
         connectionId: String,
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         fullSql: String,
         rowCap: UInt64? = 10000
     ) async throws -> AppScriptRunReport {
@@ -89,7 +89,7 @@ public extension EngineClient {
             let report = try await handle.executeScriptRun(
                 sessionId: sessionId,
                 connectionId: connectionId,
-                dialect: EngineBridgeMapper.toFfiDialect(dialect),
+                engineKind: EngineBridgeMapper.toFfiEngineKind(engineKind),
                 fullSql: fullSql,
                 rowCap: rowCap
             )

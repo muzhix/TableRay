@@ -174,11 +174,11 @@ public actor LiveEngineGridSource: GridSessionSource {
         } else {
             .requiredNoVerify
         }
-        let port = entry.dialect == .mysql84 ? mysqlPort : postgresPort
+        let port = entry.dialect == .mysql ? mysqlPort : postgresPort
         let req = AppSessionConnectRequest(
             connectionId: entry.identity.connectionId,
             configRevision: entry.identity.configRevision,
-            dialect: entry.dialect,
+            engineKind: entry.dialect,
             host: "localhost",
             port: port,
             username: "tableray_ro",

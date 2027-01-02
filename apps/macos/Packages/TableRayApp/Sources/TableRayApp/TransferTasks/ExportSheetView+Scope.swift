@@ -45,7 +45,7 @@ extension ExportSheetView {
                     Text("全量导出将重新向目标库执行以下只读 SQL，请核对后显式确认：")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(SemanticTokens.warningAccent)
-                    ReadOnlySqlCodeView(text: sql, dialect: dialect)
+                    ReadOnlySqlCodeView(text: sql, dialect: engineKind)
                         .frame(minHeight: 54, maxHeight: 78)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                     Toggle("我已核对目标环境与上述 SQL，确认发起全量只读流式导出", isOn: $confirmedSqlReexec)
@@ -210,7 +210,7 @@ extension ExportSheetView {
                 : "含 NULL、空串 \"\"、公式文本、负小数与 UInt64 最大值"
         ) {
             if formatKind == .sql {
-                ReadOnlySqlCodeView(text: sample.previewText, dialect: dialect)
+                ReadOnlySqlCodeView(text: sample.previewText, dialect: engineKind)
                     .frame(minHeight: 86, maxHeight: 120)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             } else {

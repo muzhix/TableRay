@@ -5,11 +5,11 @@ import Testing
 
 @Suite("M5-11: Golden snapshot byte-parity between Swift EngineClient and Rust acceptance")
 struct M5SchemaCompareParityTests {
-    /// SHA-256 of `renderedSqlDeterministic` produced by `./scripts/test-dbs.sh --m5`.
+    /// SHA-256 of `renderedSqlDeterministic` produced by `./scripts/test-dbs.sh --m5` (ME1 version-decoupled header).
     private static let mysqlGoldenSha256 =
-        "698f1a786c6c4f581d4277b2259da52a181b8383acac037d3e6961e3b27e9d9a"
+        "4bb7325bea0843ea45418f59b5c30f093151c1b0bbc45cc42d00d2ccf403a943"
     private static let postgresGoldenSha256 =
-        "f7795ade9871c59ac5aebbbeb2999fd5a2b5fc991f09758b56afd1f2d30c8457"
+        "72693608cc3060c943a2f3071f57ca21fe656499acb64f0c222e0aab0de02bb7"
 
     @Test("MySQL 8.4 golden snapshots match Rust deterministic SQL SHA-256 and risk defaults")
     func mysqlGoldenParityMatchesRustAcceptance() throws {

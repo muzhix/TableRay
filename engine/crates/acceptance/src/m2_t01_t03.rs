@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use tableray_domain::{
-    BrowseSpec, CapabilityLevel, ConnectionId, ConnectionTestFailureKind, Dialect,
+    BrowseSpec, CapabilityLevel, ConnectionId, ConnectionTestFailureKind, EngineKind,
     EphemeralCredential, ErrorCategory, ExecScope, FilterCondition, FilterOperator,
     NamedTypedValue, ObjectIdentity, ObjectType, PaginationStability, RowIdentity, SafetyProfile,
     SessionConnectRequest, SessionPurpose, SortSpec, TlsPolicy, TransactionState, TypedValue,
@@ -425,7 +425,7 @@ async fn verify_mysql_t01_t03(
     let multi_ok = facade
         .execute_sql_multi(
             q_ro.session_id,
-            Dialect::MySql84,
+            EngineKind::MySql,
             "CALL tableray_m2.sp_multi_ok();",
             ExecScope::AllStatements,
             Some(1000),
@@ -452,7 +452,7 @@ async fn verify_mysql_t01_t03(
     let partial = facade
         .execute_sql_multi(
             q_rw.session_id,
-            Dialect::MySql84,
+            EngineKind::MySql,
             "CALL tableray_m2.sp_multi_partial_fail();",
             ExecScope::AllStatements,
             Some(1000),
@@ -483,7 +483,7 @@ async fn verify_mysql_t01_t03(
     let use_res = facade
         .execute_sql_multi(
             q_rw.session_id,
-            Dialect::MySql84,
+            EngineKind::MySql,
             "USE sales_test; BEGIN;",
             ExecScope::AllStatements,
             Some(1000),
@@ -862,7 +862,7 @@ SELECT 999;";
     let partial = facade
         .execute_sql_multi(
             q_rw.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             multi_sql,
             ExecScope::AllStatements,
             Some(1000),
@@ -883,7 +883,7 @@ SELECT 999;";
     let do_res = facade
         .execute_sql_multi(
             q_rw.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             "DO $$ BEGIN PERFORM 1; END $$;",
             ExecScope::AllStatements,
             Some(1000),
@@ -898,7 +898,7 @@ SELECT 999;";
     let aborted = facade
         .execute_sql_multi(
             q_rw.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             "BEGIN;\nSELECT 1 / 0;",
             ExecScope::AllStatements,
             Some(1000),
@@ -915,7 +915,7 @@ SELECT 999;";
     let rejected = facade
         .execute_sql_multi(
             q_rw.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             "SELECT 1;",
             ExecScope::AllStatements,
             Some(1000),
@@ -941,7 +941,7 @@ SELECT 999;";
     let recovered = facade
         .execute_sql_multi(
             q_rw.session_id,
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             "SET search_path TO audit, public;\nSELECT 42::bigint AS ok;",
             ExecScope::AllStatements,
             Some(1000),
@@ -1011,7 +1011,7 @@ fn mysql_req(
     SessionConnectRequest {
         connection_id: conn_id.clone(),
         config_revision: 1,
-        dialect: Dialect::MySql84,
+        engine_kind: EngineKind::MySql,
         host: "127.0.0.1".to_owned(),
         port,
         username: user.to_owned(),
@@ -1041,7 +1041,7 @@ fn pg_req(
     SessionConnectRequest {
         connection_id: conn_id.clone(),
         config_revision: 1,
-        dialect: Dialect::Postgres17,
+        engine_kind: EngineKind::Postgres,
         host: "127.0.0.1".to_owned(),
         port,
         username: user.to_owned(),

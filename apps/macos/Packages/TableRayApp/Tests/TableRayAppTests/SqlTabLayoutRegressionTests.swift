@@ -43,7 +43,7 @@ struct SqlTabLayoutRegressionTests {
                 groupName: "Dev",
                 environmentTag: .dev,
                 safetyProfile: .standard,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 host: "127.0.0.1",
                 port: 3306,
                 username: "root",

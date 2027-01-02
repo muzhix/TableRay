@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tableray_domain::{
     BatchFlow, BatchLimits, BatchSink, BoxFuture, ConnectionId, DEFAULT_MAX_LARGE_CELL_BYTES,
-    DatabaseDriver, Dialect, EngineError, EphemeralCredential, ErrorCategory, NamedTypedValue,
+    DatabaseDriver, EngineError, EngineKind, EphemeralCredential, ErrorCategory, NamedTypedValue,
     ObjectIdentity, ObjectType, RowIdentity, SafetyProfile, SessionConnectRequest,
     SessionGeneration, SessionPurpose, TlsPolicy, TypedBatch, TypedValue,
 };
@@ -40,7 +40,7 @@ pub async fn run_d02_boundary_suite(
 
     run_dialect_d02(
         tableray_mysql::driver(),
-        Dialect::MySql84,
+        EngineKind::MySql,
         mysql_port,
         ca_pem.clone(),
         "sales_test",
@@ -54,7 +54,7 @@ pub async fn run_d02_boundary_suite(
 
     run_dialect_d02(
         tableray_postgres::driver(),
-        Dialect::Postgres17,
+        EngineKind::Postgres,
         pg_port,
         ca_pem,
         "tableray_m0",
@@ -73,7 +73,7 @@ pub async fn run_d02_boundary_suite(
 #[allow(clippy::too_many_arguments)]
 async fn run_dialect_d02(
     driver: Arc<dyn DatabaseDriver>,
-    dialect: Dialect,
+    dialect: EngineKind,
     port: u16,
     ca_pem: String,
     database: &str,
@@ -92,7 +92,7 @@ async fn run_dialect_d02(
             SessionConnectRequest {
                 connection_id: conn_id.clone(),
                 config_revision: 1,
-                dialect,
+                engine_kind: dialect,
                 host: "localhost".to_owned(),
                 port,
                 username: "tableray_ro".to_owned(),
@@ -237,7 +237,7 @@ async fn run_dialect_d02(
             SessionConnectRequest {
                 connection_id: ConnectionId::generate(),
                 config_revision: 1,
-                dialect,
+                engine_kind: dialect,
                 host: "localhost".to_owned(),
                 port,
                 username: "tableray_rw".to_owned(),

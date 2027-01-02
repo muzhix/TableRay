@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Dialect, EngineError, SessionGeneration};
+use crate::{EngineError, EngineKind, SessionGeneration};
 
 /// Physical session isolation role per blueprint §5.1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -49,9 +49,14 @@ pub struct RunEvent {
 /// Static descriptor registered by each compile-time database driver crate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DriverDescriptor {
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub driver_crate: String,
     pub target_server_baseline: String,
+    pub default_port: u16,
+    pub uses_schema_namespace: bool,
+    pub default_schema_name: Option<String>,
+    pub requires_reconnect_on_database_switch: bool,
 }
 
 /// First section of a `ScriptRunReport`: one statement that ran to completion (`blueprint.md §5.2`).

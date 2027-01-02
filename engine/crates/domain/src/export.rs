@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BrowseSpec, ColumnMeta, ConnectionId, Dialect, ObjectIdentity, RowIdentity, TypedRow,
-    UncoveredSchemaItem,
+    BrowseSpec, ColumnMeta, ConnectionId, DialectSqlDumpEmitter, EngineKind, ObjectIdentity,
+    RowIdentity, TypedRow, UncoveredSchemaItem,
 };
 
 /// CSV encoding mode (`blueprint.md §8.1`).
@@ -109,7 +109,8 @@ pub enum SqlInsertStyle {
 /// Configuration for dialect-aware SQL script export & quick SQL dump (`ADR-0013`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SqlExportOptions {
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub content: SqlDumpContent,
     pub insert_style: SqlInsertStyle,
     pub include_column_names: bool,
@@ -130,9 +131,30 @@ pub struct SqlExportOptions {
 
 impl SqlExportOptions {
     #[must_use]
-    pub fn quick_dump(dialect: Dialect, content: SqlDumpContent) -> Self {
+    pub fn quick_dump(engine_kind: EngineKind, content: SqlDumpContent) -> Self {
+        Self::quick_dump_with_fk_default(engine_kind, content, engine_kind == EngineKind::MySql)
+    }
+
+    #[must_use]
+    pub fn quick_dump_for_emitter(
+        emitter: &dyn DialectSqlDumpEmitter,
+        content: SqlDumpContent,
+    ) -> Self {
+        Self::quick_dump_with_fk_default(
+            emitter.engine_kind(),
+            content,
+            emitter.default_disable_foreign_key_checks(),
+        )
+    }
+
+    #[must_use]
+    pub fn quick_dump_with_fk_default(
+        engine_kind: EngineKind,
+        content: SqlDumpContent,
+        disable_foreign_key_checks: bool,
+    ) -> Self {
         Self {
-            dialect,
+            engine_kind,
             content,
             insert_style: SqlInsertStyle::Extended {
                 max_rows_per_stmt: 500,
@@ -142,7 +164,7 @@ impl SqlExportOptions {
             include_drop_table: false,
             drop_cascade: false,
             wrap_in_transaction: true,
-            disable_foreign_key_checks: dialect == Dialect::MySql84,
+            disable_foreign_key_checks,
             sync_auto_increment_or_sequence: true,
             include_indexes_and_constraints: true,
             override_target_table_name: None,
@@ -320,7 +342,8 @@ pub enum CopyAsFormat {
 /// Input payload for `format_rows_copy_as` so clipboard formatting shares exact `TypedValue` + dialect logic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopyAsRequest {
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub target: Option<ObjectIdentity>,
     pub columns: Vec<ColumnMeta>,
     pub rows: Vec<TypedRow>,

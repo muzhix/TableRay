@@ -89,9 +89,10 @@ enum EngineM5BridgeMapper {
         AppMigrationPlan(
             planId: plan.planId,
             allowedAction: plan.allowedAction,
-            dialect: EngineBridgeMapper.fromFfiDialect(plan.dialect),
+            engineKind: EngineBridgeMapper.fromFfiEngineKind(plan.engineKind),
             overallRisk: fromFfiRisk(plan.overallRisk),
             transactionNotice: plan.transactionNotice,
+            compatibilityWarnings: plan.compatibilityWarnings,
             steps: plan.steps.map(fromFfiStep),
             prechecks: plan.prechecks.map(fromFfiPrecheck),
             unselectedItems: plan.unselectedItems,
@@ -138,8 +139,8 @@ enum EngineM5BridgeMapper {
             connectionId: endpoint.connectionId,
             configRevision: endpoint.configRevision,
             accountContext: endpoint.accountContext,
-            dialect: EngineBridgeMapper.fromFfiDialect(endpoint.dialect),
-            dialectVersion: endpoint.dialectVersion,
+            engineKind: EngineBridgeMapper.fromFfiEngineKind(endpoint.engineKind),
+            serverVersion: endpoint.serverVersion,
             database: endpoint.database,
             schema: endpoint.schema
         )

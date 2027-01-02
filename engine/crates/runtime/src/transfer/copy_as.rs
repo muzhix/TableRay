@@ -90,19 +90,19 @@ pub fn format_rows_copy_as(
             include_column_names,
             extended,
         } => {
-            let emitter = facade.sql_dump_emitter(req.dialect)?;
+            let emitter = facade.sql_dump_emitter(req.engine_kind)?;
+            let syntax = facade.syntax(req.engine_kind)?;
             let target = req.target.clone().unwrap_or_else(|| ObjectIdentity {
                 connection_id: tableray_domain::ConnectionId("query_result".to_owned()),
                 config_revision: 0,
                 account_context: String::new(),
                 database: "database".to_owned(),
-                schema: (req.dialect == tableray_domain::Dialect::Postgres17)
-                    .then(|| "public".to_owned()),
+                schema: syntax.default_schema_name().map(str::to_owned),
                 object_type: ObjectType::Table,
                 object_name: "query_result".to_owned(),
             });
             let opts = SqlExportOptions {
-                dialect: req.dialect,
+                engine_kind: req.engine_kind,
                 content: SqlDumpContent::DataOnly,
                 insert_style: if *extended {
                     SqlInsertStyle::Extended {
@@ -134,7 +134,7 @@ pub fn format_rows_copy_as(
             Ok(String::from_utf8_lossy(&buf).into_owned())
         }
         CopyAsFormat::SqlUpdate => {
-            let emitter = facade.sql_dump_emitter(req.dialect)?;
+            let emitter = facade.sql_dump_emitter(req.engine_kind)?;
             let target = req.target.as_ref().ok_or_else(|| {
                 EngineError::new(
                     ErrorCategory::Constraint,

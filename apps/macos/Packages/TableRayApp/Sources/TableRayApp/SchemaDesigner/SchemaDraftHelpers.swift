@@ -3,7 +3,7 @@ import Foundation
 /// Pure, unit-testable helpers for parsing default values and mutating `TableSchemaDraftState`
 /// with accurate per-field diff flags (A6), MySQL attribute preservation (A7), and index reconciliation (A10).
 public enum SchemaDraftHelpers {
-    public static func parseDefaultValue(_ raw: String, dialect: AppDialect) -> AppColumnDefaultKind {
+    public static func parseDefaultValue(_ raw: String, dialect: AppEngineKind) -> AppColumnDefaultKind {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             return .none
@@ -20,7 +20,7 @@ public enum SchemaDraftHelpers {
             || upper.hasPrefix("GEN_RANDOM_UUID(")
             || upper.hasPrefix("UUID_GENERATE_")
             || upper.hasPrefix("NEXTVAL(")
-        if isWrappedExpr || isKnownFunc || (dialect == .postgres17 && trimmed.contains("::")) {
+        if isWrappedExpr || isKnownFunc || (dialect == .postgres && trimmed.contains("::")) {
             return .expression(trimmed)
         }
         return .literal(trimmed)

@@ -128,17 +128,17 @@ private extension ConnectionFormView {
                     .frame(width: ConnectionFormLayout.secondaryFieldWidth)
             }
 
-            ConnectionFormRow("数据库方言") {
-                Picker("数据库方言", selection: $draft.dialect) {
-                    ForEach(AppDialect.allCases, id: \.self) { dialect in
-                        Text(dialect.rawValue).tag(dialect)
+            ConnectionFormRow("数据库引擎") {
+                Picker("数据库引擎", selection: $draft.engineKind) {
+                    ForEach(AppEngineKind.allCases, id: \.self) { engineKind in
+                        Text(engineKind.rawValue).tag(engineKind)
                     }
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .onChange(of: draft.dialect) { _, newDialect in
-                    if draft.port == 3306 || draft.port == 5432 {
-                        draft.port = newDialect == .mysql84 ? 3306 : 5432
+                .onChange(of: draft.engineKind) { oldEngine, newEngine in
+                    if draft.port == oldEngine.defaultPort {
+                        draft.port = newEngine.defaultPort
                     }
                 }
 
@@ -185,7 +185,7 @@ private extension ConnectionFormView {
 
                     ConnectionFormFieldLabel("端口", isRequired: true, isError: portInvalid)
                         .padding(.leading, 4)
-                    TextField(draft.dialect == .mysql84 ? "3306" : "5432", text: portInputBinding)
+                    TextField(String(draft.engineKind.defaultPort), text: portInputBinding)
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospacedDigit())
                         .frame(width: ConnectionFormLayout.portFieldWidth)

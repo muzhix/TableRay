@@ -7,7 +7,7 @@ enum EngineBridgeMapper {
         FfiSessionConnectRequest(
             connectionId: req.connectionId,
             configRevision: req.configRevision,
-            dialect: toFfiDialect(req.dialect),
+            engineKind: toFfiEngineKind(req.engineKind),
             host: req.host,
             port: req.port,
             username: req.username,
@@ -27,10 +27,22 @@ enum EngineBridgeMapper {
         AppSessionHandle(
             sessionId: out.sessionId,
             sessionGen: out.sessionGen,
-            dialect: fromFfiDialect(out.dialect),
+            engineKind: fromFfiEngineKind(out.engineKind),
             purpose: fromFfiPurpose(out.purpose),
             sessionTz: out.sessionTz,
             backendId: out.backendId
+        )
+    }
+
+    static func fromFfiDriverDescriptor(_ desc: FfiDriverDescriptor) -> AppDriverDescriptor {
+        AppDriverDescriptor(
+            engineKind: fromFfiEngineKind(desc.engineKind),
+            driverCrate: desc.driverCrate,
+            targetServerBaseline: desc.targetServerBaseline,
+            defaultPort: desc.defaultPort,
+            usesSchemaNamespace: desc.usesSchemaNamespace,
+            defaultSchemaName: desc.defaultSchemaName,
+            requiresReconnectOnDatabaseSwitch: desc.requiresReconnectOnDatabaseSwitch
         )
     }
 
@@ -142,17 +154,17 @@ enum EngineBridgeMapper {
         }
     }
 
-    static func toFfiDialect(_ dialect: AppDialect) -> FfiDialect {
-        switch dialect {
-        case .mysql84: .mySql84
-        case .postgres17: .postgres17
+    static func toFfiEngineKind(_ engineKind: AppEngineKind) -> FfiEngineKind {
+        switch engineKind {
+        case .mysql: .mySql
+        case .postgres: .postgres
         }
     }
 
-    static func fromFfiDialect(_ dialect: FfiDialect) -> AppDialect {
-        switch dialect {
-        case .mySql84: .mysql84
-        case .postgres17: .postgres17
+    static func fromFfiEngineKind(_ engineKind: FfiEngineKind) -> AppEngineKind {
+        switch engineKind {
+        case .mySql: .mysql
+        case .postgres: .postgres
         }
     }
 

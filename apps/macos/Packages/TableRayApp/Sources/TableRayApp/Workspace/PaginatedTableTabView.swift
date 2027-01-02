@@ -80,6 +80,7 @@ public struct PaginatedTableTabView: View {
                     TableBottomFooterView(
                         state: state,
                         profile: controller.profile,
+                        capabilityMatrix: controller.capabilityMatrix,
                         isApplying: controller.isApplyingRowPlan,
                         canDeleteSchemaSelection: canDeleteSelectedSchemaItem(state: state),
                         deleteSchemaHelpText: deleteSchemaItemHelpText(state: state),
@@ -206,12 +207,16 @@ private extension PaginatedTableTabView {
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("") {
-                guard let state = tabState,
-                      controller.profile.safetyProfile != .readOnlyGuard
-                else { return }
+                guard let state = tabState else { return }
                 if state.subViewMode == .data, state.editDraft.hasChanges {
+                    guard controller.capabilityMatrix?.rowEdit.isExecutableOrVerifiable
+                        ?? (controller.profile.safetyProfile != .readOnlyGuard)
+                    else { return }
                     submitDraft(state: state)
                 } else if state.subViewMode != .data, state.schemaDraft.hasChanges {
+                    guard controller.capabilityMatrix?.singleTableDdl.isExecutableOrVerifiable
+                        ?? (controller.profile.safetyProfile != .readOnlyGuard)
+                    else { return }
                     handleSchemaReturnShortcut(state: state)
                 }
             }

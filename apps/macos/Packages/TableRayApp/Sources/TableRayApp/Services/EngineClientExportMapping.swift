@@ -48,7 +48,7 @@ enum EngineExportBridgeMapper {
             .insertIgnore(maxRowsPerStmt: maxRows, maxBytesPerStmt: maxBytes)
         }
         return FfiSqlExportOptions(
-            dialect: opts.dialect == .mysql84 ? .mySql84 : .postgres17,
+            engineKind: EngineBridgeMapper.toFfiEngineKind(opts.engineKind),
             content: content,
             insertStyle: insertStyle,
             includeColumnNames: opts.includeColumnNames,
@@ -90,7 +90,7 @@ enum EngineExportBridgeMapper {
             .markdownTable
         }
         return FfiCopyAsRequest(
-            dialect: req.dialect == .mysql84 ? .mySql84 : .postgres17,
+            engineKind: EngineBridgeMapper.toFfiEngineKind(req.engineKind),
             target: req.target.map(EngineM2BridgeMapper.toFfiObjectIdentity),
             columns: req.columns.map(toFfiColumnMeta),
             rows: req.rows.map(toFfiRow),

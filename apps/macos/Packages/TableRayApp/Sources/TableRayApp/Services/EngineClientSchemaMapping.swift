@@ -5,8 +5,8 @@ enum EngineSchemaBridgeMapper {
     static func fromFfiSnapshot(_ snap: FfiTableSchemaSnapshot) -> AppTableSchemaSnapshot {
         AppTableSchemaSnapshot(
             identity: EngineM2BridgeMapper.fromFfiObjectIdentity(snap.identity),
-            dialect: EngineBridgeMapper.fromFfiDialect(snap.dialect),
-            dialectVersion: snap.dialectVersion,
+            engineKind: EngineBridgeMapper.fromFfiEngineKind(snap.engineKind),
+            serverVersion: snap.serverVersion,
             snapshotRevision: snap.snapshotRevision,
             schemaDigest: snap.schemaDigest,
             capturedAt: snap.capturedAt,
@@ -139,7 +139,7 @@ extension EngineSchemaBridgeMapper {
     ) -> FfiTableSchemaDraft {
         FfiTableSchemaDraft(
             target: EngineM2BridgeMapper.toFfiObjectIdentity(snapshot.identity),
-            dialect: EngineBridgeMapper.toFfiDialect(snapshot.dialect),
+            engineKind: EngineBridgeMapper.toFfiEngineKind(snapshot.engineKind),
             baseSnapshotRevision: snapshot.snapshotRevision,
             baseSchemaDigest: snapshot.schemaDigest,
             alterTable: draft.alterTable.flatMap { $0.isEmpty ? nil : toFfiAlterTable($0) },
@@ -258,7 +258,7 @@ extension EngineSchemaBridgeMapper {
             planId: plan.planId,
             target: EngineM2BridgeMapper.fromFfiObjectIdentity(plan.target),
             postApplyTarget: EngineM2BridgeMapper.fromFfiObjectIdentity(plan.postApplyTarget),
-            dialect: EngineBridgeMapper.fromFfiDialect(plan.dialect),
+            engineKind: EngineBridgeMapper.fromFfiEngineKind(plan.engineKind),
             baseSnapshotRevision: plan.baseSnapshotRevision,
             baseSchemaDigest: plan.baseSchemaDigest,
             eligibility: fromFfiEligibility(plan.eligibility),

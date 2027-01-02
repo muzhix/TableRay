@@ -6,13 +6,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BrowsePageResult, BrowseSpec, CapabilityMatrix, ColumnMeta, CompareEndpointDisplay,
-    CompareEndpointIdentity, ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES, DatabaseEntry,
-    DatabaseSchemaSnapshot, Dialect, DriverDescriptor, EngineError, EphemeralCredential,
-    ErrorCategory, ExecutionPhase, ImportConflictStrategy, KnownEffect, MultiResultExecutionReport,
-    ObjectIdentity, ObjectSummary, SafetyProfile, SchemaNamespaceEntry, SessionGeneration,
-    SessionPurpose, SnapshotScopeKind, SqlDumpHeaderContext, SqlExportOptions, SqlStatementSpan,
-    SshPolicy, TableEditCapability, TableKeyInfo, TableSchemaSnapshot, TlsPolicy, TransactionState,
-    TypedBatch, TypedValue, UncoveredSchemaItem,
+    CompareEndpointIdentity, ConnectionId, CreateTableDraft, DEFAULT_PREVIEW_THRESHOLD_BYTES,
+    DatabaseEntry, DatabaseSchemaSnapshot, DdlPlanStep, DialectNormalizer, DialectSqlEmitter,
+    DialectTableMeta, DriverDescriptor, EngineError, EngineFeatureFlags, EngineKind,
+    EphemeralCredential, ErrorCategory, ExecutionPhase, ImportConflictStrategy, KnownEffect,
+    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, SafetyProfile, SchemaNamespaceEntry,
+    ServerVersion, SessionGeneration, SessionPurpose, SnapshotScopeKind, SqlDumpHeaderContext,
+    SqlExportOptions, SqlLexerProfile, SqlStatementSpan, SshPolicy, TableEditCapability,
+    TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot, TlsPolicy, TransactionState, TypedBatch,
+    TypedValue, UncoveredSchemaItem,
 };
 
 /// Object-safe boxed future using only `core::future::Future` (keeps `tableray-domain` 100% `tokio`-free).
@@ -74,7 +76,7 @@ pub trait TunnelProvider: Send + Sync {
 pub struct SessionConnectRequest {
     pub connection_id: ConnectionId,
     pub config_revision: u64,
-    pub dialect: Dialect,
+    pub engine_kind: EngineKind,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -151,7 +153,7 @@ pub trait DriverCancelHandle: Send + Sync {
 
 /// Single isolated physical database session managed exclusively by `tableray-runtime`.
 pub trait DriverSession: Send {
-    fn dialect(&self) -> Dialect;
+    fn engine_kind(&self) -> EngineKind;
     fn session_gen(&self) -> SessionGeneration;
     fn purpose(&self) -> SessionPurpose;
     fn session_tz(&self) -> &str;
@@ -160,6 +162,11 @@ pub trait DriverSession: Send {
     fn current_database(&self) -> Option<String>;
     fn current_search_path(&self) -> Option<String>;
     fn cancel_handle(&self) -> Arc<dyn DriverCancelHandle>;
+
+    /// Handshake-cached `CapabilityMatrix` for zero-roundtrip engine write hard-gating (`ADR-0014`).
+    fn cached_capability_matrix(&self) -> Option<CapabilityMatrix> {
+        None
+    }
 
     /// Probes server version, account context, and five-state `CapabilityMatrix`.
     fn inspect_capabilities<'a>(
@@ -225,7 +232,7 @@ pub trait DriverSession: Send {
                 KnownEffect::None,
                 false,
                 "当前驱动会话未实现批量结构快照采集。",
-                "请使用支持跨环境结构比较的 MySQL 8.4 或 PostgreSQL 17 驱动。",
+                "请使用支持跨环境结构比较的 MySQL 或 PostgreSQL 驱动。",
             ))
         })
     }
@@ -330,7 +337,7 @@ pub trait DriverSession: Send {
                 KnownEffect::None,
                 false,
                 "当前驱动会话未实现批量参数化导入。",
-                "请使用支持批量导入的 MySQL 8.4 或 PostgreSQL 17 驱动。",
+                "请使用支持批量导入的 MySQL 或 PostgreSQL 驱动。",
             ))
         })
     }
@@ -358,12 +365,86 @@ pub trait DatabaseDriver: Send + Sync {
     ) -> BoxFuture<'a, Result<Box<dyn DriverSession>, EngineError>>;
 }
 
-/// Pure, I/O-free dialect SQL dump & Copy-As emitter SPI (`ADR-0013`).
+/// Pure, I/O-free static dialect syntax primitive SPI (`ADR-0014`).
+pub trait DialectSyntax: Send + Sync {
+    fn engine_kind(&self) -> EngineKind;
+    fn default_port(&self) -> u16;
+    fn uses_schema_namespace(&self) -> bool;
+    fn default_schema_name(&self) -> Option<&'static str>;
+    fn requires_reconnect_on_database_switch(&self) -> bool;
+    fn quote_identifier(&self, ident: &str) -> String;
+    fn qualify_object(&self, target: &ObjectIdentity) -> String;
+    /// 1-based parameter placeholder: MySQL returns `"?"`, PostgreSQL returns `"$1"`, `"$2"`, ...
+    fn bind_placeholder(&self, one_based_index: usize) -> String;
+    /// Case-insensitive LIKE operator: MySQL `"LIKE"`, PostgreSQL `"ILIKE"`.
+    fn case_insensitive_like_op(&self) -> &'static str;
+    fn supports_drop_table_cascade(&self) -> bool;
+    /// Empty INSERT statement when all columns rely on database defaults.
+    fn emit_empty_insert_sql(&self, qualified_table: &str) -> String;
+    /// Empty dialect table metadata fallback used when post-DDL readback fails.
+    fn empty_table_meta_fallback(&self) -> DialectTableMeta;
+    /// Pure lexical profile for statement splitting.
+    fn lexer_profile(&self) -> SqlLexerProfile;
+    /// Formats a single `TypedValue` literal for human-readable grid draft preview SQL (no column meta).
+    fn format_preview_literal(&self, value: &TypedValue) -> String;
+    /// Optional `CREATE SCHEMA IF NOT EXISTS ...` statement for schema-namespaced engines (PG: Some, MySQL: None).
+    fn create_schema_if_not_exists_sql(&self, _schema_name: &str) -> Option<String> {
+        None
+    }
+    /// Optional target-database confirmation comment for exported migration scripts (MySQL: `USE ...`, PG: None).
+    fn migration_target_db_hint(&self, _database: &str) -> Option<String> {
+        None
+    }
+    /// Sample `CREATE TABLE` SQL used in the live Export Preview sheet.
+    fn sample_preview_create_table_sql(&self) -> &'static str;
+}
+
+/// Pure dialect steps compiled by `DialectDdlPlanner` and assembled into `SingleTableDdlPlan` by `tableray-runtime`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledDdlSteps {
+    pub steps: Vec<DdlPlanStep>,
+    pub post_apply_target: ObjectIdentity,
+    pub transaction_notice: String,
+    pub warnings: Vec<String>,
+}
+
+/// Pure, I/O-free single-table DDL compiler SPI (`ADR-0014`).
+pub trait DialectDdlPlanner: Send + Sync {
+    fn engine_kind(&self) -> EngineKind;
+
+    /// Whether DDL steps can be wrapped inside an explicit rollbackable transaction (PG: true, MySQL: false).
+    fn supports_transactional_ddl(&self) -> bool;
+
+    /// Compiles a `TableSchemaDraft` against its optional baseline `TableSchemaSnapshot` into ordered DDL steps.
+    fn compile_alter_table_steps(
+        &self,
+        snapshot: Option<&TableSchemaSnapshot>,
+        draft: &TableSchemaDraft,
+        server_version: Option<&ServerVersion>,
+        features: Option<&EngineFeatureFlags>,
+    ) -> Result<CompiledDdlSteps, EngineError>;
+
+    /// Compiles a `CreateTableDraft` into ordered DDL steps.
+    fn compile_create_table_steps(
+        &self,
+        draft: &CreateTableDraft,
+        server_version: Option<&ServerVersion>,
+        features: Option<&EngineFeatureFlags>,
+    ) -> Result<CompiledDdlSteps, EngineError>;
+}
+
+/// Pure, I/O-free dialect SQL dump & Copy-As emitter SPI (`ADR-0013`, `ADR-0014`).
 ///
 /// Implemented by `tableray-mysql` and `tableray-postgres`, injected into `CoreEngineFacade`
 /// by `tableray-ffi` and `tableray-acceptance` so `tableray-runtime` stays driver-free.
 pub trait DialectSqlDumpEmitter: Send + Sync {
-    fn dialect(&self) -> Dialect;
+    fn engine_kind(&self) -> EngineKind;
+
+    /// Whether table data rows are wrapped in explicit `BEGIN`/`COMMIT` blocks during SQL dump.
+    fn wraps_table_data_in_tx(&self) -> bool;
+
+    /// Default setting for `disable_foreign_key_checks` in quick SQL dumps.
+    fn default_disable_foreign_key_checks(&self) -> bool;
 
     /// File header comment documenting dialect, source scope, timestamp, snapshot mode, and uncovered objects.
     fn emit_file_header(&self, ctx: &SqlDumpHeaderContext, opts: &SqlExportOptions) -> String;
@@ -421,6 +502,43 @@ pub trait DialectSqlDumpEmitter: Send + Sync {
 
     /// Statement executed on the `Browse` session to close the consistent snapshot transaction.
     fn consistent_snapshot_end_sql(&self) -> &'static str;
+}
+
+/// Complete adapter bundle submitted by a single database engine crate to `CoreEngineFacade` (`ADR-0014`).
+#[derive(Clone)]
+pub struct EngineRegistration {
+    pub driver: Arc<dyn DatabaseDriver>,
+    pub syntax: Arc<dyn DialectSyntax>,
+    pub ddl_planner: Arc<dyn DialectDdlPlanner>,
+    pub normalizer: Arc<dyn DialectNormalizer>,
+    pub migration_emitter: Arc<dyn DialectSqlEmitter>,
+    pub sql_dump_emitter: Arc<dyn DialectSqlDumpEmitter>,
+}
+
+impl EngineRegistration {
+    /// Verifies that all 6 adapters in this registration declare the exact same `EngineKind`.
+    pub fn validate_consistency(&self) -> Result<EngineKind, EngineError> {
+        let kind = self.driver.descriptor().engine_kind;
+        let all_match = self.syntax.engine_kind() == kind
+            && self.ddl_planner.engine_kind() == kind
+            && self.normalizer.engine_kind() == kind
+            && self.migration_emitter.engine_kind() == kind
+            && self.sql_dump_emitter.engine_kind() == kind;
+        if !all_match {
+            return Err(EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!(
+                    "引擎注册包 `{}` 内部 SPI 的 EngineKind 不一致。",
+                    kind.as_slug()
+                ),
+                "请检查驱动 crate 的 registration() 装配，确保 6 个适配器绑定同一 EngineKind。",
+            ));
+        }
+        Ok(kind)
+    }
 }
 
 /// Validates a SQL identifier before dialect quoting (rejects empty names and NUL bytes).

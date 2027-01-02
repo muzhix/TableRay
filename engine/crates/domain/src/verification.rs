@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{ConnectionId, Dialect, ObjectIdentity};
+use crate::{ConnectionId, EngineKind, ObjectIdentity};
 
 /// Origin of a persisted `VerificationItem` (ADR-0002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -75,7 +75,8 @@ pub struct QueryHistoryPage {
 pub struct SavedQueryEntry {
     pub saved_query_id: String,
     pub connection_id: Option<ConnectionId>,
-    pub dialect: Option<Dialect>,
+    #[serde(alias = "dialect")]
+    pub engine_kind: Option<EngineKind>,
     pub title: String,
     pub database_name: Option<String>,
     pub schema_name: Option<String>,
@@ -92,7 +93,8 @@ pub struct SavedQueryEntry {
 pub struct SavedQueryDraft {
     pub saved_query_id: Option<String>,
     pub connection_id: Option<ConnectionId>,
-    pub dialect: Option<Dialect>,
+    #[serde(alias = "dialect")]
+    pub engine_kind: Option<EngineKind>,
     pub title: String,
     pub database_name: Option<String>,
     pub schema_name: Option<String>,

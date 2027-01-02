@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{ConnectionId, Dialect, SafetyProfile, TlsPolicy};
+use crate::{ConnectionId, EngineKind, SafetyProfile, TlsPolicy};
 
 /// System semantic color token for `EnvironmentTag` (never raw RGB/Hex).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -82,7 +82,8 @@ pub struct ConnectionProfile {
     pub group_name: String,
     pub environment_tag: EnvironmentTag,
     pub safety_profile: SafetyProfile,
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -100,7 +101,7 @@ impl ConnectionProfile {
     /// Display-only fields (`name`, `group_name`, `environment_tag`) intentionally do NOT trigger revision bump.
     #[must_use]
     pub fn identity_or_security_changed(&self, draft: &ProfileDraft) -> bool {
-        self.dialect != draft.dialect
+        self.engine_kind != draft.engine_kind
             || self.host != draft.host
             || self.port != draft.port
             || self.username != draft.username
@@ -126,7 +127,8 @@ pub struct ProfileDraft {
     pub group_name: String,
     pub environment_tag: EnvironmentTag,
     pub safety_profile: SafetyProfile,
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -153,7 +155,8 @@ pub struct SanitizedProfileExport {
     pub group_name: String,
     pub environment_tag: EnvironmentTag,
     pub safety_profile: SafetyProfile,
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -194,7 +197,7 @@ impl From<&ConnectionProfile> for SanitizedProfileExport {
             group_name: profile.group_name.clone(),
             environment_tag: profile.environment_tag.clone(),
             safety_profile: profile.safety_profile,
-            dialect: profile.dialect,
+            engine_kind: profile.engine_kind,
             host: profile.host.clone(),
             port: profile.port,
             username: profile.username.clone(),
@@ -225,7 +228,7 @@ mod tests {
             group_name: "Local".to_owned(),
             environment_tag: EnvironmentTag::dev(),
             safety_profile: SafetyProfile::Standard,
-            dialect: Dialect::MySql84,
+            engine_kind: EngineKind::MySql,
             host: "127.0.0.1".to_owned(),
             port: 13306,
             username: "tableray_ro".to_owned(),
@@ -248,7 +251,7 @@ mod tests {
             group_name: "Team A".to_owned(),
             environment_tag: EnvironmentTag::test(),
             safety_profile: profile.safety_profile,
-            dialect: profile.dialect,
+            engine_kind: profile.engine_kind,
             host: profile.host.clone(),
             port: profile.port,
             username: profile.username.clone(),
@@ -270,7 +273,7 @@ mod tests {
             group_name: profile.group_name.clone(),
             environment_tag: profile.environment_tag.clone(),
             safety_profile: SafetyProfile::Protected,
-            dialect: profile.dialect,
+            engine_kind: profile.engine_kind,
             host: profile.host.clone(),
             port: profile.port,
             username: profile.username.clone(),

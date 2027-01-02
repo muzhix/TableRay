@@ -10,7 +10,7 @@ public extension SchemaCompareViewModel {
         let dDb = desiredDatabase.trimmingCharacters(in: .whitespacesAndNewlines)
         let tDb = targetDatabase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !dDb.isEmpty, dDb == tDb else { return false }
-        if desiredProfile?.dialect == .postgres17 {
+        if desiredProfile?.engineKind == .postgres {
             let dSchema = desiredSchema.trimmingCharacters(in: .whitespacesAndNewlines)
             let tSchema = targetSchema.trimmingCharacters(in: .whitespacesAndNewlines)
             return dSchema == tSchema
@@ -20,7 +20,7 @@ public extension SchemaCompareViewModel {
 
     /// Merged table choices from desired & target endpoints for single-table scope selection.
     var mergedTableChoices: [SchemaCompareTableChoice] {
-        let isPgWholeDb = desiredProfile?.dialect == .postgres17
+        let isPgWholeDb = desiredProfile?.engineKind == .postgres
             && desiredSchema.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && targetSchema.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
@@ -64,12 +64,12 @@ public extension SchemaCompareViewModel {
         if isTarget {
             targetConnectionId = connectionId
             targetDatabase = profile?.defaultDatabase ?? ""
-            targetSchema = profile?.dialect == .postgres17 ? "public" : ""
+            targetSchema = profile?.engineKind == .postgres ? "public" : ""
             targetDiscovery.resetForConnectionChange()
         } else {
             desiredConnectionId = connectionId
             desiredDatabase = profile?.defaultDatabase ?? ""
-            desiredSchema = profile?.dialect == .postgres17 ? "public" : ""
+            desiredSchema = profile?.engineKind == .postgres ? "public" : ""
             desiredDiscovery.resetForConnectionChange()
         }
         Task { await refreshEndpointDiscovery(isTarget: isTarget, forceNetwork: false) }
@@ -92,7 +92,7 @@ public extension SchemaCompareViewModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !currentDb.isEmpty else { return }
 
-        if profile.dialect == .postgres17 {
+        if profile.engineKind == .postgres {
             await loadSchemasForSide(
                 profile: profile,
                 database: currentDb,
@@ -119,7 +119,7 @@ public extension SchemaCompareViewModel {
         let database = (isTarget ? targetDatabase : desiredDatabase)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !database.isEmpty else { return }
-        if profile.dialect == .postgres17 {
+        if profile.engineKind == .postgres {
             await loadSchemasForSide(profile: profile, database: database, isTarget: isTarget, forceNetwork: false)
         }
         await loadTablesForSide(profile: profile, database: database, isTarget: isTarget, forceNetwork: false)
@@ -303,7 +303,7 @@ private extension SchemaCompareViewModel {
     ) async {
         let rawSchema = (isTarget ? targetSchema : desiredSchema)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let schemaOpt: String? = (profile.dialect == .postgres17 && !rawSchema.isEmpty) ? rawSchema : nil
+        let schemaOpt: String? = (profile.engineKind == .postgres && !rawSchema.isEmpty) ? rawSchema : nil
         let cacheKey = "\(profile.connectionId)::\(database)::\(schemaOpt ?? "*")"
 
         let state = isTarget ? targetDiscovery : desiredDiscovery

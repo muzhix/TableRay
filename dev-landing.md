@@ -231,7 +231,8 @@ TableRay/
 ├── AGENTS.md                             # M0 建立：AI 协作红线、权威顺序与脚本入口
 ├── .github/
 │   └── workflows/
-│       ├── ci.yml                        # 双轨 CI：engine-linux（双库集成+故障注入）+ macos-app（构建+单测）
+│       ├── ci.yml                        # PR 双轨 CI：engine-linux（8.4 + 17 快轨集成与故障注入）+ macos-app（构建+单测）
+│       ├── multi-version-matrix.yml      # Nightly / 手动 / 发版前全版本矩阵（MySQL 5.7/8.0/8.4/9.1、MariaDB 11.4、PG 12–18）
 │       └── release.yml                   # Tag / 手动触发：Release 构建并发布可供下载的 DMG
 ├── rust-toolchain.toml                   # 锁定 Rust 版本与组件
 ├── .swiftformat                          # Swift 格式化规则
@@ -271,7 +272,8 @@ TableRay/
 │   ├── check.sh                          # 唯一权威验收脚本（本地与 CI 完全一致）
 │   ├── build-macos.sh                    # 编译打包 TableRay.app（支持 --auto-rust / --skip-rust）
 │   ├── dev-macos.sh                      # 本地快速增量构建、重启与 --watch 文件监听热重启
-│   ├── test-dbs.sh                       # 运行真实 MySQL 8.4 + PostgreSQL 17 集成与故障注入测试（支持 --mysql / --pg）
+│   ├── test-dbs.sh                       # 运行 PR 快轨 MySQL 8.4 + PostgreSQL 17 集成与故障注入测试（支持 --mysql / --pg）
+│   ├── test-dbs-matrix.sh                # 逐容器运行多版本 Docker 验收矩阵（MySQL 5.7/8.0/8.4/9.1、MariaDB 11.4、PG 12–18）
 │   ├── bench-results.sh                  # 宽表/百万行导出性能与内存采样基准
 │   ├── bump_version.sh                   # 一键同步调整 Rust workspace、Cargo.lock 与 macOS Info.plist 版本号
 │   └── package-dmg.sh                    # 构建 Release TableRay.app 并打包 TableRay-<版本>-macOS.dmg
@@ -317,11 +319,11 @@ flowchart TB
 
 | Crate | 边界类型 | 职责 | 对应蓝图 |
 |---|---|---|---|
-| `tableray-domain` | `OPEN` | 纯无 I/O 领域模型：`ObjectIdentity`（含可选 `schema`）、`SafetyProfile`、`CapabilityMatrix`、`TypedValue`、`SchemaSnapshot`（通用骨架 + 强类型方言扩展枚举）、`SchemaDiff`、`ChangePlan`、`VerificationItem`、`EngineError` 及 `DatabaseDriver` / `DialectNormalizer` / `DialectSqlEmitter` / `DialectSqlDumpEmitter` / `TunnelProvider` SPI trait | `蓝图 §4–§8, §11, 附录 B` |
+| `tableray-domain` | `OPEN` | 纯无 I/O 领域模型：`EngineKind`、`ServerVersion`、`ServerFlavor`、`SupportTier`、`EngineFeatureFlags`、`ObjectIdentity`（含可选 `schema`）、`SafetyProfile`、`CapabilityMatrix`、`TypedValue`、`SchemaSnapshot`（通用骨架 + 强类型方言扩展枚举）、`SchemaDiff`、`ChangePlan`、`VerificationItem`、`EngineError`、`EngineRegistration` 及 5 个纯无 I/O 方言 SPI（`DialectSyntax` / `DialectDdlPlanner` / `DialectNormalizer` / `DialectSqlEmitter` / `DialectSqlDumpEmitter`）+ `DatabaseDriver` / `TunnelProvider` SPI trait（`ADR-0014`） | `蓝图 §4–§8, §11, 附录 B` |
 | `tableray-transport` | `CLOSED` | 窄职责基础设施层：双驱动共用 `rustls` 四档 `ServerCertVerifier` 与 OpenSSH 隧道租约管理（`BatchMode` / `SSH_ASKPASS`、主机密钥校验与进程组清理） | `蓝图 §4.2, §12.4` |
-| `tableray-runtime` | `CLOSED` | 全部核心业务编排：连接修订管理、会话与代次调度、背压分块缓冲、防竞态取消状态机、整行锁定复核（`ADR-0001`）、确定性差异与迁移脚本编排、CSV/JSON 流式交换、统一任务与待核实项持久化（`ADR-0002`） | `蓝图 §4–§10, §12` |
-| `tableray-mysql` | `CLOSED` | 实现 `tableray-domain` 的 MySQL 8.4 驱动与方言 SPI：`mysql_async` 封装、`information_schema` 快照采集、MySQL 8.4 规范化器与 SQL 生成器、`KILL QUERY` 控制与 `transaction_read_only` 下发 | `蓝图 §4.2, §5.3, §7.2` |
-| `tableray-postgres` | `CLOSED` | 实现 `tableray-domain` 的 PostgreSQL 17 驱动与方言 SPI：`tokio-postgres`（Extended Query 优先）、`pg_catalog` + `information_schema` 三层快照采集、PostgreSQL 17 规范化器与 SQL 生成器、`CancelToken` / `pg_cancel_backend` 控制、`InTransactionAborted` 追踪与 `CHARACTERISTICS AS TRANSACTION READ ONLY` 下发 | `蓝图 §4.2, §5.2–§5.3, §7.2` |
+| `tableray-runtime` | `CLOSED` | 全部核心业务编排（零具体引擎分支）：连接修订管理、会话与代次调度、背压分块缓冲、防竞态取消状态机、整行锁定复核（`ADR-0001`）、写入口零往返 `CapabilityMatrix` 硬门控（`ADR-0014`）、通用单表 DDL 风险分级与计划组装、确定性差异与迁移脚本编排、流式导出/导入、统一任务与待核实项持久化（`ADR-0002`） | `蓝图 §4–§10, §12` |
+| `tableray-mysql` | `CLOSED` | 实现 `tableray-domain` 的 MySQL 多版本驱动（`5.7 / 8.0 / 8.4 / 9.x` + 非官方变体安全识别）与全部 5 个 MySQL 方言 SPI：`mysql_async` 封装、版本化 `information_schema` 与系统变量路由（`tx_read_only` / `transaction_read_only`、`server_uuid` / `server_id`）、MySQL 语法/DDL/规范化/迁移/转储实现、`KILL QUERY` 控制与 `ReadOnlyGuard` 下发 | `蓝图 §4.2, §5.3, §7.2` |
+| `tableray-postgres` | `CLOSED` | 实现 `tableray-domain` 的 PostgreSQL 多版本驱动（`12–18` + 非官方变体安全降级回退）与全部 5 个 PG 方言 SPI：`tokio-postgres`（Extended Query 优先）、基于 `server_version_num` 的版本化 `pg_catalog` 路由（含 PG 18 虚拟生成列 `attgenerated = 'v'` 识别与 `information_schema` 只读回退）、PG 语法/DDL/规范化/迁移/转储实现、`CancelToken` / `pg_cancel_backend` 控制、`InTransactionAborted` 追踪与 `CHARACTERISTICS AS TRANSACTION READ ONLY` 下发 | `蓝图 §4.2, §5.2–§5.3, §7.2` |
 | `tableray-ffi` | 组装层 | 唯一同时可见 `runtime`、`mysql` 与 `postgres` 的运行期组装点：编译期注册双引擎驱动，暴露拉取式长轮询与批次 UniFFI 接口（`ADR-0003`） | `蓝图 §3, §11` |
 | `tableray-acceptance` | 测试组装层 | 脱离 AppKit/Keychain 直接驱动 `runtime + mysql + postgres`，内嵌本地真实 TCP 协议帧故障注入代理，按 `T01–T06` 跑通双库契约、断线复现与离线快照一致性测试 | `蓝图 §6, §7.2, §14` |
 
@@ -329,7 +331,7 @@ flowchart TB
 - `tableray-runtime` **严禁**依赖 `tableray-mysql`、`tableray-postgres` 或 `tableray-transport`；`tableray-mysql` 与 `tableray-postgres` 彼此**严禁**互相依赖。
 - `tableray-domain` **严禁**引入网络、异步运行时（`tokio`）、`rustls`、文件系统或 SQLite 驱动，保持纯确定性可单测。
 - 跨 crate 调用只能通过各 crate 根 `lib.rs` 暴露的公开门面与 DTO，内部子模块统一 `pub(crate)`。
-- `scripts/check-boundaries.sh` 在 `scripts/check.sh` 中解析 `cargo metadata --no-deps`，自动断言上述有向无环图（DAG）与禁入依赖列表，违规即失败。
+- `scripts/check-boundaries.sh` 在 `scripts/check.sh` 中解析 `cargo metadata --no-deps`，自动断言上述有向无环图（DAG）与禁入依赖列表，并静态扫描 `engine/crates/runtime/src/` 非测试代码阻断任何 `EngineKind::MySql` / `EngineKind::Postgres` 硬编码分支（`ADR-0014`），违规即失败。
 
 ### 5.2 `tableray-runtime` 包结构（按业务域分包）
 
@@ -378,7 +380,7 @@ default_batch_rows = 500         # 蓝图 §8.2 分批遇错即停默认批次
 - **时间与 JSON**：所有落库时间戳统一 UTC ISO-8601（`RFC 3339`）；半结构化契约体（`tls_policy_json`、`steps_json`、`scope_target_json` 等）存为 UTF-8 JSON 列并带版本字段 `schema_v`。
 - **单写与 WAL**：打开连接即启用 `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`；所有写操作收敛至 `storage` 模块内的单一写通道。
 - **不可变迁移与升级保护**：
-  - 迁移脚本位于 `engine/crates/runtime/migrations/`，按 `V001__init.sql`、`V002__...sql` 顺序内嵌编译；**已发布迁移文件视为不可变，严禁原地修改，变更必须追加新版本号**。
+  - 迁移脚本位于 `engine/crates/runtime/migrations/`，按 `V001__init.sql` ～ `V006__multi_engine_dialect.sql` 顺序内嵌编译；**已发布迁移文件视为不可变，严禁原地修改，变更必须追加新版本号**。其中 `V006` 采用事务外暂关 `PRAGMA foreign_keys = OFF` + SQLite 12 步安全重建 + 事务内 `PRAGMA foreign_key_check` 断言 0 行 + 恢复 `ON` 的流程，将 `connection_profiles`、`schema_snapshots`、`saved_queries` 的 `dialect` 列统一更名为 `engine_kind` 并改用开放非空 `CHECK`（`ADR-0014`），避免级联误删外键子表。
   - 启动检查 `PRAGMA user_version`：若库版本 `> 当前程序支持版本`，**拒绝写入并明确提示降级不兼容**；若库版本 `< 当前版本`，先原子拷贝 `tableray.db.bak-v<old>-<ts>` 再在事务内执行增量迁移并记录 `format_migrations`。
 
 ---
@@ -539,7 +541,8 @@ apps/macos/Packages/TableRayApp/
 ./scripts/check.sh             # 【唯一权威验收】格式 + clippy + cargo-deny + 边界 DAG + 绑定零漂移 + Rust 单测 + SwiftLint + Swift 单测
 ./scripts/build-macos.sh       # 构建 TableRay.app（支持 --debug / --beta / --release / --auto-rust / --skip-rust）
 ./scripts/dev-macos.sh         # 本地快速 Debug 增量构建并重启 TableRay.app（支持 --watch 监听自动重编重启）
-./scripts/test-dbs.sh          # 运行真实 MySQL 8.4 + PostgreSQL 17 集成测试、并发冲突与断线故障注入（支持 --mysql / --pg）
+./scripts/test-dbs.sh          # 运行 PR 快轨真实 MySQL 8.4 + PostgreSQL 17 集成测试、并发冲突与断线故障注入（支持 --mysql / --pg）
+./scripts/test-dbs-matrix.sh   # 逐容器运行多版本 Docker 验收矩阵（MySQL 5.7/8.0/8.4/9.1、MariaDB 11.4、PG 12–18）
 ./scripts/bench-results.sh     # 运行 200 列宽表与 100 万行流式导出性能/内存采样
 ./scripts/bump_version.sh      # 一键同步调整整个项目的版本号（支持 show / --check / major / minor / patch / build / X.Y.Z[-pre]）
 ./scripts/package-dmg.sh       # 构建 Release TableRay.app 并打包 TableRay-<版本>-macOS.dmg（支持 --unsigned / --skip-build）
@@ -553,6 +556,7 @@ apps/macos/Packages/TableRayApp/
 |---|---|---|
 | **`engine-linux`** | `ubuntu-latest` + 原生 GitHub `services:`（`mysql:8.4.4` & `postgres:17.2`） | `rustfmt`、`clippy -D warnings`、`cargo-deny`、`check-boundaries.sh`、Rust 单测、完整 `tableray-acceptance` 双库集成与真实 TCP 断线故障注入 |
 | **`macos-app`** | `macos-15`（Apple Silicon） | `gen-bindings.sh --check`、`gen-bindings.sh` 组装 gitignore 的 `TableRayCoreFFI.xcframework`、`swiftformat`、`swiftlint`、`swift test`（`TableRayApp` 包秒级单测）、`build-macos.sh` |
+| **`multi-version-matrix`**（Nightly / 手动 / 发版前） | `ubuntu-latest` + `strategy.matrix` 多版本容器 | 经 `scripts/test-dbs-matrix.sh` 与 `tableray-acceptance --suite me1` 覆盖 MySQL `5.7 / 8.0 / 8.4 / 9.1`、MariaDB `11.4`、PG `12 / 14 / 16 / 17 / 18` 及全部 Tier 1 代表性 `TCP RST` 故障注入 |
 
 ### 10.4 Release DMG 流水线（`.github/workflows/release.yml`）
 

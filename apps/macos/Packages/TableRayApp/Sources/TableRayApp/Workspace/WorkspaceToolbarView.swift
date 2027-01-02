@@ -127,10 +127,10 @@ public struct WorkspaceContextCapsule: View {
         var parts: [String] = []
         if !isCompact {
             if let caps = capabilityMatrix {
-                let shortDialect = caps.dialect == .mysql84 ? "MySQL" : "PG"
-                parts.append("\(shortDialect) \(caps.serverVersion)")
+                let versionPart = caps.parsedVersion?.shortVersion ?? caps.serverVersion
+                parts.append("\(caps.serverFlavorLabel) \(versionPart)")
             } else {
-                parts.append(profile.dialect.rawValue)
+                parts.append(profile.engineKind.rawValue)
             }
         }
         parts.append(profile.name)
@@ -202,7 +202,10 @@ struct WorkspaceConnectionDetailsPopover: View {
                 detailRow("连接配置", value: profile.name)
                 detailRow("地址", value: "\(profile.host):\(String(profile.port))")
                 detailRow("账号", value: profile.username)
-                detailRow("方言引擎", value: versionSummary)
+                detailRow("数据库引擎", value: versionSummary)
+                if let caps = capabilityMatrix {
+                    detailRow("支持等级", value: caps.supportTier.badgeLabel)
+                }
                 detailRow("TLS 策略", value: tlsSummary)
                 if case let .openSsh(bastionHost, bastionPort, bastionUser, _, _) = profile.sshPolicy {
                     detailRow("SSH 隧道", value: "\(bastionUser)@\(bastionHost):\(String(bastionPort))")
@@ -248,9 +251,9 @@ struct WorkspaceConnectionDetailsPopover: View {
     }
 
     private var versionSummary: String {
-        guard let caps = capabilityMatrix else { return profile.dialect.rawValue }
-        let verified = caps.baselineVerified ? "" : "（未验证版本）"
-        return "\(caps.dialect.rawValue) · \(caps.serverVersion)\(verified)"
+        guard let caps = capabilityMatrix else { return profile.engineKind.rawValue }
+        let versionText = caps.parsedVersion?.shortVersion ?? caps.serverVersion
+        return "\(caps.serverFlavorLabel) · \(versionText)"
     }
 
     private var tlsSummary: String {

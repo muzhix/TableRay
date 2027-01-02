@@ -25,7 +25,7 @@ struct TableSchemaColumnInspectorForm: View {
         let editable = canEdit && !isDropped
         let supportsCharset = SchemaCharsetCatalog.supportsCharsetOrCollation(
             dataType: alter?.dataType ?? col.dataType,
-            dialect: snapshot.dialect
+            dialect: snapshot.engineKind
         )
 
         return VStack(alignment: .leading, spacing: 8) {
@@ -90,7 +90,7 @@ struct TableSchemaColumnInspectorForm: View {
     private func addedColumnForm(_ addCol: AppDraftAddColumn) -> some View {
         let supportsCharset = SchemaCharsetCatalog.supportsCharsetOrCollation(
             dataType: addCol.dataType,
-            dialect: snapshot.dialect
+            dialect: snapshot.engineKind
         )
         return VStack(alignment: .leading, spacing: 8) {
             sectionHeader("新增列属性", badge: "新增")
@@ -130,7 +130,7 @@ struct TableSchemaColumnInspectorForm: View {
                 .font(.system(size: 11.5))
                 .disabled(!canEdit)
             Toggle(
-                snapshot.dialect == .mysql84 ? "自动递增 (AUTO_INCREMENT)" : "自增标识 (IDENTITY)",
+                snapshot.engineKind == .mysql ? "自动递增 (AUTO_INCREMENT)" : "自增标识 (IDENTITY)",
                 isOn: addedAutoIncBinding(addCol)
             )
             .toggleStyle(.checkbox)

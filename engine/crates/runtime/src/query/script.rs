@@ -2,10 +2,11 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use tableray_domain::{
-    Dialect, EngineError, ErrorCategory, ExecScope, ExecutionPhase, KnownEffect, SafetyProfile,
+    EngineError, EngineKind, ErrorCategory, ExecScope, ExecutionPhase, KnownEffect, SafetyProfile,
     ScriptFailedStatement, ScriptRunReport, ScriptSkippedStatement, ScriptStatementOutcome,
     SqlStatementSpan, TaskKind, TaskProgress, TaskStatus, TransactionState,
-    VerificationExpectedSummary, VerificationScope, VerificationSourceKind, split_sql_statements,
+    VerificationExpectedSummary, VerificationScope, VerificationSourceKind,
+    split_sql_statements_with_profile,
 };
 
 use crate::CoreEngineFacade;
@@ -48,11 +49,12 @@ pub async fn execute_script_run(
     facade: &CoreEngineFacade,
     session_id: u64,
     connection_id: tableray_domain::ConnectionId,
-    dialect: Dialect,
+    engine_kind: EngineKind,
     full_sql: &str,
     row_cap: Option<u64>,
 ) -> Result<ScriptRunReport, EngineError> {
-    let spans = split_sql_statements(dialect, full_sql, ExecScope::AllStatements)?;
+    let profile = facade.lexer_profile(engine_kind)?;
+    let spans = split_sql_statements_with_profile(profile, full_sql, ExecScope::AllStatements)?;
     if spans.is_empty() {
         return Err(EngineError::new(
             ErrorCategory::Syntax,
@@ -437,8 +439,8 @@ mod tests {
 
     #[test]
     fn to_skipped_preserves_one_based_indices_and_coordinates() {
-        let spans = split_sql_statements(
-            Dialect::Postgres17,
+        let spans = tableray_domain::split_sql_statements(
+            EngineKind::Postgres,
             "SELECT 1;\nINSERT INTO t VALUES (2);\nSELECT 3;",
             ExecScope::AllStatements,
         )

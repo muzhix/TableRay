@@ -23,7 +23,7 @@ extension CreateTableSheet {
                     .textFieldStyle(.roundedBorder)
             }
 
-            if dialect == .mysql84 {
+            if engineKind == .mysql {
                 AppFormRow("存储引擎", labelWidth: 68) {
                     Picker("存储引擎", selection: $engine) {
                         ForEach(engines, id: \.self) { Text($0).tag($0) }
@@ -62,7 +62,7 @@ extension CreateTableSheet {
     }
 
     var columnsSection: some View {
-        let autoLabel = dialect == .mysql84 ? "自增" : "标识"
+        let autoLabel = engineKind == .mysql ? "自增" : "标识"
         return AppFormGroupCard(
             title: "列定义（\(columns.count) 列）",
             trailing: {
@@ -70,7 +70,7 @@ extension CreateTableSheet {
                     columns.append(
                         AppDraftCreateColumn(
                             name: "col_\(columns.count + 1)",
-                            dataType: dialect == .mysql84 ? "varchar(64)" : "text"
+                            dataType: engineKind == .mysql ? "varchar(64)" : "text"
                         )
                     )
                 } label: {
@@ -155,7 +155,7 @@ extension CreateTableSheet {
     }
 
     private func columnTypeField(_ col: Binding<AppDraftCreateColumn>) -> some View {
-        let presets = SchemaDataTypePresets.presets(for: dialect)
+        let presets = SchemaDataTypePresets.presets(for: engineKind)
         return HStack(spacing: 2) {
             TextField("类型", text: col.dataType)
                 .textFieldStyle(.roundedBorder)
@@ -239,7 +239,7 @@ extension CreateTableSheet {
             content: {
                 switch previewResult {
                 case let .success(plan):
-                    ReadOnlySqlCodeView(text: plan.combinedSql, dialect: dialect, wordWrap: true)
+                    ReadOnlySqlCodeView(text: plan.combinedSql, dialect: engineKind, wordWrap: true)
                         .frame(height: 120)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .overlay(

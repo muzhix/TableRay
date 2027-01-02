@@ -85,7 +85,7 @@ public enum ConnectionFormHelper {
     }
 
     /// Formats a dialect + host:port endpoint string without locale thousands separators.
-    public static func formatEndpoint(dialect: AppDialect, host: String, port: UInt16) -> String {
+    public static func formatEndpoint(dialect: AppEngineKind, host: String, port: UInt16) -> String {
         "\(dialect.rawValue) · \(host):\(String(port))"
     }
 
@@ -136,7 +136,7 @@ public enum ConnectionFormHelper {
                 || profile.host.lowercased().contains(query)
                 || normalizedGroupName(for: profile).lowercased().contains(query)
                 || profile.environmentTag.name.lowercased().contains(query)
-                || profile.dialect.rawValue.lowercased().contains(query)
+                || profile.engineKind.rawValue.lowercased().contains(query)
                 || (profile.defaultDatabase?.lowercased().contains(query) ?? false)
         }
     }
@@ -160,7 +160,7 @@ public enum ConnectionFormHelper {
             groupName: profile.groupName,
             environmentTag: profile.environmentTag,
             safetyProfile: profile.safetyProfile,
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             host: profile.host,
             port: profile.port,
             username: profile.username,
@@ -191,7 +191,7 @@ public enum ConnectionFormHelper {
             groupName: profile.groupName,
             environmentTag: profile.environmentTag,
             safetyProfile: profile.safetyProfile,
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             host: profile.host,
             port: profile.port,
             username: profile.username,
@@ -243,7 +243,7 @@ public enum ConnectionFormHelper {
         AppSessionConnectRequest(
             connectionId: draft.connectionId ?? "conn_probe",
             configRevision: 1,
-            dialect: draft.dialect,
+            engineKind: draft.engineKind,
             host: draft.host.trimmingCharacters(in: .whitespacesAndNewlines),
             port: draft.port,
             username: draft.username.trimmingCharacters(in: .whitespacesAndNewlines),

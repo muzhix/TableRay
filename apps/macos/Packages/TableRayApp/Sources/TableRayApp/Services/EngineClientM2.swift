@@ -201,7 +201,7 @@ public extension EngineClient {
 
     func executeSqlMulti(
         sessionId: UInt64,
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         fullSql: String,
         scope: AppExecScope,
         rowCap: UInt64? = 10000
@@ -209,7 +209,7 @@ public extension EngineClient {
         do {
             let report = try await handle.executeSqlMulti(
                 sessionId: sessionId,
-                dialect: EngineBridgeMapper.toFfiDialect(dialect),
+                engineKind: EngineBridgeMapper.toFfiEngineKind(engineKind),
                 fullSql: fullSql,
                 scope: EngineM2BridgeMapper.toFfiExecScope(scope),
                 rowCap: rowCap
@@ -242,7 +242,7 @@ public extension EngineClient {
             return AppSessionStatusSnapshot(
                 sessionId: snap.sessionId,
                 sessionGen: snap.sessionGen,
-                dialect: EngineBridgeMapper.fromFfiDialect(snap.dialect),
+                engineKind: EngineBridgeMapper.fromFfiEngineKind(snap.engineKind),
                 purpose: EngineBridgeMapper.fromFfiPurpose(snap.purpose),
                 transactionState: EngineM2BridgeMapper.fromFfiTxState(snap.transactionState),
                 currentDatabase: snap.currentDatabase,

@@ -56,7 +56,7 @@ public struct WorkspaceObjectEntry: Sendable, Hashable, Identifiable {
     public let identity: AppObjectIdentity
     public let environmentTag: EnvironmentTag
     public let connectionName: String
-    public let dialect: AppDialect
+    public let dialect: AppEngineKind
     public let safetyProfile: AppSafetyProfile
     public let isDemoData: Bool
     public let isRecent: Bool
@@ -77,7 +77,7 @@ public struct WorkspaceObjectEntry: Sendable, Hashable, Identifiable {
         identity: AppObjectIdentity,
         environmentTag: EnvironmentTag,
         connectionName: String,
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         safetyProfile: AppSafetyProfile,
         isDemoData: Bool,
         isRecent: Bool,

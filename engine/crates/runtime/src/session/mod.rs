@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use tableray_domain::{
     BatchLimits, BrowsePageResult, BrowseSpec, CancelDispatchOutcome, CapabilityMatrix,
-    ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES, DatabaseDriver, DatabaseEntry, Dialect,
-    DriverSession, EngineError, ErrorCategory, ExecutionPhase, KnownEffect,
+    ConnectionId, DEFAULT_PREVIEW_THRESHOLD_BYTES, DatabaseDriver, DatabaseEntry, DriverSession,
+    EngineError, EngineKind, ErrorCategory, ExecutionPhase, KnownEffect,
     MultiResultExecutionReport, ObjectIdentity, ObjectSummary, RowIdentity, RunState,
     SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
     SqlStatementSpan, TableEditCapability, TableKeyInfo, TransactionState, TypedBatch, TypedValue,
@@ -21,7 +21,7 @@ use crate::storage::LocalStore;
 pub struct SessionHandle {
     pub session_id: u64,
     pub session_gen: SessionGeneration,
-    pub dialect: Dialect,
+    pub engine_kind: EngineKind,
     pub purpose: SessionPurpose,
     pub session_tz: String,
     pub backend_id: String,
@@ -48,7 +48,7 @@ pub struct CloseOutcome {
 pub struct SessionStatusSnapshot {
     pub session_id: u64,
     pub session_gen: SessionGeneration,
-    pub dialect: Dialect,
+    pub engine_kind: EngineKind,
     pub purpose: SessionPurpose,
     pub transaction_state: TransactionState,
     pub current_database: Option<String>,
@@ -123,7 +123,8 @@ enum SessionCommand {
 }
 
 struct SessionSlot {
-    dialect: Dialect,
+    connection_id: ConnectionId,
+    engine_kind: EngineKind,
     purpose: SessionPurpose,
     current_gen: Arc<AtomicU64>,
     busy: Arc<AtomicBool>,
@@ -135,10 +136,11 @@ struct SessionSlot {
 /// Registry owning isolated physical sessions (`Browse` / `Query` / `Metadata` / `Apply` / `Control`),
 /// each driven by a strictly serial Tokio `SessionActor`.
 pub struct SessionRegistry {
-    drivers: HashMap<Dialect, Arc<dyn DatabaseDriver>>,
+    drivers: HashMap<EngineKind, Arc<dyn DatabaseDriver>>,
     store: Arc<LocalStore>,
     next_session_id: AtomicU64,
     sessions: Mutex<HashMap<u64, Arc<SessionSlot>>>,
+    cached_capabilities: Mutex<HashMap<ConnectionId, CapabilityMatrix>>,
     runs: Arc<RunRegistry>,
     max_inflight_batches: usize,
 }
@@ -153,47 +155,76 @@ impl SessionRegistry {
     ) -> Self {
         let mut map = HashMap::new();
         for drv in drivers {
-            map.insert(drv.descriptor().dialect, drv);
+            map.insert(drv.descriptor().engine_kind, drv);
         }
         Self {
             drivers: map,
             store,
             next_session_id: AtomicU64::new(1),
             sessions: Mutex::new(HashMap::new()),
+            cached_capabilities: Mutex::new(HashMap::new()),
             runs,
             max_inflight_batches: max_inflight_batches.max(1),
         }
     }
 
     #[must_use]
-    pub fn drivers_map(&self) -> &HashMap<Dialect, Arc<dyn DatabaseDriver>> {
+    pub fn drivers_map(&self) -> &HashMap<EngineKind, Arc<dyn DatabaseDriver>> {
         &self.drivers
+    }
+
+    #[must_use]
+    pub fn cached_capability_for_connection(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Option<CapabilityMatrix> {
+        self.cached_capabilities
+            .lock()
+            .expect("cached_capabilities lock")
+            .get(connection_id)
+            .cloned()
+    }
+
+    pub fn cache_capability_for_connection(
+        &self,
+        connection_id: ConnectionId,
+        matrix: CapabilityMatrix,
+    ) {
+        self.cached_capabilities
+            .lock()
+            .expect("cached_capabilities lock")
+            .insert(connection_id, matrix);
     }
 
     pub async fn open_session(
         &self,
         req: SessionConnectRequest,
     ) -> Result<SessionHandle, EngineError> {
-        let driver = self.drivers.get(&req.dialect).cloned().ok_or_else(|| {
+        let driver = self.drivers.get(&req.engine_kind).cloned().ok_or_else(|| {
             EngineError::new(
                 ErrorCategory::Protocol,
                 ExecutionPhase::Connect,
                 KnownEffect::None,
                 false,
-                format!("No registered driver for dialect {:?}", req.dialect),
-                "Verify the engine was initialized with MySQL 8.4 and PostgreSQL 17 drivers.",
+                format!("No registered driver for engine {:?}", req.engine_kind),
+                "Verify the engine was initialized with MySQL and PostgreSQL drivers.",
             )
         })?;
 
         let initial_gen = SessionGeneration(1);
         let connect_template = req.clone();
+        let conn_id = req.connection_id.clone();
         let physical = driver.connect(req, initial_gen).await?;
+
+        if let Some(caps) = physical.cached_capability_matrix() {
+            self.cache_capability_for_connection(conn_id.clone(), caps);
+        }
 
         let session_id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
         let handle = SessionHandle {
             session_id,
             session_gen: physical.session_gen(),
-            dialect: physical.dialect(),
+            engine_kind: physical.engine_kind(),
             purpose: physical.purpose(),
             session_tz: physical.session_tz().to_owned(),
             backend_id: physical.backend_id(),
@@ -206,7 +237,8 @@ impl SessionRegistry {
         let (cmd_tx, cmd_rx) = mpsc::channel(16);
 
         let slot = Arc::new(SessionSlot {
-            dialect: handle.dialect,
+            connection_id: conn_id,
+            engine_kind: handle.engine_kind,
             purpose: handle.purpose,
             current_gen: Arc::clone(&current_gen),
             busy: Arc::clone(&busy),
@@ -237,7 +269,7 @@ impl SessionRegistry {
             phase = "open_session",
             session_id,
             session_gen = handle.session_gen.0,
-            dialect = ?handle.dialect,
+            engine_kind = handle.engine_kind.as_slug(),
             purpose = ?handle.purpose,
             "Opened isolated physical session"
         );
@@ -450,7 +482,9 @@ impl SessionRegistry {
             .send(SessionCommand::InspectCapabilities { reply: reply_tx })
             .await
             .map_err(|_| closed_session_err())?;
-        reply_rx.await.map_err(|_| dropped_reply_err())?
+        let matrix = reply_rx.await.map_err(|_| dropped_reply_err())??;
+        self.cache_capability_for_connection(slot.connection_id.clone(), matrix.clone());
+        Ok(matrix)
     }
 
     pub async fn list_databases(&self, session_id: u64) -> Result<Vec<DatabaseEntry>, EngineError> {
@@ -668,7 +702,7 @@ impl SessionRegistry {
         tracing::info!(
             phase = "close_session",
             session_id,
-            dialect = ?slot.dialect,
+            engine_kind = slot.engine_kind.as_slug(),
             purpose = ?slot.purpose,
             "Closed physical session"
         );
@@ -1133,7 +1167,7 @@ async fn run_session_actor(
                     SessionStatusSnapshot {
                         session_id,
                         session_gen: sess.session_gen(),
-                        dialect: sess.dialect(),
+                        engine_kind: sess.engine_kind(),
                         purpose: sess.purpose(),
                         transaction_state: sess.transaction_state(),
                         current_database: sess.current_database(),
@@ -1145,7 +1179,7 @@ async fn run_session_actor(
                     SessionStatusSnapshot {
                         session_id,
                         session_gen: SessionGeneration(current_gen.load(Ordering::SeqCst)),
-                        dialect: connect_template.dialect,
+                        engine_kind: connect_template.engine_kind,
                         purpose: connect_template.purpose,
                         transaction_state: TransactionState::Unknown,
                         current_database: connect_template.database.clone(),
@@ -1223,7 +1257,7 @@ async fn ensure_connected_for_database<'a>(
         return Err(disconnected_tx_lost_err());
     }
     let trimmed_target = target_database.trim();
-    if connect_template.dialect == Dialect::Postgres17 && !trimmed_target.is_empty() {
+    if driver.descriptor().requires_reconnect_on_database_switch && !trimmed_target.is_empty() {
         let needs_switch = match physical.as_ref() {
             Some(sess) => sess.current_database().as_deref() != Some(trimmed_target),
             None => connect_template.database.as_deref() != Some(trimmed_target),
@@ -1304,12 +1338,12 @@ mod tests {
     use tableray_domain::{
         BatchLimits, BatchSink, BoxFuture, BrowsePageResult, BrowseSpec, CancelDispatchOutcome,
         CapabilityLevel, CapabilityMatrix, ColumnMeta, ConnectionId, DatabaseDriver, DatabaseEntry,
-        Dialect, DriverCancelHandle, DriverDescriptor, DriverSession, EngineError,
+        DriverCancelHandle, DriverDescriptor, DriverSession, EngineError, EngineKind,
         EphemeralCredential, ErrorCategory, ExecutionPhase, KnownEffect,
         MultiResultExecutionReport, ObjectIdentity, ObjectSummary, ObjectType, PaginationStability,
-        RowIdentity, SafetyProfile, SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration,
-        SessionPurpose, SqlStatementSpan, StreamFinishSummary, TableKeyInfo, TlsPolicy,
-        TransactionState, TypedRow, TypedValue,
+        RowIdentity, SafetyProfile, SchemaNamespaceEntry, ServerFlavor, SessionConnectRequest,
+        SessionGeneration, SessionPurpose, SqlStatementSpan, StreamFinishSummary, SupportTier,
+        TableKeyInfo, TlsPolicy, TransactionState, TypedRow, TypedValue,
     };
 
     use super::*;
@@ -1336,9 +1370,13 @@ mod tests {
     impl DatabaseDriver for MockPgDriver {
         fn descriptor(&self) -> DriverDescriptor {
             DriverDescriptor {
-                dialect: Dialect::Postgres17,
+                engine_kind: EngineKind::Postgres,
                 driver_crate: "mock-pg".to_owned(),
                 target_server_baseline: "17.2".to_owned(),
+                default_port: 5432,
+                uses_schema_namespace: true,
+                default_schema_name: Some("public".to_owned()),
+                requires_reconnect_on_database_switch: true,
             }
         }
 
@@ -1378,8 +1416,8 @@ mod tests {
     }
 
     impl DriverSession for MockPgSession {
-        fn dialect(&self) -> Dialect {
-            Dialect::Postgres17
+        fn engine_kind(&self) -> EngineKind {
+            EngineKind::Postgres
         }
 
         fn session_gen(&self) -> SessionGeneration {
@@ -1419,9 +1457,14 @@ mod tests {
         ) -> BoxFuture<'a, Result<CapabilityMatrix, EngineError>> {
             Box::pin(async {
                 Ok(CapabilityMatrix {
-                    dialect: Dialect::Postgres17,
+                    engine_kind: EngineKind::Postgres,
                     server_version: "17.2".to_owned(),
+                    parsed_version: None,
+                    server_flavor: ServerFlavor::PostgresOfficial,
+                    support_tier: SupportTier::Tier1Verified,
                     baseline_verified: true,
+                    features: Default::default(),
+                    degraded_reasons: Vec::new(),
                     account_context: "mock@127.0.0.1:5432".to_owned(),
                     safety_profile: SafetyProfile::Standard,
                     server_read_only_enforced: false,
@@ -1785,7 +1828,7 @@ mod tests {
         SessionConnectRequest {
             connection_id,
             config_revision: 1,
-            dialect: Dialect::Postgres17,
+            engine_kind: EngineKind::Postgres,
             host: "127.0.0.1".to_owned(),
             port: 5432,
             username: "evidnex".to_owned(),

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use tableray_domain::{
-    ConnectionId, Dialect, EphemeralCredential, NamedTypedValue, ObjectIdentity, ObjectType,
+    ConnectionId, EngineKind, EphemeralCredential, NamedTypedValue, ObjectIdentity, ObjectType,
     RowIdentity, SafetyProfile, SessionConnectRequest, SessionPurpose, TlsPolicy, TypedValue,
 };
 use tableray_runtime::{CoreEngineConfig, CoreEngineFacade};
@@ -52,7 +52,7 @@ SELECT
 FROM generate_series(1, 1000000) AS g";
 
 pub async fn run_d05_export_1m_suite(
-    dialect_filter: Option<Dialect>,
+    dialect_filter: Option<EngineKind>,
     mysql_port: u16,
     pg_port: u16,
     cert_dir: &Path,
@@ -69,10 +69,10 @@ pub async fn run_d05_export_1m_suite(
         .map_err(|e| format!("initialize CoreEngineFacade: {e}"))?,
     );
 
-    if dialect_filter.is_none() || dialect_filter == Some(Dialect::MySql84) {
+    if dialect_filter.is_none() || dialect_filter == Some(EngineKind::MySql) {
         run_single_dialect_1m(
             Arc::clone(&facade),
-            Dialect::MySql84,
+            EngineKind::MySql,
             mysql_port,
             &ca_pem,
             "sales_test",
@@ -81,10 +81,10 @@ pub async fn run_d05_export_1m_suite(
         .await?;
     }
 
-    if dialect_filter.is_none() || dialect_filter == Some(Dialect::Postgres17) {
+    if dialect_filter.is_none() || dialect_filter == Some(EngineKind::Postgres) {
         run_single_dialect_1m(
             Arc::clone(&facade),
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             pg_port,
             &ca_pem,
             "tableray_m0",
@@ -101,7 +101,7 @@ pub async fn run_d05_export_1m_suite(
 
 async fn run_single_dialect_1m(
     facade: Arc<CoreEngineFacade>,
-    dialect: Dialect,
+    dialect: EngineKind,
     port: u16,
     ca_pem: &str,
     database: &str,
@@ -115,7 +115,7 @@ async fn run_single_dialect_1m(
         .open_session(SessionConnectRequest {
             connection_id: ConnectionId::generate(),
             config_revision: 1,
-            dialect,
+            engine_kind: dialect,
             host: "localhost".to_owned(),
             port,
             username: "tableray_ro".to_owned(),
@@ -320,9 +320,9 @@ pub async fn run_d05_wide_suite(
     .map_err(|e| format!("initialize CoreEngineFacade: {e}"))?;
 
     for (dialect, port, db, schema) in [
-        (Dialect::MySql84, mysql_port, "sales_test", None),
+        (EngineKind::MySql, mysql_port, "sales_test", None),
         (
-            Dialect::Postgres17,
+            EngineKind::Postgres,
             pg_port,
             "tableray_m0",
             Some("sales_test"),
@@ -334,7 +334,7 @@ pub async fn run_d05_wide_suite(
             .open_session(SessionConnectRequest {
                 connection_id: conn_id.clone(),
                 config_revision: 1,
-                dialect,
+                engine_kind: dialect,
                 host: "localhost".to_owned(),
                 port,
                 username: "tableray_ro".to_owned(),
@@ -386,8 +386,8 @@ pub async fn run_d05_wide_suite(
 
         // Measure 128 KiB on-demand cell reload
         let pk = match dialect {
-            Dialect::MySql84 => TypedValue::UInt64(u64::MAX),
-            Dialect::Postgres17 => TypedValue::Int64(i64::MAX),
+            EngineKind::MySql => TypedValue::UInt64(u64::MAX),
+            EngineKind::Postgres => TypedValue::Int64(i64::MAX),
         };
         let t_cell = Instant::now();
         let full = facade

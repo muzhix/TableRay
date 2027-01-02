@@ -6,7 +6,7 @@ public struct ActiveExportPresentation: Identifiable, Sendable, Equatable {
     public let id = UUID()
     public let tabId: String
     public let targetLabel: String
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let isTableTab: Bool
     public let sourceIdentity: AppObjectIdentity?
     public let selectionColumns: [AppColumnMeta]
@@ -172,7 +172,7 @@ public extension ConnectedWorkspaceController {
         return ActiveExportPresentation(
             tabId: "table:\(state.id)",
             targetLabel: formatExportObjectLabel(state.target),
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             isTableTab: true,
             sourceIdentity: state.target,
             selectionColumns: state.columns,
@@ -205,7 +205,7 @@ public extension ConnectedWorkspaceController {
         return ActiveExportPresentation(
             tabId: "sql:\(state.id.uuidString)",
             targetLabel: state.title,
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             isTableTab: false,
             sourceIdentity: nil,
             selectionColumns: cols,

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use tableray_domain::{
     BatchLimits, BinaryEncoding, BrowseSpec, ColumnMeta, ConnectionId, CsvExportMode,
-    CsvNullSentinel, Dialect, EngineError, EphemeralCredential, ErrorCategory, ExecScope,
+    CsvNullSentinel, DialectSyntax, EngineError, EphemeralCredential, ErrorCategory, ExecScope,
     ExecutionPhase, ExportFormat, ExportOutcome, ExportPreviewSample, ExportScope, ExportSpec,
     FilterOperator, JsonExportStyle, KnownEffect, ObjectIdentity, ObjectType, RunState,
     SessionPurpose, SqlDumpContent, SqlExportOptions, TableExportItem, TaskKind, TaskProgress,
@@ -160,41 +160,45 @@ fn render_sql_preview_sample(
     options: &SqlExportOptions,
     warnings: &mut Vec<String>,
 ) -> String {
+    let syntax_opt = facade.syntax(options.engine_kind).ok();
     let target = ObjectIdentity {
         connection_id: ConnectionId("preview".to_owned()),
         config_revision: 0,
         account_context: String::new(),
         database: "sales".to_owned(),
-        schema: (options.dialect == Dialect::Postgres17).then(|| "public".to_owned()),
+        schema: syntax_opt
+            .and_then(|s| s.default_schema_name())
+            .map(str::to_owned),
         object_type: ObjectType::Table,
         object_name: "orders".to_owned(),
     };
     let nl = options.line_ending.as_str();
     let mut out = String::new();
-    match facade.sql_dump_emitter(options.dialect) {
-        Ok(emitter) => {
+    match (facade.sql_dump_emitter(options.engine_kind), syntax_opt) {
+        (Ok(emitter), Some(syntax)) => {
             out.push_str(&emitter.emit_session_prologue(options));
             if options.content != SqlDumpContent::DataOnly {
                 if options.include_drop_table {
-                    let drop_stmt = match options.dialect {
-                        Dialect::MySql84 => "DROP TABLE IF EXISTS `orders`;",
-                        Dialect::Postgres17 if options.drop_cascade => {
-                            "DROP TABLE IF EXISTS \"public\".\"orders\" CASCADE;"
-                        }
-                        Dialect::Postgres17 => "DROP TABLE IF EXISTS \"public\".\"orders\";",
+                    let cascade = if options.drop_cascade && syntax.supports_drop_table_cascade() {
+                        " CASCADE"
+                    } else {
+                        ""
                     };
-                    out.push_str(drop_stmt);
+                    let drop_stmt = if syntax.uses_schema_namespace() {
+                        format!(
+                            "DROP TABLE IF EXISTS {}{cascade};",
+                            syntax.qualify_object(&target)
+                        )
+                    } else {
+                        format!(
+                            "DROP TABLE IF EXISTS {}{cascade};",
+                            syntax.quote_identifier(&target.object_name)
+                        )
+                    };
+                    out.push_str(&drop_stmt);
                     out.push_str(nl);
                 }
-                let sample_create = match options.dialect {
-                    Dialect::MySql84 => {
-                        "CREATE TABLE `orders` (`id` bigint unsigned NOT NULL, `note` text, `amount` decimal(18,2) NOT NULL, PRIMARY KEY (`id`));"
-                    }
-                    Dialect::Postgres17 => {
-                        "CREATE TABLE \"public\".\"orders\" (\"id\" bigint NOT NULL, \"note\" text, \"amount\" numeric(18,2) NOT NULL, PRIMARY KEY (\"id\"));"
-                    }
-                };
-                out.push_str(sample_create);
+                out.push_str(syntax.sample_preview_create_table_sql());
                 out.push_str(nl);
                 out.push_str(nl);
             }
@@ -215,12 +219,14 @@ fn render_sql_preview_sample(
             }
             out.push_str(&emitter.emit_session_epilogue(options));
         }
-        Err(_) => {
+        _ => {
             out.push_str("-- 当前运行时未注入该方言的 SQL 转储发射器。\n");
         }
     }
 
-    if options.include_drop_table && options.drop_cascade && options.dialect == Dialect::Postgres17
+    if options.include_drop_table
+        && options.drop_cascade
+        && syntax_opt.is_some_and(|s| s.supports_drop_table_cascade())
     {
         warnings.push(
             "高风险提示：已勾选 DROP TABLE ... CASCADE，目标库执行该脚本时将级联删除依赖视图、外键或子对象。"
@@ -558,8 +564,9 @@ async fn execute_export_to_temp(
                 .await;
             }
             let profile = load_checked_profile(facade, connection_id, *config_revision)?;
+            let syntax = facade.syntax(profile.engine_kind)?;
             let sql = build_unpaginated_browse_sql(
-                profile.dialect,
+                syntax.as_ref(),
                 browse_spec,
                 selected_columns.as_deref(),
             )?;
@@ -830,7 +837,7 @@ async fn stream_query_into_sql_writer(
     started: Instant,
     mut writer: CountingBufWriter<File>,
 ) -> Result<(u64, u64, bool), EngineError> {
-    let emitter = Arc::clone(facade.sql_dump_emitter(profile.dialect)?);
+    let emitter = Arc::clone(facade.sql_dump_emitter(profile.engine_kind)?);
     let connect_req = connect_request_from_profile_with_ssh(
         profile,
         credential,
@@ -878,10 +885,7 @@ async fn stream_query_into_sql_writer(
     let mut write_err: Option<EngineError> = None;
 
     let header_ctx = tableray_domain::SqlDumpHeaderContext {
-        dialect_label: match profile.dialect {
-            Dialect::MySql84 => "MySQL 8.4".to_owned(),
-            Dialect::Postgres17 => "PostgreSQL 17".to_owned(),
-        },
+        dialect_label: profile.engine_kind.display_name().to_owned(),
         source_summary: source_summary.to_owned(),
         generated_at_utc: String::from("live"),
         consistent_snapshot: false,
@@ -1037,12 +1041,12 @@ async fn stream_sql_into_writer(
     let sess = facade.open_session(connect_req).await?;
 
     let mut in_snapshot_tx = false;
-    if consistent_snapshot && let Ok(emitter) = facade.sql_dump_emitter(profile.dialect) {
+    if consistent_snapshot && let Ok(emitter) = facade.sql_dump_emitter(profile.engine_kind) {
         for stmt in emitter.consistent_snapshot_begin_sql() {
             if let Err(err) = facade
                 .execute_sql_multi(
                     sess.session_id,
-                    profile.dialect,
+                    profile.engine_kind,
                     stmt,
                     ExecScope::AllStatements,
                     Some(1),
@@ -1168,11 +1172,11 @@ async fn stream_sql_into_writer(
 
     let run_err = facade.live_run_error(run.run_id);
     facade.close_result(run.run_id);
-    if in_snapshot_tx && let Ok(emitter) = facade.sql_dump_emitter(profile.dialect) {
+    if in_snapshot_tx && let Ok(emitter) = facade.sql_dump_emitter(profile.engine_kind) {
         let _ = facade
             .execute_sql_multi(
                 sess.session_id,
-                profile.dialect,
+                profile.engine_kind,
                 emitter.consistent_snapshot_end_sql(),
                 ExecScope::AllStatements,
                 Some(1),
@@ -1666,12 +1670,21 @@ fn deduplicate_column_names(columns: &[ColumnMeta]) -> Vec<String> {
 }
 
 pub(crate) fn build_unpaginated_browse_sql(
-    dialect: Dialect,
+    syntax: &dyn DialectSyntax,
     spec: &BrowseSpec,
     selected_columns: Option<&[String]>,
 ) -> Result<String, EngineError> {
     validate_sql_identifier(&spec.target.database, "database")?;
     validate_sql_identifier(&spec.target.object_name, "table")?;
+    if syntax.uses_schema_namespace()
+        && let Some(schema) = spec
+            .target
+            .schema
+            .as_deref()
+            .or_else(|| syntax.default_schema_name())
+    {
+        validate_sql_identifier(schema, "schema")?;
+    }
     if !spec.filters.is_empty() {
         for f in &spec.filters {
             validate_sql_identifier(&f.column_name, "filter column")?;
@@ -1692,22 +1705,8 @@ pub(crate) fn build_unpaginated_browse_sql(
         }
     }
 
-    let q = |ident: &str| match dialect {
-        Dialect::MySql84 => format!("`{}`", ident.replace('`', "``")),
-        Dialect::Postgres17 => format!("\"{}\"", ident.replace('"', "\"\"")),
-    };
-    let table_ref = match dialect {
-        Dialect::MySql84 => format!(
-            "{}.{}",
-            q(&spec.target.database),
-            q(&spec.target.object_name)
-        ),
-        Dialect::Postgres17 => {
-            let schema = spec.target.schema.as_deref().unwrap_or("public");
-            validate_sql_identifier(schema, "schema")?;
-            format!("{}.{}", q(schema), q(&spec.target.object_name))
-        }
-    };
+    let q = |ident: &str| syntax.quote_identifier(ident);
+    let table_ref = syntax.qualify_object(&spec.target);
 
     let projection = if let Some(cols) = selected_columns {
         if cols.is_empty() {
@@ -1747,10 +1746,7 @@ pub(crate) fn build_unpaginated_browse_sql(
                         FilterOperator::Gt => ">",
                         FilterOperator::Gte => ">=",
                         FilterOperator::Like => "LIKE",
-                        FilterOperator::ILike => match dialect {
-                            Dialect::MySql84 => "LIKE",
-                            Dialect::Postgres17 => "ILIKE",
-                        },
+                        FilterOperator::ILike => syntax.case_insensitive_like_op(),
                         FilterOperator::IsNull | FilterOperator::IsNotNull => unreachable!(),
                     };
                     let lit = format_sql_literal_safe(f.value.as_ref().unwrap())?;

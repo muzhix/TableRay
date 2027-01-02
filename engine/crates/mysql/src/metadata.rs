@@ -5,58 +5,47 @@ use futures_util::StreamExt;
 use mysql_async::prelude::*;
 use mysql_async::{Conn, Params, Row, Value};
 use tableray_domain::{
-    BrowsePageResult, BrowseSpec, CapabilityLevel, CapabilityMatrix, ColumnEditInfo,
-    ColumnEditMode, ColumnMeta, ConnectionId, DatabaseEntry, Dialect, EngineError, ErrorCategory,
-    ExecutionPhase, FilterOperator, KnownEffect, MultiResultExecutionReport, ObjectIdentity,
-    ObjectSummary, ObjectType, PaginationStability, ResultSetSummary, SafetyProfile, ServerWarning,
-    SqlStatementSpan, TableEditCapability, TableKeyInfo, TransactionState,
-    compute_table_schema_digest, validate_sql_identifier,
+    BrowsePageResult, BrowseSpec, CapabilityMatrix, ColumnEditInfo, ColumnEditMode, ColumnMeta,
+    ConnectionId, DatabaseEntry, EngineError, EngineKind, ErrorCategory, ExecutionPhase,
+    FilterOperator, KnownEffect, MultiResultExecutionReport, ObjectIdentity, ObjectSummary,
+    ObjectType, PaginationStability, ResultSetSummary, SafetyProfile, ServerVersion, ServerWarning,
+    SqlStatementSpan, SupportTier, TableEditCapability, TableKeyInfo, TransactionState,
+    compute_table_schema_digest, parse_server_version, validate_sql_identifier,
 };
 
 use crate::decode::{columns_to_meta, decode_row_with_threshold};
-use crate::session::{map_mysql_error, quote_mysql_ident, typed_value_to_mysql_param};
+use crate::session::{
+    map_mysql_error, quote_mysql_ident, read_only_var_name, typed_value_to_mysql_param,
+};
 
 pub(crate) async fn inspect_capabilities(
     conn: &mut Conn,
     safety_profile: SafetyProfile,
+    cached_raw_version: &str,
+    cached_parsed: Option<&ServerVersion>,
 ) -> Result<CapabilityMatrix, EngineError> {
+    let ro_var = read_only_var_name(cached_parsed);
+    let sql = format!("SELECT VERSION(), CURRENT_USER(), COALESCE(@@SESSION.{ro_var}, 0)");
     let row: Option<(String, String, u8)> = conn
-        .query_first(
-            "SELECT VERSION(), CURRENT_USER(), COALESCE(@@SESSION.transaction_read_only, 0)",
-        )
+        .query_first(sql)
         .await
         .map_err(|err| map_mysql_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
-    let (server_version, account_context, ro_flag) = row.unwrap_or_default();
-    let baseline_verified = server_version.starts_with("8.4.");
+    let (server_version, account_context, ro_flag) =
+        row.unwrap_or_else(|| (cached_raw_version.to_owned(), String::new(), 0));
+    let parsed_version = cached_parsed
+        .cloned()
+        .or_else(|| parse_server_version(EngineKind::MySql, &server_version));
     let server_read_only = ro_flag == 1;
 
-    let write_level = if server_read_only {
-        CapabilityLevel::ReadOnly
-    } else {
-        CapabilityLevel::Executable
-    };
-
-    let matrix = CapabilityMatrix {
-        dialect: Dialect::MySql84,
+    Ok(CapabilityMatrix::derive_from_probe(
+        EngineKind::MySql,
         server_version,
-        baseline_verified,
+        parsed_version,
         account_context,
         safety_profile,
-        server_read_only_enforced: server_read_only,
-        browse_data: CapabilityLevel::ReadOnly,
-        execute_query: CapabilityLevel::Executable,
-        row_edit: write_level.clone(),
-        single_table_ddl: if server_read_only {
-            CapabilityLevel::PlanOnly
-        } else {
-            CapabilityLevel::Executable
-        },
-        cross_env_compare: CapabilityLevel::PlanOnly,
-        export_data: CapabilityLevel::Executable,
-        import_data: write_level,
-    };
-
-    Ok(matrix.with_safety_profile_cap(safety_profile))
+        server_read_only,
+        Vec::new(),
+    ))
 }
 
 pub(crate) async fn list_databases(conn: &mut Conn) -> Result<Vec<DatabaseEntry>, EngineError> {
@@ -183,6 +172,8 @@ pub(crate) async fn describe_table_edit_capability(
     conn: &mut Conn,
     target: &ObjectIdentity,
     safety_profile: SafetyProfile,
+    parsed_version: Option<&ServerVersion>,
+    support_tier: SupportTier,
 ) -> Result<TableEditCapability, EngineError> {
     validate_sql_identifier(&target.database, "database")?;
     validate_sql_identifier(&target.object_name, "table")?;
@@ -244,14 +235,18 @@ pub(crate) async fn describe_table_edit_capability(
         .map_err(|err| map_mysql_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
 
     let pk_set: HashSet<&str> = pk_columns.iter().map(String::as_str).collect();
+    let ro_var = read_only_var_name(parsed_version);
+    let ro_sql = format!("SELECT COALESCE(@@SESSION.{ro_var}, 0)");
     let ro_flag: Option<u8> = conn
-        .query_first("SELECT COALESCE(@@SESSION.transaction_read_only, 0)")
+        .query_first(ro_sql)
         .await
         .map_err(|err| map_mysql_error(&err, ExecutionPhase::Prepare, KnownEffect::None))?;
     let server_read_only = ro_flag == Some(1);
 
     let read_only_reason = if safety_profile == SafetyProfile::ReadOnlyGuard {
         Some("当前连接启用了 ReadOnlyGuard 只读护栏，禁止图形编辑。".to_owned())
+    } else if support_tier == SupportTier::Tier3ReadOnlyFallback {
+        Some("当前服务端处于只读兜底模式（Tier 3），已禁用图形行编辑。".to_owned())
     } else if server_read_only {
         Some("当前数据库会话为只读模式，禁止图形编辑。".to_owned())
     } else if !table_type.eq_ignore_ascii_case("BASE TABLE") {
@@ -261,11 +256,11 @@ pub(crate) async fn describe_table_edit_capability(
         .is_some_and(|e| e.eq_ignore_ascii_case("InnoDB"))
     {
         Some(format!(
-            "1.0 MySQL 图形编辑仅支持 InnoDB 事务表（当前引擎：{}）。",
+            "MySQL 图形编辑仅支持 InnoDB 事务表（当前引擎：{}）。",
             engine_opt.unwrap_or_else(|| "未知".to_owned())
         ))
     } else if pk_columns.is_empty() {
-        Some("当前表缺少主键，1.0 仅允许具备完整主键的单表原位编辑。".to_owned())
+        Some("当前表缺少主键，仅允许具备完整主键的单表原位编辑。".to_owned())
     } else {
         None
     };

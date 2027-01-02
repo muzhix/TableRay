@@ -76,8 +76,8 @@ public struct SchemaCompareEndpointSheet: View {
 
 private extension SchemaCompareEndpointSheet {
     var preferredSheetHeight: CGFloat {
-        let isPg = viewModel.desiredProfile?.dialect == .postgres17
-            || viewModel.targetProfile?.dialect == .postgres17
+        let isPg = viewModel.desiredProfile?.engineKind == .postgres
+            || viewModel.targetProfile?.engineKind == .postgres
         var height: CGFloat = isPg ? 460 : 410
         if scopeMode == .singleTable { height += 68 }
         if mismatchedDialectProfiles != nil || viewModel.isSameEndpointPair { height += 48 }
@@ -118,7 +118,7 @@ private extension SchemaCompareEndpointSheet {
                 title: "准备修改（目标端）",
                 roleSubtitle: "将针对此端生成迁移 SQL",
                 isTarget: true,
-                peerDialect: viewModel.desiredProfile?.dialect,
+                peerDialect: viewModel.desiredProfile?.engineKind,
                 viewModel: viewModel
             )
         }
@@ -243,7 +243,7 @@ private extension SchemaCompareEndpointSheet {
     var validationCallouts: some View {
         if let pair = mismatchedDialectProfiles {
             AppInlineCallout(
-                "所选两端方言不同（\(pair.0.dialect.rawValue) vs \(pair.1.dialect.rawValue)），1.0 仅支持同方言同主次版本比较。",
+                "所选两端引擎不同（\(pair.0.engineKind.rawValue) vs \(pair.1.engineKind.rawValue)），1.0 仅支持同引擎同主次版本比较。",
                 systemImage: "exclamationmark.triangle.fill",
                 color: SemanticTokens.dangerAccent
             )
@@ -266,7 +266,7 @@ private extension SchemaCompareEndpointSheet {
 
     func applyTableChoice(_ choice: SchemaCompareTableChoice) {
         selectedTableChoice = choice.tableName
-        guard viewModel.desiredProfile?.dialect == .postgres17,
+        guard viewModel.desiredProfile?.engineKind == .postgres,
               let schema = choice.schemaName,
               !schema.isEmpty
         else { return }
@@ -292,7 +292,7 @@ private extension SchemaCompareEndpointSheet {
     var mismatchedDialectProfiles: (AppConnectionProfile, AppConnectionProfile)? {
         guard let desired = viewModel.desiredProfile,
               let target = viewModel.targetProfile,
-              desired.dialect != target.dialect
+              desired.engineKind != target.engineKind
         else { return nil }
         return (desired, target)
     }
@@ -300,7 +300,7 @@ private extension SchemaCompareEndpointSheet {
     var canStartCompare: Bool {
         guard let desired = viewModel.desiredProfile,
               let target = viewModel.targetProfile,
-              desired.dialect == target.dialect,
+              desired.engineKind == target.engineKind,
               !viewModel.isSameEndpointPair
         else { return false }
         let dDb = viewModel.desiredDatabase.trimmingCharacters(in: .whitespacesAndNewlines)

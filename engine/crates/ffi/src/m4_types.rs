@@ -8,7 +8,7 @@ use tableray_domain::{
 use crate::m2_types::{FfiTransactionState, FfiVerificationItem};
 use crate::m3_types::{FfiExecutionReceiptRecord, FfiTaskJobRecord};
 use crate::schema_types::FfiColumnDefaultKind;
-use crate::{FfiDialect, FfiError, FfiObjectIdentity, FfiTypedValue};
+use crate::{FfiEngineKind, FfiError, FfiObjectIdentity, FfiTypedValue};
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum FfiSshPolicy {
@@ -80,7 +80,7 @@ pub struct FfiDraftCreateColumn {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct FfiCreateTableDraft {
     pub target: FfiObjectIdentity,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub comment: Option<String>,
     pub engine: Option<String>,
     pub charset: Option<String>,
@@ -106,7 +106,7 @@ impl From<FfiCreateTableDraft> for CreateTableDraft {
     fn from(v: FfiCreateTableDraft) -> Self {
         Self {
             target: v.target.into(),
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             comment: v.comment,
             engine: v.engine,
             charset: v.charset,

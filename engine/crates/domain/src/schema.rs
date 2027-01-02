@@ -1,13 +1,15 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Dialect, ExecutionReceiptRecord, ObjectIdentity, TaskJobRecord};
+use crate::{EngineKind, ExecutionReceiptRecord, ObjectIdentity, TaskJobRecord};
 
 /// Full single-table schema snapshot bound to an `ObjectIdentity` and deterministic digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableSchemaSnapshot {
     pub identity: ObjectIdentity,
-    pub dialect: Dialect,
-    pub dialect_version: String,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
+    #[serde(alias = "dialect_version")]
+    pub server_version: String,
     pub snapshot_revision: u64,
     pub schema_digest: String,
     pub captured_at: String,
@@ -267,7 +269,8 @@ impl DraftAlterTable {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableSchemaDraft {
     pub target: ObjectIdentity,
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
     pub alter_table: Option<DraftAlterTable>,
@@ -313,7 +316,8 @@ pub struct DraftCreateColumn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateTableDraft {
     pub target: ObjectIdentity,
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub comment: Option<String>,
     pub engine: Option<String>,
     pub charset: Option<String>,
@@ -354,7 +358,8 @@ pub struct SingleTableDdlPlan {
     pub plan_id: String,
     pub target: ObjectIdentity,
     pub post_apply_target: ObjectIdentity,
-    pub dialect: Dialect,
+    #[serde(alias = "dialect")]
+    pub engine_kind: EngineKind,
     pub base_snapshot_revision: u64,
     pub base_schema_digest: String,
     pub eligibility: DdlExecutionEligibility,

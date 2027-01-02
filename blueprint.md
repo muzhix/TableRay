@@ -188,8 +188,8 @@ flowchart TB
 
 ### 4.1 领域模型与生命周期
 
-- **`ConnectionProfile`**：描述单个数据库连接目标，包含唯一 `connection_id`、单调递增的 `config_revision`、分组、主机与端口、默认库、显式时区策略、TLS 策略、SSH 隧道配置、`EnvironmentTag`、`SafetyProfile` 与 `CredentialRef`。字段显式分为两类：
-  - **身份/通道/安全字段**（`host`、`port`、`tls_policy`、`ssh_policy`、`credential_ref`、`safety_profile`、`timezone_policy`）：任一变更必递增 `config_revision`，并自动作废关联的未执行计划；
+- **`ConnectionProfile`**：描述单个数据库连接目标，包含唯一 `connection_id`、单调递增的 `config_revision`、持久化选定的**引擎家族**（`EngineKind`，不含具体版本号，现支持 `MySQL` / `PostgreSQL`）、分组、主机与端口、默认库、显式时区策略、TLS 策略、SSH 隧道配置、`EnvironmentTag`、`SafetyProfile` 与 `CredentialRef`。字段显式分为两类：
+  - **身份/通道/安全字段**（`engine_kind`、`host`、`port`、`tls_policy`、`ssh_policy`、`credential_ref`、`safety_profile`、`timezone_policy`）：任一变更必递增 `config_revision`，并自动作废关联的未执行计划；
   - **展示字段**（`name`、`group_name`、`environment_tag` 外观名称）：变更不递增 `config_revision`，不打断当前工作流。
 - **`EnvironmentTag`**：纯语义与视觉标识（名称 + 图标符号 + 系统语义色），用户可自定义，系统内置 `Dev / Test / Staging / Prod` 模板，**绝不硬编码字符串匹配来决定安全行为**。
 - **`SafetyProfile`（安全护栏档位）**：与 `EnvironmentTag` 正交解耦，内置三档（新建连接时由环境模板带入默认档位，允许用户显式调整）：
@@ -202,7 +202,7 @@ flowchart TB
 
 - **`CredentialRef`**：指向操作系统凭据库的不透明引用键；引擎接收单次运行所需的临时凭据且绝不回传、不落本地库。
 - **`ObjectIdentity`**：全系统统一的对象定位元组 `(connection_id, config_revision, account_context, database, schema, object_type, object_name)`。其中 `schema` 为可选命名空间（MySQL 为空；PostgreSQL 为具体 schema 如 `public`）。同名库表在搜索、标签标题、编辑审查与跨环境比较中必须携带环境、库与 schema 上下文消歧。
-- **`CapabilityMatrix`**：以五态粒度描述当前连接/数据库/账号对每项能力的真实支持度：
+- **`CapabilityMatrix`**：结合握手动态探测得到的真实版本号（`ServerVersion`）、**服务端变体**（`ServerFlavor`）、细粒度特性位（`EngineFeatureFlags`）、三档**支持等级**（`SupportTier`）、账号上下文与客户端 `SafetyProfile`，以五态粒度描述当前连接对每项能力的真实支持度；核心引擎在所有受控写入入口复用握手缓存的能力矩阵执行硬门控，绝不依赖 UI 单点隐藏按钮（[ADR-0014](docs/adr/0014-engine-kind-version-decoupling-and-tiered-degradation.md)）：
 
 | 能力级别 | 含义 |
 |---|---|
@@ -224,7 +224,10 @@ flowchart TB
 - **连接失败归因**：明确区分网络不可达、TLS 证书或主机名校验失败、SSH 主机密钥变更阻断、认证凭据错误、账号权限不足五类错误，分别给出下一步操作。
 - **权限缺口与对象缺失分离**：当前账号无权读取元数据或定义时，必须呈现“权限不足/不可见”，严禁等价于“对象不存在”或触发删除差异。
 - **只读护栏定位**：`SafetyProfile` 属于防误操作护栏，不能替代数据库服务端账号权限；SQL 文本解析不作为权限控制手段。
-- **1.0 首发方言基线**：首版同步支持 **MySQL 8.4**（固定补丁版本）与 **PostgreSQL 17**（固定补丁版本）；两者各自维护独立的能力矩阵与测试证据，未验证的旧版本或变种（如 MySQL 8.0 / MariaDB / PostgreSQL 14–16）在未经独立实例测试前标为 `未验证`。
+- **多版本引擎基线与三档支持等级（[ADR-0014](docs/adr/0014-engine-kind-version-decoupling-and-tiered-degradation.md)）**：`ConnectionProfile` 仅绑定无版本号的**引擎家族**（`MySQL` / `PostgreSQL`），握手后由驱动动态探测真实版本与**服务端变体**并按三档**支持等级**执行安全降级：
+  1. **已验证基线（`Tier1Verified`）**：**MySQL `8.0 / 8.4`** 与 **PostgreSQL `14–17`**（PR 快轨运行固定补丁容器 `mysql:8.4.4` + `postgres:17.2`，Nightly 与发版前运行全量 Tier 1 矩阵含代表性 `TCP RST` 故障注入）；全链路读写、单表 DDL 与跨环境 `PlanOnly` 比较可用；
+  2. **兼容降级（`Tier2CompatibleDegraded`）**：**MySQL `5.7 / 9.x`** 与 **PostgreSQL `12 / 13 / 18`**；查询、浏览、导出、具备 `ADR-0001` 锁定复核闭环的行编辑与参数化导入可用，**单表 DDL 统一封顶为 `PlanOnly`**（可设计可预览不可直执；PG 18 虚拟生成列显式标为只读不可覆盖）；
+  3. **只读兜底（`Tier3ReadOnlyFallback`）**：极旧版本（MySQL `< 5.7`、PG `< 12`）及未专属适配的同协议衍生变体（如 MariaDB / TiDB / CockroachDB / Amazon Redshift）；允许建连但强制禁用全部客户端自动生成写入入口（`row_edit = ReadOnly`，`single_table_ddl / cross_env_compare / import_data = Unavailable`），手写 SQL 编辑器仍由 `SafetyProfile` 正交管控并在顶栏显式提示风险。
 
 ### 4.3 扩展点
 
@@ -345,7 +348,7 @@ TypedValue =
 
 ### 7.2 比较粒度、规范化与安全护栏
 
-1. **同方言同主次版本对象粒度**：1.0 跨环境结构比较严格限定为**同方言同主次版本比较**（MySQL `8.4.x ↔ 8.4.x`；PostgreSQL `17.x ↔ 17.x`，仅放行补丁号差异；跨异构方言与跨大版本均在引擎入口直接拒绝）。原生支持**库级 / Schema 级全表与索引比较**（MySQL 为目标库全表，PostgreSQL 为选定 Schema 或整库非系统 Schema 的全部普通表与索引），同时支持从任意表右键快捷进入（首次优先采集单表实现秒级直达，并在顶部支持一键按需展开采集整库/Schema 范围差异）。
+1. **同引擎同变体同主次版本对象粒度（[ADR-0014](docs/adr/0014-engine-kind-version-decoupling-and-tiered-degradation.md) 修订 [ADR-0012](docs/adr/0012-schema-compare-spi-and-plan-only-boundary.md) §3）**：跨环境结构比较严格限定为**同引擎家族、同服务端变体、同主次版本比较**（MySQL 同 `(major, minor)` 如 `8.0.x ↔ 8.0.x`、`8.4.x ↔ 8.4.x`、`5.7.x ↔ 5.7.x`；PostgreSQL 同 `major` 如 `14.x ↔ 14.x`、`17.x ↔ 17.x`；跨异构引擎、跨变体与跨主次版本均在引擎入口直接拒绝）。`Tier1Verified` 正常提供 `PlanOnly` 比较；`Tier2CompatibleDegraded` 同主次版本允许 `PlanOnly` 但强制在比较顶栏与导出脚本头附带非基线告警，且缺失目录对象全部入列 `UnsupportedOrUncovered`；`Tier3ReadOnlyFallback` 固定为 `Unavailable`。原生支持**库级 / Schema 级全表与索引比较**（MySQL 为目标库全表，PostgreSQL 为选定 Schema 或整库非系统 Schema 的全部普通表与索引），同时支持从任意表右键快捷进入（首次优先采集单表实现秒级直达，并在顶部支持一键按需展开采集整库/Schema 范围差异）。
 2. **双引擎方言规范化基线**：
    - **默认忽略运行态噪声与列物理顺序**：MySQL 忽略表级当前 `AUTO_INCREMENT` 计数与物理统计行数；PostgreSQL 忽略序列当前值（`last_value`）与物理统计；双引擎均忽略仅列物理顺序（`ordinal`）差异；
    - **等价默认折叠**：MySQL 折叠与所属表默认一致的显式 `CHARACTER SET / COLLATE` 及已废弃整数显示宽度；PostgreSQL 折叠等价类型别名（如 `int4`/`integer`、`bool`/`boolean`、`varchar`/`character varying`）与 `search_path` 隐式限定；
@@ -358,7 +361,7 @@ TypedValue =
    - **1.0 单表设计执行（分层风险门控原位直执）**：所有单表图形结构与表属性变更均在原表上下文内经受控 `Apply` 会话直接执行（不提供「发送到 SQL 标签」跨标签分流，仅保留只读 `复制 DDL` 供外部留档），按风险分三档门控：
      - **低风险（`DirectLowRisk`）**：建简单表、增可空/有默认值常规列、增常规 B-Tree 索引、仅改列注释、仅改列默认值（MySQL 优先无锁 `ALTER COLUMN ... SET/DROP DEFAULT`）、改表注释、MySQL 仅改表默认字符集与排序规则（不转换已有列）、修改 `AUTO_INCREMENT` 起始值——`Standard` 环境可一键直执，`Protected` 环境须完成目标库名二次确认；
      - **中/高风险（`ConfirmRequired`）**：新增 `NOT NULL` 无默认值列、新增 `UNIQUE`/非常规索引（含 PG 事务外执行的 `CONCURRENTLY`）、修改列可空性/字符集/类型/改名、删列、删索引、重命名表、换存储引擎、MySQL `CONVERT TO CHARACTER SET`、修改行格式——须经 `DDL 预览` Popover 或表属性弹窗显式核对 SQL 并勾选风险确认（`Protected` 同时输入目标库名）后由引擎硬校验 `risk_confirmed` 方可原位执行；
-     - **`ReadOnlyGuard`（`BlockedByPolicy`）**：禁止任何结构执行，仅支持只读预览与复制 DDL。
+     - **`ReadOnlyGuard` 或非基线降级（`BlockedByPolicy`）**：`SafetyProfile::ReadOnlyGuard` 或目标实例处于 `Tier2CompatibleDegraded` / `Tier3ReadOnlyFallback` 时，禁止任何单表结构在线直执（Tier 2 与 `ReadOnlyGuard` 保留 `PlanOnly` 只读预览与复制 DDL，Tier 3 为 `Unavailable`），由核心引擎在 `Apply` 入口做硬校验。
 5. **执行前复检与方言 DDL 事务告知**：执行单表 DDL 前，在专用 `Apply` 会话重验前置状态与 `snapshot_revision`（若期间发生结构漂移，旧计划失效并刷新差异）；当数据视图对同一表存在未提交的 `EditDraft` 时，阻止静默执行结构变更；界面按方言显式提示 DDL 事务语义（MySQL 提示 DDL 隐式提交不可回滚；PostgreSQL 提示常规 DDL 在短事务内执行且可回滚，`CONCURRENTLY` 在事务外独立执行且失败可能遗留 `INVALID` 索引）。执行完成后按最新表身份（含重命名表后的新表名）重新采集快照核验结果并清空本地草稿。
 6. **离线一致性契约**：同一组序列化 `SchemaSnapshot`（覆盖 MySQL 与 PostgreSQL 两套样本）输入桌面端与无界面验收入口时，产出的规范化差异、风险、步骤依赖顺序与 SQL（剔除可变时间戳后）必须字节级一致。
 
@@ -429,15 +432,15 @@ TypedValue =
 
 | 表 | 关键字段 |
 |---|---|
-| `connection_profiles` | `connection_id` (PK), `name`, `group_name`, `environment_tag_json`, `safety_profile` (`standard` \| `protected` \| `read_only_guard`), `dialect`, `host`, `port`, `default_database`, `timezone_policy`, `tls_policy_json`, `ssh_policy_json`, `credential_ref`, `config_revision`, `updated_at` |
+| `connection_profiles` | `connection_id` (PK), `name`, `group_name`, `environment_tag_json`, `safety_profile` (`standard` \| `protected` \| `read_only_guard`), `engine_kind`（`V006` 由历史 `dialect` 列更名并归一化为 `'mysql'` \| `'postgres'` 等开放非空 slug）, `host`, `port`, `default_database`, `timezone_policy`, `tls_policy_json`, `ssh_policy_json`, `credential_ref`, `config_revision`, `updated_at` |
 | `workspace_layouts` | `workspace_id` (PK), `connection_id`, `open_documents_json`, `table_view_prefs_json`, `panel_geometry_json`, `updated_at` |
-| `schema_snapshots` | `snapshot_id` (PK), `connection_id`, `config_revision`, `account_context`, `database_name`, `schema_name` (nullable), `dialect`, `dialect_version`, `snapshot_revision`, `schema_digest`, `payload_json`, `captured_at` |
+| `schema_snapshots` | `snapshot_id` (PK), `connection_id`, `config_revision`, `account_context`, `database_name`, `schema_name` (nullable), `engine_kind`（`V006` 更名）, `dialect_version`, `snapshot_revision`, `schema_digest`, `payload_json`, `captured_at` |
 | `change_plans` | `plan_id` (PK), `plan_kind` (`row_edit` \| `ddl` \| `migration`), `target_identity_json`, `base_snapshot_revision`, `plan_status`, `risk_summary_json`, `steps_json`, `created_at` |
 | `task_jobs` | `task_id` (PK), `task_kind` (`row_apply` \| `ddl_apply` \| `export` \| `import` \| `script_run`), `connection_id`, `plan_id` (nullable), `scope_summary`, `status` (`running` \| `succeeded` \| `failed` \| `cancelled` \| `pending_verification`), `progress_json`, `started_at`, `finished_at` |
 | `execution_receipts` | `receipt_id` (PK), `task_id` (FK), `step_index`, `phase`, `affected_summary`, `error_category`, `server_code`, `sqlstate`, `safe_to_retry`, `verification_guide`, `recorded_at` |
 | `verification_items` | `verification_id` (PK), `source_kind` (`task_job` \| `query_run`), `source_ref_id`, `scope_kind` (`object` \| `database`), `scope_target_json`, `expected_summary_json`, `status` (`open` \| `verified_by_readback` \| `manually_cleared`), `resolution_note`, `created_at`, `resolved_at` |
 | `query_history` | `history_id` (PK), `connection_id`, `database_name`, `schema_name` (nullable), `sql_text`, `execution_status`, `duration_ms`, `row_count` (nullable), `error_summary` (nullable), `verification_id` (nullable), `executed_at`（受 `SafetyProfile` 门控：`Protected` 与 `ReadOnlyGuard` 默认不落盘） |
-| `saved_queries` | `saved_query_id` (PK), `connection_id` (nullable，空表示同方言通用收藏), `dialect`, `title`, `database_name` (nullable), `schema_name` (nullable), `sql_text`, `folder_name`, `is_pinned`, `created_at`, `updated_at`, `last_opened_at`（用户显式保存的可复用 SQL 资产，打开不自动执行） |
+| `saved_queries` | `saved_query_id` (PK), `connection_id` (nullable，空表示同引擎通用收藏), `engine_kind`（`V006` 由 `dialect` 更名，保留 `'any'` 表示跨引擎通用）, `title`, `database_name` (nullable), `schema_name` (nullable), `sql_text`, `folder_name`, `is_pinned`, `created_at`, `updated_at`, `last_opened_at`（用户显式保存的可复用 SQL 资产，打开不自动执行） |
 | `recent_sql_files` | `recent_file_id` (PK), `connection_id`, `file_path`, `display_name`, `last_opened_at`（仅存本地 `.sql` 路径引用与元数据，不存正文） |
 | `format_migrations` | `schema_version` (PK), `applied_at`, `backup_uri`, `checksum` |
 

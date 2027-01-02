@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use tableray_domain::{
-    BatchLimits, ColumnMeta, Dialect, DialectSqlDumpEmitter, EngineError, EphemeralCredential,
+    BatchLimits, ColumnMeta, DialectSqlDumpEmitter, EngineError, EphemeralCredential,
     ErrorCategory, ExecScope, ExecutionPhase, KnownEffect, ObjectIdentity, ObjectType, RunState,
     SessionPurpose, SqlDumpContent, SqlDumpHeaderContext, SqlExportOptions, SqlInsertStyle,
     TableExportItem, TableSchemaSnapshot, TaskProgress, TypedRow, UncoveredSchemaItem,
@@ -179,20 +179,21 @@ pub async fn stream_tables_to_sql_writer(
     }
 
     let profile = load_checked_profile(facade, connection_id, config_revision)?;
-    if opts.dialect != profile.dialect {
+    if opts.engine_kind != profile.engine_kind {
         return Err(EngineError::new(
             ErrorCategory::Constraint,
             ExecutionPhase::Prepare,
             KnownEffect::None,
             false,
             format!(
-                "SQL 导出方言（{:?}）与目标连接方言（{:?}）不一致。",
-                opts.dialect, profile.dialect
+                "SQL 导出引擎（{}）与目标连接引擎（{}）不一致。",
+                opts.engine_kind.display_name(),
+                profile.engine_kind.display_name()
             ),
-            "请重新打开导出面板以同步目标连接方言。",
+            "请重新打开导出面板以同步目标连接引擎。",
         ));
     }
-    let emitter = Arc::clone(facade.sql_dump_emitter(profile.dialect)?);
+    let emitter = Arc::clone(facade.sql_dump_emitter(profile.engine_kind)?);
     let cred = credential.ok_or_else(missing_cred_err)?;
 
     let first_db = tables[0].target.database.clone();
@@ -281,10 +282,7 @@ pub async fn stream_tables_to_sql_writer(
         let _ = facade.close_session(meta_sess.session_id).await;
     }
 
-    let dialect_label = match profile.dialect {
-        Dialect::MySql84 => "MySQL 8.4",
-        Dialect::Postgres17 => "PostgreSQL 17",
-    };
+    let dialect_label = profile.engine_kind.display_name();
     let header_ctx = SqlDumpHeaderContext {
         dialect_label: dialect_label.to_owned(),
         source_summary: source_summary.to_owned(),
@@ -303,7 +301,7 @@ pub async fn stream_tables_to_sql_writer(
             if let Err(err) = facade
                 .execute_sql_multi(
                     browse_sess.session_id,
-                    profile.dialect,
+                    profile.engine_kind,
                     stmt,
                     ExecScope::AllStatements,
                     Some(1),
@@ -364,8 +362,9 @@ pub async fn stream_tables_to_sql_writer(
                         page_offset: 0,
                         cursor_pk_values: None,
                     });
+            let syntax = facade.syntax(profile.engine_kind)?;
             let sql = match build_unpaginated_browse_sql(
-                profile.dialect,
+                syntax.as_ref(),
                 &browse_spec,
                 item.selected_columns.as_deref(),
             ) {
@@ -382,10 +381,10 @@ pub async fn stream_tables_to_sql_writer(
                 }
             };
 
-            let wrap_mysql_table_data_tx = profile.dialect == Dialect::MySql84
+            let wrap_table_data_tx = emitter.wraps_table_data_in_tx()
                 && opts.wrap_in_transaction
                 && opts.content == SqlDumpContent::StructureAndData;
-            if wrap_mysql_table_data_tx {
+            if wrap_table_data_tx {
                 write_io(writer.write_all(b"START TRANSACTION;"))?;
                 write_io(writer.write_all(nl))?;
             }
@@ -516,7 +515,7 @@ pub async fn stream_tables_to_sql_writer(
             if let Some(mut enc) = row_encoder {
                 enc.finish(&mut writer)?;
             }
-            if wrap_mysql_table_data_tx {
+            if wrap_table_data_tx {
                 write_io(writer.write_all(b"COMMIT;"))?;
                 write_io(writer.write_all(nl))?;
             }
@@ -534,7 +533,7 @@ pub async fn stream_tables_to_sql_writer(
         let _ = facade
             .execute_sql_multi(
                 browse_sess.session_id,
-                profile.dialect,
+                profile.engine_kind,
                 emitter.consistent_snapshot_end_sql(),
                 ExecScope::AllStatements,
                 Some(1),
@@ -585,7 +584,8 @@ pub fn write_in_memory_sql_rows(
             "如需导出表结构 DDL，请选择「全表导出」或从对象树右键转储 SQL。",
         ));
     }
-    let emitter = facade.sql_dump_emitter(opts.dialect)?;
+    let emitter = facade.sql_dump_emitter(opts.engine_kind)?;
+    let syntax = facade.syntax(opts.engine_kind)?;
     let indices = build_projected_column_indices(columns, selected_columns)?;
     let proj_cols = project_columns(columns, &indices);
     let target = source_identity.cloned().unwrap_or_else(|| ObjectIdentity {
@@ -593,15 +593,12 @@ pub fn write_in_memory_sql_rows(
         config_revision: 0,
         account_context: String::new(),
         database: "database".to_owned(),
-        schema: (opts.dialect == Dialect::Postgres17).then(|| "public".to_owned()),
+        schema: syntax.default_schema_name().map(str::to_owned),
         object_type: ObjectType::Table,
         object_name: "exported_rows".to_owned(),
     });
 
-    let dialect_label = match opts.dialect {
-        Dialect::MySql84 => "MySQL 8.4",
-        Dialect::Postgres17 => "PostgreSQL 17",
-    };
+    let dialect_label = opts.engine_kind.display_name();
     let header_ctx = SqlDumpHeaderContext {
         dialect_label: dialect_label.to_owned(),
         source_summary: source_summary.to_owned(),

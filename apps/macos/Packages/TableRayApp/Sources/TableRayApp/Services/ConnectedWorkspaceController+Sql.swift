@@ -108,7 +108,7 @@ public extension ConnectedWorkspaceController {
         do {
             let report = try await engine.executeSqlMulti(
                 sessionId: sessionId,
-                dialect: profile.dialect,
+                engineKind: profile.engineKind,
                 fullSql: state.sqlText,
                 scope: scope,
                 rowCap: 10000
@@ -191,7 +191,7 @@ public extension ConnectedWorkspaceController {
             let draft = AppSavedQueryDraft(
                 savedQueryId: existing.savedQueryId,
                 connectionId: existing.connectionId,
-                dialect: existing.dialect,
+                engineKind: existing.engineKind,
                 title: existing.title,
                 databaseName: existing.databaseName,
                 schemaName: existing.schemaName,

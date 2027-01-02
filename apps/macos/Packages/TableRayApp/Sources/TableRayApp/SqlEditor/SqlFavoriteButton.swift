@@ -49,7 +49,7 @@ struct SqlFavoriteButton: View {
             SavedQueryEditorSheet(
                 existingId: payload.existingId,
                 connectionId: controller.profile.connectionId,
-                dialect: controller.profile.dialect,
+                dialect: controller.profile.engineKind,
                 availableDatabases: controller.discoveredDatabases.filter { !$0.isSystem }.map(\.name),
                 initialTitle: payload.title,
                 initialSql: payload.sqlText,

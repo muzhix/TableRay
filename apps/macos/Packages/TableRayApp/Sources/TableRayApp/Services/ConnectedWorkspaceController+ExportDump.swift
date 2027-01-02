@@ -16,7 +16,7 @@ public extension ConnectedWorkspaceController {
         activeExportPresentation = ActiveExportPresentation(
             tabId: "object:\(summary.id)",
             targetLabel: label,
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             isTableTab: true,
             sourceIdentity: summary.identity,
             selectionColumns: [],
@@ -60,7 +60,7 @@ public extension ConnectedWorkspaceController {
         activeExportPresentation = ActiveExportPresentation(
             tabId: "multi:\(label)",
             targetLabel: label,
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             isTableTab: true,
             sourceIdentity: nil,
             selectionColumns: [],
@@ -96,7 +96,7 @@ public extension ConnectedWorkspaceController {
             selectedColumns: nil,
             consistentSnapshot: content != .structureOnly
         )
-        let opts = AppSqlExportOptions(dialect: profile.dialect, content: content)
+        let opts = AppSqlExportOptions(engineKind: profile.engineKind, content: content)
         let spec = AppExportSpec(scope: scope, format: .sqlScript(options: opts), targetLabel: label)
         runExportTaskInBackground(spec: spec, destinationURL: url, needsCred: true)
     }
@@ -117,7 +117,7 @@ public extension ConnectedWorkspaceController {
             consistentSnapshot: content != .structureOnly,
             continueOnTableError: false
         )
-        let opts = AppSqlExportOptions(dialect: profile.dialect, content: content)
+        let opts = AppSqlExportOptions(engineKind: profile.engineKind, content: content)
         let spec = AppExportSpec(scope: scope, format: .sqlScript(options: opts), targetLabel: label)
         runExportTaskInBackground(spec: spec, destinationURL: url, needsCred: true)
     }
@@ -139,7 +139,7 @@ public extension ConnectedWorkspaceController {
                 && obj.identity.database == database
                 && (schema == nil || obj.identity.schema == schema)
         }
-        if profile.dialect == .postgres17, schema == nil {
+        if profile.engineKind.usesSchemaNamespace, schema == nil {
             if let fetched = await fetchAllPostgresDatabaseTables(database: database), !fetched.isEmpty {
                 return fetched
             }

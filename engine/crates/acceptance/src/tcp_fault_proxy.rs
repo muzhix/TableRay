@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tableray_domain::Dialect;
+use tableray_domain::EngineKind;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -41,7 +41,7 @@ pub struct LocalTcpFaultProxy {
 
 impl LocalTcpFaultProxy {
     pub async fn start(
-        dialect: Dialect,
+        dialect: EngineKind,
         upstream_host: String,
         upstream_port: u16,
         initial_rule: FaultRule,
@@ -105,7 +105,7 @@ impl Drop for LocalTcpFaultProxy {
 }
 
 async fn handle_connection(
-    dialect: Dialect,
+    dialect: EngineKind,
     mut client: TcpStream,
     upstream_host: &str,
     upstream_port: u16,
@@ -192,7 +192,7 @@ fn send_tcp_rst(stream: TcpStream) {
 }
 
 /// Inspects a plaintext MySQL 8.4 or PostgreSQL 17 client wire chunk for a `COMMIT` command.
-pub(crate) fn client_chunk_contains_commit(dialect: Dialect, chunk: &[u8]) -> bool {
+pub(crate) fn client_chunk_contains_commit(dialect: EngineKind, chunk: &[u8]) -> bool {
     extract_client_sql_queries(dialect, chunk)
         .into_iter()
         .any(|sql| {
@@ -202,7 +202,7 @@ pub(crate) fn client_chunk_contains_commit(dialect: Dialect, chunk: &[u8]) -> bo
 }
 
 pub(crate) fn client_chunk_contains_fragment(
-    dialect: Dialect,
+    dialect: EngineKind,
     chunk: &[u8],
     fragment: &str,
 ) -> bool {
@@ -212,10 +212,10 @@ pub(crate) fn client_chunk_contains_fragment(
         .any(|sql| sql.to_ascii_lowercase().contains(&needle))
 }
 
-fn extract_client_sql_queries(dialect: Dialect, chunk: &[u8]) -> Vec<String> {
+fn extract_client_sql_queries(dialect: EngineKind, chunk: &[u8]) -> Vec<String> {
     match dialect {
-        Dialect::MySql84 => extract_mysql_com_queries(chunk),
-        Dialect::Postgres17 => extract_pg_client_queries(chunk),
+        EngineKind::MySql => extract_mysql_com_queries(chunk),
+        EngineKind::Postgres => extract_pg_client_queries(chunk),
     }
 }
 
@@ -285,10 +285,10 @@ fn extract_pg_client_queries(chunk: &[u8]) -> Vec<String> {
 }
 
 /// Detects server acknowledgement packets (`OK 0x00` in MySQL; `C` CommandComplete / `Z` ReadyForQuery in PG).
-pub(crate) fn server_chunk_contains_ack(dialect: Dialect, chunk: &[u8]) -> bool {
+pub(crate) fn server_chunk_contains_ack(dialect: EngineKind, chunk: &[u8]) -> bool {
     match dialect {
-        Dialect::MySql84 => chunk.len() >= 5 && (chunk[4] == 0x00 || chunk[4] == 0xfe),
-        Dialect::Postgres17 => {
+        EngineKind::MySql => chunk.len() >= 5 && (chunk[4] == 0x00 || chunk[4] == 0xfe),
+        EngineKind::Postgres => {
             let mut pos = 0;
             while pos + 5 <= chunk.len() {
                 let tag = chunk[pos];
@@ -320,10 +320,10 @@ mod tests {
         // MySQL COM_QUERY packet for "COMMIT" (payload len = 7: 0x03 + "COMMIT")
         let mut pkt = vec![7, 0, 0, 0, 0x03];
         pkt.extend_from_slice(b"COMMIT");
-        assert!(client_chunk_contains_commit(Dialect::MySql84, &pkt));
+        assert!(client_chunk_contains_commit(EngineKind::MySql, &pkt));
 
         let ok_pkt = vec![7, 0, 0, 1, 0x00, 0, 0, 2, 0, 0, 0];
-        assert!(server_chunk_contains_ack(Dialect::MySql84, &ok_pkt));
+        assert!(server_chunk_contains_ack(EngineKind::MySql, &ok_pkt));
     }
 
     #[test]
@@ -333,20 +333,20 @@ mod tests {
         let mut q_pkt = vec![b'Q'];
         q_pkt.extend_from_slice(&((body.len() + 4) as u32).to_be_bytes());
         q_pkt.extend_from_slice(body);
-        assert!(client_chunk_contains_commit(Dialect::Postgres17, &q_pkt));
+        assert!(client_chunk_contains_commit(EngineKind::Postgres, &q_pkt));
 
         // Extended Parse 'P' "\0COMMIT\0\0\0"
         let p_body = b"\0COMMIT\0\0\0";
         let mut p_pkt = vec![b'P'];
         p_pkt.extend_from_slice(&((p_body.len() + 4) as u32).to_be_bytes());
         p_pkt.extend_from_slice(p_body);
-        assert!(client_chunk_contains_commit(Dialect::Postgres17, &p_pkt));
+        assert!(client_chunk_contains_commit(EngineKind::Postgres, &p_pkt));
 
         // CommandComplete 'C' "COMMIT\0"
         let c_body = b"COMMIT\0";
         let mut c_pkt = vec![b'C'];
         c_pkt.extend_from_slice(&((c_body.len() + 4) as u32).to_be_bytes());
         c_pkt.extend_from_slice(c_body);
-        assert!(server_chunk_contains_ack(Dialect::Postgres17, &c_pkt));
+        assert!(server_chunk_contains_ack(EngineKind::Postgres, &c_pkt));
     }
 }

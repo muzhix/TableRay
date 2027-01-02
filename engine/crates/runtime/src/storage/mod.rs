@@ -10,14 +10,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use tableray_domain::{
-    ConnectionId, ConnectionProfile, Dialect, EngineError, EnvironmentTag, ErrorCategory,
+    ConnectionId, ConnectionProfile, EngineError, EngineKind, EnvironmentTag, ErrorCategory,
     ExecutionPhase, KnownEffect, ProfileDraft, QueryHistoryEntry, QueryHistoryPage,
     RecentSqlFileEntry, SafetyProfile, SaveProfileResult, SavedQueryDraft, SavedQueryEntry,
     SshPolicy, TlsPolicy, VerificationItem, VerificationScope, VerificationSourceKind,
     VerificationStatus, WorkspaceLayoutRecord,
 };
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 5;
+pub const CURRENT_SCHEMA_VERSION: u32 = 6;
 pub(super) const MIGRATION_V001_SQL: &str = include_str!("../../migrations/V001__init.sql");
 pub(super) const MIGRATION_V002_SQL: &str =
     include_str!("../../migrations/V002__sidebar_queries_and_history_enrichment.sql");
@@ -27,6 +27,7 @@ const MIGRATION_V004_SQL: &str =
     include_str!("../../migrations/V004__m4_import_resume_metadata.sql");
 const MIGRATION_V005_SQL: &str =
     include_str!("../../migrations/V005__m5_schema_compare_indexes.sql");
+const MIGRATION_V006_SQL: &str = include_str!("../../migrations/V006__multi_engine_dialect.sql");
 const MAX_HISTORY_ROWS_PER_CONNECTION: i64 = 1000;
 const DEFAULT_MAX_RECENT_SQL_FILES: i64 = 10;
 
@@ -517,11 +518,11 @@ impl LocalStore {
     pub fn list_saved_queries(
         &self,
         connection_id: String,
-        dialect: Dialect,
+        engine_kind: EngineKind,
         search_text: Option<String>,
         database_filter: Option<String>,
     ) -> Result<Vec<SavedQueryEntry>, EngineError> {
-        let dialect_str = dialect_to_str(dialect).to_owned();
+        let engine_kind_str = engine_kind.as_slug().to_owned();
         self.exec_sync(move |conn| {
             let db_filter = database_filter
                 .map(|s| s.trim().to_owned())
@@ -532,12 +533,12 @@ impl LocalStore {
                 .map(|s| format!("%{}%", escape_like(&s)));
 
             let mut where_clauses = vec![
-                "(connection_id = ?1 OR (connection_id IS NULL AND (dialect = ?2 OR dialect = 'any')))"
+                "(connection_id = ?1 OR (connection_id IS NULL AND (engine_kind = ?2 OR engine_kind = 'any')))"
                     .to_owned(),
             ];
             let mut sql_params: Vec<rusqlite::types::Value> = vec![
                 rusqlite::types::Value::Text(connection_id),
-                rusqlite::types::Value::Text(dialect_str),
+                rusqlite::types::Value::Text(engine_kind_str),
             ];
             if let Some(db) = db_filter {
                 sql_params.push(rusqlite::types::Value::Text(db));
@@ -552,7 +553,7 @@ impl LocalStore {
             }
 
             let sql = format!(
-                "SELECT saved_query_id, connection_id, dialect, title, database_name, schema_name,
+                "SELECT saved_query_id, connection_id, engine_kind, title, database_name, schema_name,
                         sql_text, folder_name, is_pinned, created_at, updated_at, last_opened_at
                  FROM saved_queries
                  WHERE {}
@@ -565,12 +566,13 @@ impl LocalStore {
             let rows = stmt
                 .query_map(
                     rusqlite::params_from_iter(sql_params.iter()),
-                    map_saved_query_row,
+                    extract_saved_query_raw,
                 )
                 .map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?;
             let mut items = Vec::new();
             for row in rows {
-                items.push(row.map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?);
+                let raw = row.map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?;
+                items.push(decode_saved_query_raw(raw)?);
             }
             Ok(items)
         })
@@ -593,8 +595,8 @@ impl LocalStore {
         }
         self.exec_sync(move |conn| {
             let now = utc_rfc3339_now();
-            let dialect_str = match draft.dialect {
-                Some(d) => dialect_to_str(d),
+            let engine_kind_str = match draft.engine_kind {
+                Some(k) => k.as_slug(),
                 None => "any",
             };
             let existing_created_and_opened: Option<(String, Option<String>)> = match &draft.saved_query_id {
@@ -628,12 +630,12 @@ impl LocalStore {
 
             conn.execute(
                 "INSERT INTO saved_queries (
-                    saved_query_id, connection_id, dialect, title, database_name, schema_name,
+                    saved_query_id, connection_id, engine_kind, title, database_name, schema_name,
                     sql_text, folder_name, is_pinned, created_at, updated_at, last_opened_at
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT(saved_query_id) DO UPDATE SET
                     connection_id = excluded.connection_id,
-                    dialect = excluded.dialect,
+                    engine_kind = excluded.engine_kind,
                     title = excluded.title,
                     database_name = excluded.database_name,
                     schema_name = excluded.schema_name,
@@ -644,7 +646,7 @@ impl LocalStore {
                 params![
                     saved_query_id,
                     conn_id_str,
-                    dialect_str,
+                    engine_kind_str,
                     trimmed_title,
                     db_name,
                     schema_name,
@@ -661,7 +663,7 @@ impl LocalStore {
             Ok(SavedQueryEntry {
                 saved_query_id,
                 connection_id: draft.connection_id,
-                dialect: draft.dialect,
+                engine_kind: draft.engine_kind,
                 title: trimmed_title,
                 database_name: db_name,
                 schema_name,
@@ -1024,134 +1026,226 @@ fn open_and_migrate_db(db_path: &Path) -> Result<Connection, EngineError> {
             None
         };
 
-        let tx = conn.transaction().map_err(|err| {
-            storage_err(
-                ExecutionPhase::Connect,
-                format!("Failed to begin SQLite migration transaction: {err}"),
-            )
-        })?;
-
-        if db_version < 1 {
-            tx.execute_batch(MIGRATION_V001_SQL).map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to apply V001__init.sql: {err}"),
-                )
-            })?;
-            let checksum = sha256_hex(MIGRATION_V001_SQL.as_bytes());
-            tx.execute(
-                "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![1_i64, utc_rfc3339_now(), backup_uri, checksum],
-            )
-            .map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to record V001 migration metadata: {err}"),
-                )
-            })?;
+        // SQLite 12-step table rebuild rule (ADR-0014): PRAGMA foreign_keys = OFF MUST be issued
+        // outside the transaction when applying V006 so rebuilding `connection_profiles` never
+        // triggers `ON DELETE CASCADE` on `workspace_layouts`, `saved_queries`, or `recent_sql_files`.
+        let needs_fk_off = db_version < 6;
+        if needs_fk_off {
+            conn.execute_batch("PRAGMA foreign_keys = OFF;")
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!(
+                            "Failed to disable SQLite foreign_keys prior to V006 rebuild: {err}"
+                        ),
+                    )
+                })?;
         }
 
-        if db_version < 2 {
-            tx.execute_batch(MIGRATION_V002_SQL).map_err(|err| {
+        let migration_res: Result<(), EngineError> = (|| {
+            let tx = conn.transaction().map_err(|err| {
                 storage_err(
                     ExecutionPhase::Connect,
-                    format!(
-                        "Failed to apply V002__sidebar_queries_and_history_enrichment.sql: {err}"
-                    ),
+                    format!("Failed to begin SQLite migration transaction: {err}"),
                 )
             })?;
-            let checksum = sha256_hex(MIGRATION_V002_SQL.as_bytes());
-            tx.execute(
-                "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![2_i64, utc_rfc3339_now(), backup_uri, checksum],
-            )
-            .map_err(|err| {
+
+            if db_version < 1 {
+                tx.execute_batch(MIGRATION_V001_SQL).map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to apply V001__init.sql: {err}"),
+                    )
+                })?;
+                let checksum = sha256_hex(MIGRATION_V001_SQL.as_bytes());
+                tx.execute(
+                    "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![1_i64, utc_rfc3339_now(), backup_uri, checksum],
+                )
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to record V001 migration metadata: {err}"),
+                    )
+                })?;
+            }
+
+            if db_version < 2 {
+                tx.execute_batch(MIGRATION_V002_SQL).map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!(
+                            "Failed to apply V002__sidebar_queries_and_history_enrichment.sql: {err}"
+                        ),
+                    )
+                })?;
+                let checksum = sha256_hex(MIGRATION_V002_SQL.as_bytes());
+                tx.execute(
+                    "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![2_i64, utc_rfc3339_now(), backup_uri, checksum],
+                )
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to record V002 migration metadata: {err}"),
+                    )
+                })?;
+            }
+
+            if db_version < 3 {
+                tx.execute_batch(MIGRATION_V003_SQL).map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to apply V003__m3_plan_and_receipt_indexes.sql: {err}"),
+                    )
+                })?;
+                let checksum = sha256_hex(MIGRATION_V003_SQL.as_bytes());
+                tx.execute(
+                    "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![3_i64, utc_rfc3339_now(), backup_uri, checksum],
+                )
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to record V003 migration metadata: {err}"),
+                    )
+                })?;
+            }
+
+            if db_version < 4 {
+                tx.execute_batch(MIGRATION_V004_SQL).map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to apply V004__m4_import_resume_metadata.sql: {err}"),
+                    )
+                })?;
+                let checksum = sha256_hex(MIGRATION_V004_SQL.as_bytes());
+                tx.execute(
+                    "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![4_i64, utc_rfc3339_now(), backup_uri, checksum],
+                )
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to record V004 migration metadata: {err}"),
+                    )
+                })?;
+            }
+
+            if db_version < 5 {
+                tx.execute_batch(MIGRATION_V005_SQL).map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to apply V005__m5_schema_compare_indexes.sql: {err}"),
+                    )
+                })?;
+                let checksum = sha256_hex(MIGRATION_V005_SQL.as_bytes());
+                tx.execute(
+                    "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![5_i64, utc_rfc3339_now(), backup_uri, checksum],
+                )
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to record V005 migration metadata: {err}"),
+                    )
+                })?;
+            }
+
+            if db_version < 6 {
+                tx.execute_batch(MIGRATION_V006_SQL).map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to apply V006__multi_engine_dialect.sql: {err}"),
+                    )
+                })?;
+                let checksum = sha256_hex(MIGRATION_V006_SQL.as_bytes());
+                tx.execute(
+                    "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![6_i64, utc_rfc3339_now(), backup_uri, checksum],
+                )
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to record V006 migration metadata: {err}"),
+                    )
+                })?;
+
+                // Assert zero foreign key violations inside the migration transaction before commit.
+                let mut fk_stmt = tx.prepare("PRAGMA foreign_key_check;").map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to run PRAGMA foreign_key_check: {err}"),
+                    )
+                })?;
+                let fk_violations: Vec<String> = fk_stmt
+                    .query_map([], |row| {
+                        let table: String = row.get(0)?;
+                        let rowid: i64 = row.get(1)?;
+                        let parent: String = row.get(2)?;
+                        Ok(format!("{table}(rowid={rowid}) -> {parent}"))
+                    })
+                    .map_err(|err| {
+                        storage_err(
+                            ExecutionPhase::Connect,
+                            format!("Failed to inspect foreign_key_check rows: {err}"),
+                        )
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| {
+                        storage_err(
+                            ExecutionPhase::Connect,
+                            format!("Failed to collect foreign_key_check rows: {err}"),
+                        )
+                    })?;
+                drop(fk_stmt);
+                if !fk_violations.is_empty() {
+                    return Err(storage_err(
+                        ExecutionPhase::Connect,
+                        format!(
+                            "SQLite V006 migration aborted due to foreign key violations: {}",
+                            fk_violations.join(", ")
+                        ),
+                    ));
+                }
+            }
+
+            tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
+                .map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to update PRAGMA user_version: {err}"),
+                    )
+                })?;
+
+            tx.commit().map_err(|err| {
                 storage_err(
                     ExecutionPhase::Connect,
-                    format!("Failed to record V002 migration metadata: {err}"),
+                    format!("Failed to commit SQLite migration transaction: {err}"),
                 )
             })?;
+            Ok(())
+        })();
+
+        // Unconditionally restore `PRAGMA foreign_keys = ON` regardless of commit/rollback outcome.
+        if needs_fk_off {
+            let restore_res = conn.execute_batch("PRAGMA foreign_keys = ON;");
+            if migration_res.is_ok() {
+                restore_res.map_err(|err| {
+                    storage_err(
+                        ExecutionPhase::Connect,
+                        format!("Failed to restore SQLite foreign_keys = ON after V006: {err}"),
+                    )
+                })?;
+            }
         }
-
-        if db_version < 3 {
-            tx.execute_batch(MIGRATION_V003_SQL).map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to apply V003__m3_plan_and_receipt_indexes.sql: {err}"),
-                )
-            })?;
-            let checksum = sha256_hex(MIGRATION_V003_SQL.as_bytes());
-            tx.execute(
-                "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![3_i64, utc_rfc3339_now(), backup_uri, checksum],
-            )
-            .map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to record V003 migration metadata: {err}"),
-                )
-            })?;
-        }
-
-        if db_version < 4 {
-            tx.execute_batch(MIGRATION_V004_SQL).map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to apply V004__m4_import_resume_metadata.sql: {err}"),
-                )
-            })?;
-            let checksum = sha256_hex(MIGRATION_V004_SQL.as_bytes());
-            tx.execute(
-                "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![4_i64, utc_rfc3339_now(), backup_uri, checksum],
-            )
-            .map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to record V004 migration metadata: {err}"),
-                )
-            })?;
-        }
-
-        if db_version < 5 {
-            tx.execute_batch(MIGRATION_V005_SQL).map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to apply V005__m5_schema_compare_indexes.sql: {err}"),
-                )
-            })?;
-            let checksum = sha256_hex(MIGRATION_V005_SQL.as_bytes());
-            tx.execute(
-                "INSERT OR REPLACE INTO format_migrations (schema_version, applied_at, backup_uri, checksum)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![5_i64, utc_rfc3339_now(), backup_uri, checksum],
-            )
-            .map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to record V005 migration metadata: {err}"),
-                )
-            })?;
-        }
-
-        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
-            .map_err(|err| {
-                storage_err(
-                    ExecutionPhase::Connect,
-                    format!("Failed to update PRAGMA user_version: {err}"),
-                )
-            })?;
-
-        tx.commit().map_err(|err| {
-            storage_err(
-                ExecutionPhase::Connect,
-                format!("Failed to commit SQLite migration transaction: {err}"),
-            )
-        })?;
+        migration_res?;
     }
 
     m3::recover_orphaned_running_write_tasks(&mut conn)?;
@@ -1196,7 +1290,7 @@ fn enforce_0600(path: &Path) -> Result<(), EngineError> {
 fn list_profiles_inner(conn: &mut Connection) -> Result<Vec<ConnectionProfile>, EngineError> {
     let mut stmt = conn
         .prepare(
-            "SELECT connection_id, name, group_name, environment_tag_json, safety_profile, dialect,
+            "SELECT connection_id, name, group_name, environment_tag_json, safety_profile, engine_kind,
                     host, port, username, default_database, timezone_policy, tls_policy_json,
                     ssh_policy_json, credential_ref, config_revision, updated_at
              FROM connection_profiles
@@ -1204,11 +1298,12 @@ fn list_profiles_inner(conn: &mut Connection) -> Result<Vec<ConnectionProfile>, 
         )
         .map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?;
     let rows = stmt
-        .query_map([], map_profile_row)
+        .query_map([], extract_profile_raw)
         .map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?;
     let mut profiles = Vec::new();
     for row in rows {
-        profiles.push(row.map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?);
+        let raw = row.map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?;
+        profiles.push(decode_profile_raw(raw)?);
     }
     Ok(profiles)
 }
@@ -1217,16 +1312,18 @@ fn get_profile_inner(
     conn: &mut Connection,
     connection_id: &str,
 ) -> Result<Option<ConnectionProfile>, EngineError> {
-    conn.query_row(
-        "SELECT connection_id, name, group_name, environment_tag_json, safety_profile, dialect,
-                host, port, username, default_database, timezone_policy, tls_policy_json,
-                ssh_policy_json, credential_ref, config_revision, updated_at
-         FROM connection_profiles WHERE connection_id = ?1",
-        params![connection_id],
-        map_profile_row,
-    )
-    .optional()
-    .map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))
+    let raw = conn
+        .query_row(
+            "SELECT connection_id, name, group_name, environment_tag_json, safety_profile, engine_kind,
+                    host, port, username, default_database, timezone_policy, tls_policy_json,
+                    ssh_policy_json, credential_ref, config_revision, updated_at
+             FROM connection_profiles WHERE connection_id = ?1",
+            params![connection_id],
+            extract_profile_raw,
+        )
+        .optional()
+        .map_err(|e| storage_err(ExecutionPhase::Readback, e.to_string()))?;
+    raw.map(decode_profile_raw).transpose()
 }
 
 fn save_profile_inner(
@@ -1279,11 +1376,11 @@ fn save_profile_inner(
     let ssh_json = serde_json::to_string(&draft.ssh_policy)
         .map_err(|e| storage_err(ExecutionPhase::Prepare, e.to_string()))?;
     let safety_str = safety_to_str(draft.safety_profile);
-    let dialect_str = dialect_to_str(draft.dialect);
+    let engine_kind_str = draft.engine_kind.as_slug();
 
     conn.execute(
         "INSERT INTO connection_profiles (
-            connection_id, name, group_name, environment_tag_json, safety_profile, dialect,
+            connection_id, name, group_name, environment_tag_json, safety_profile, engine_kind,
             host, port, username, default_database, timezone_policy, tls_policy_json,
             ssh_policy_json, credential_ref, config_revision, updated_at
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
@@ -1292,7 +1389,7 @@ fn save_profile_inner(
             group_name = excluded.group_name,
             environment_tag_json = excluded.environment_tag_json,
             safety_profile = excluded.safety_profile,
-            dialect = excluded.dialect,
+            engine_kind = excluded.engine_kind,
             host = excluded.host,
             port = excluded.port,
             username = excluded.username,
@@ -1309,7 +1406,7 @@ fn save_profile_inner(
             draft.group_name,
             env_json,
             safety_str,
-            dialect_str,
+            engine_kind_str,
             draft.host,
             i64::from(draft.port),
             draft.username,
@@ -1336,7 +1433,7 @@ fn save_profile_inner(
             group_name: draft.group_name,
             environment_tag: draft.environment_tag,
             safety_profile: draft.safety_profile,
-            dialect: draft.dialect,
+            engine_kind: draft.engine_kind,
             host: draft.host,
             port: draft.port,
             username: draft.username,
@@ -1352,35 +1449,86 @@ fn save_profile_inner(
     })
 }
 
-fn map_profile_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionProfile> {
-    let env_json: String = row.get(3)?;
-    let safety_str: String = row.get(4)?;
-    let dialect_str: String = row.get(5)?;
-    let tls_json: String = row.get(11)?;
-    let ssh_json: String = row.get(12)?;
+struct RawProfileRow {
+    connection_id: String,
+    name: String,
+    group_name: String,
+    env_json: String,
+    safety_str: String,
+    engine_kind_str: String,
+    host: String,
+    port: i64,
+    username: String,
+    default_database: Option<String>,
+    timezone_policy: Option<String>,
+    tls_json: String,
+    ssh_json: String,
+    credential_ref: Option<String>,
+    config_revision: i64,
+    updated_at: String,
+}
 
-    let environment_tag: EnvironmentTag =
-        serde_json::from_str(&env_json).unwrap_or_else(|_| EnvironmentTag::dev());
-    let tls_policy: TlsPolicy = serde_json::from_str(&tls_json).unwrap_or(TlsPolicy::Disabled);
-    let ssh_policy: SshPolicy = serde_json::from_str(&ssh_json).unwrap_or_default();
-
-    Ok(ConnectionProfile {
-        connection_id: ConnectionId(row.get(0)?),
+fn extract_profile_raw(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawProfileRow> {
+    Ok(RawProfileRow {
+        connection_id: row.get(0)?,
         name: row.get(1)?,
         group_name: row.get(2)?,
-        environment_tag,
-        safety_profile: str_to_safety(&safety_str),
-        dialect: str_to_dialect(&dialect_str),
+        env_json: row.get(3)?,
+        safety_str: row.get(4)?,
+        engine_kind_str: row.get(5)?,
         host: row.get(6)?,
-        port: row.get::<_, i64>(7)? as u16,
+        port: row.get(7)?,
         username: row.get(8)?,
         default_database: row.get(9)?,
         timezone_policy: row.get(10)?,
+        tls_json: row.get(11)?,
+        ssh_json: row.get(12)?,
+        credential_ref: row.get(13)?,
+        config_revision: row.get(14)?,
+        updated_at: row.get(15)?,
+    })
+}
+
+fn parse_stored_engine_kind(raw: &str, context: &str) -> Result<EngineKind, EngineError> {
+    EngineKind::from_slug_compat(raw).ok_or_else(|| {
+        EngineError::new(
+            ErrorCategory::Protocol,
+            ExecutionPhase::Readback,
+            KnownEffect::None,
+            false,
+            format!("本地存储记录（{context}）包含当前版本无法识别的引擎类型 `{raw}`。"),
+            "请升级至支持该数据库引擎的新版 TableRay，或检查本地 SQLite 数据完整性。",
+        )
+    })
+}
+
+fn decode_profile_raw(raw: RawProfileRow) -> Result<ConnectionProfile, EngineError> {
+    let engine_kind = parse_stored_engine_kind(
+        &raw.engine_kind_str,
+        &format!("connection_profiles:{}", raw.connection_id),
+    )?;
+    let environment_tag: EnvironmentTag =
+        serde_json::from_str(&raw.env_json).unwrap_or_else(|_| EnvironmentTag::dev());
+    let tls_policy: TlsPolicy = serde_json::from_str(&raw.tls_json).unwrap_or(TlsPolicy::Disabled);
+    let ssh_policy: SshPolicy = serde_json::from_str(&raw.ssh_json).unwrap_or_default();
+
+    Ok(ConnectionProfile {
+        connection_id: ConnectionId(raw.connection_id),
+        name: raw.name,
+        group_name: raw.group_name,
+        environment_tag,
+        safety_profile: str_to_safety(&raw.safety_str),
+        engine_kind,
+        host: raw.host,
+        port: raw.port as u16,
+        username: raw.username,
+        default_database: raw.default_database,
+        timezone_policy: raw.timezone_policy,
         tls_policy,
         ssh_policy,
-        credential_ref: row.get(13)?,
-        config_revision: row.get::<_, i64>(14)? as u64,
-        updated_at: row.get(15)?,
+        credential_ref: raw.credential_ref,
+        config_revision: raw.config_revision as u64,
+        updated_at: raw.updated_at,
     })
 }
 
@@ -1400,27 +1548,60 @@ fn map_history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueryHistoryEntr
     })
 }
 
-fn map_saved_query_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedQueryEntry> {
-    let conn_id: Option<String> = row.get(1)?;
-    let dialect_str: String = row.get(2)?;
-    let dialect = match dialect_str.as_str() {
-        "mysql84" => Some(Dialect::MySql84),
-        "postgres17" => Some(Dialect::Postgres17),
-        _ => None,
-    };
-    Ok(SavedQueryEntry {
+struct RawSavedQueryRow {
+    saved_query_id: String,
+    connection_id: Option<String>,
+    engine_kind_str: String,
+    title: String,
+    database_name: Option<String>,
+    schema_name: Option<String>,
+    sql_text: String,
+    folder_name: String,
+    is_pinned: i64,
+    created_at: String,
+    updated_at: String,
+    last_opened_at: Option<String>,
+}
+
+fn extract_saved_query_raw(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSavedQueryRow> {
+    Ok(RawSavedQueryRow {
         saved_query_id: row.get(0)?,
-        connection_id: conn_id.map(ConnectionId),
-        dialect,
+        connection_id: row.get(1)?,
+        engine_kind_str: row.get(2)?,
         title: row.get(3)?,
         database_name: row.get(4)?,
         schema_name: row.get(5)?,
         sql_text: row.get(6)?,
         folder_name: row.get(7)?,
-        is_pinned: row.get::<_, i64>(8)? != 0,
+        is_pinned: row.get(8)?,
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
         last_opened_at: row.get(11)?,
+    })
+}
+
+fn decode_saved_query_raw(raw: RawSavedQueryRow) -> Result<SavedQueryEntry, EngineError> {
+    let engine_kind = if raw.engine_kind_str.eq_ignore_ascii_case("any") {
+        None
+    } else {
+        Some(parse_stored_engine_kind(
+            &raw.engine_kind_str,
+            &format!("saved_queries:{}", raw.saved_query_id),
+        )?)
+    };
+    Ok(SavedQueryEntry {
+        saved_query_id: raw.saved_query_id,
+        connection_id: raw.connection_id.map(ConnectionId),
+        engine_kind,
+        title: raw.title,
+        database_name: raw.database_name,
+        schema_name: raw.schema_name,
+        sql_text: raw.sql_text,
+        folder_name: raw.folder_name,
+        is_pinned: raw.is_pinned != 0,
+        created_at: raw.created_at,
+        updated_at: raw.updated_at,
+        last_opened_at: raw.last_opened_at,
     })
 }
 
@@ -1487,20 +1668,6 @@ fn str_to_safety(s: &str) -> SafetyProfile {
         "protected" => SafetyProfile::Protected,
         "read_only_guard" => SafetyProfile::ReadOnlyGuard,
         _ => SafetyProfile::Standard,
-    }
-}
-
-fn dialect_to_str(d: Dialect) -> &'static str {
-    match d {
-        Dialect::MySql84 => "mysql84",
-        Dialect::Postgres17 => "postgres17",
-    }
-}
-
-fn str_to_dialect(s: &str) -> Dialect {
-    match s {
-        "postgres17" => Dialect::Postgres17,
-        _ => Dialect::MySql84,
     }
 }
 
@@ -1626,7 +1793,7 @@ mod tests {
                 group_name: "Local".to_owned(),
                 environment_tag: EnvironmentTag::dev(),
                 safety_profile: SafetyProfile::Standard,
-                dialect: Dialect::MySql84,
+                engine_kind: EngineKind::MySql,
                 host: "127.0.0.1".to_owned(),
                 port: 13306,
                 username: "tableray_ro".to_owned(),
@@ -1648,7 +1815,7 @@ mod tests {
                 group_name: "Core".to_owned(),
                 environment_tag: EnvironmentTag::test(),
                 safety_profile: saved.profile.safety_profile,
-                dialect: saved.profile.dialect,
+                engine_kind: saved.profile.engine_kind,
                 host: saved.profile.host.clone(),
                 port: saved.profile.port,
                 username: saved.profile.username.clone(),
@@ -1670,7 +1837,7 @@ mod tests {
                 group_name: renamed.profile.group_name.clone(),
                 environment_tag: renamed.profile.environment_tag.clone(),
                 safety_profile: SafetyProfile::Protected,
-                dialect: renamed.profile.dialect,
+                engine_kind: renamed.profile.engine_kind,
                 host: renamed.profile.host.clone(),
                 port: renamed.profile.port,
                 username: renamed.profile.username.clone(),
@@ -1806,7 +1973,7 @@ mod tests {
                 group_name: "Local".to_owned(),
                 environment_tag: EnvironmentTag::dev(),
                 safety_profile: SafetyProfile::Standard,
-                dialect: Dialect::MySql84,
+                engine_kind: EngineKind::MySql,
                 host: "127.0.0.1".to_owned(),
                 port: 3306,
                 username: "root".to_owned(),
@@ -1824,7 +1991,7 @@ mod tests {
             .upsert_saved_query(SavedQueryDraft {
                 saved_query_id: None,
                 connection_id: Some(conn_id.clone()),
-                dialect: Some(Dialect::MySql84),
+                engine_kind: Some(EngineKind::MySql),
                 title: "普通查询".to_owned(),
                 database_name: Some("yantoo".to_owned()),
                 schema_name: None,
@@ -1837,7 +2004,7 @@ mod tests {
             .upsert_saved_query(SavedQueryDraft {
                 saved_query_id: None,
                 connection_id: None,
-                dialect: Some(Dialect::MySql84),
+                engine_kind: Some(EngineKind::MySql),
                 title: "通用：查表体积".to_owned(),
                 database_name: None,
                 schema_name: None,
@@ -1848,7 +2015,7 @@ mod tests {
             .expect("create pinned generic saved query");
 
         let listed = store
-            .list_saved_queries(conn_id.0.clone(), Dialect::MySql84, None, None)
+            .list_saved_queries(conn_id.0.clone(), EngineKind::MySql, None, None)
             .expect("list saved queries");
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].saved_query_id, sq_pinned.saved_query_id);
@@ -1856,7 +2023,7 @@ mod tests {
 
         // PostgreSQL dialect must not see MySQL-only generic saved queries.
         let pg_listed = store
-            .list_saved_queries("conn_other".to_owned(), Dialect::Postgres17, None, None)
+            .list_saved_queries("conn_other".to_owned(), EngineKind::Postgres, None, None)
             .expect("list pg saved queries");
         assert!(pg_listed.is_empty());
 
@@ -1868,7 +2035,7 @@ mod tests {
             .expect("delete saved query");
         assert_eq!(
             store
-                .list_saved_queries(conn_id.0.clone(), Dialect::MySql84, None, None)
+                .list_saved_queries(conn_id.0.clone(), EngineKind::MySql, None, None)
                 .expect("list after delete")
                 .len(),
             1
@@ -2069,7 +2236,7 @@ mod tests {
         let saved = store
             .list_saved_queries(
                 "conn_seed_v4_pg".to_owned(),
-                Dialect::Postgres17,
+                EngineKind::Postgres,
                 None,
                 None,
             )
@@ -2152,5 +2319,137 @@ mod tests {
             })
             .collect();
         assert_eq!(backups.len(), 1);
+    }
+
+    #[test]
+    fn me1_upgrades_v5_fixture_to_v6_preserving_fk_children_and_normalizing_engine_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("tableray.db");
+        let seed_v5_sql = include_str!("../../../../../fixtures/sqlite/seed_v5.sql");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+            conn.execute_batch(MIGRATION_V001_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V002_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V003_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V004_SQL).unwrap();
+            conn.execute_batch(MIGRATION_V005_SQL).unwrap();
+            conn.execute_batch(seed_v5_sql).unwrap();
+            conn.pragma_update(None, "user_version", 5_u32).unwrap();
+        }
+
+        let store = LocalStore::open(dir.path()).expect("v5 -> v6 upgrade");
+
+        // 1. Verify 0600 backup file created
+        let backups: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("tableray.db.bak-v5-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(backups[0].path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // 2. Verify profiles normalized (`mysql84 -> mysql`, `postgres17 -> postgres`)
+        let mysql_p = store
+            .get_profile("conn_seed_v5_mysql")
+            .unwrap()
+            .expect("v5 mysql");
+        assert_eq!(mysql_p.engine_kind, EngineKind::MySql);
+        let pg_p = store
+            .get_profile("conn_seed_v5_pg")
+            .unwrap()
+            .expect("v5 pg");
+        assert_eq!(pg_p.engine_kind, EngineKind::Postgres);
+
+        // 3. Critical ADR-0014 assertion: ZERO FK cascade data loss across all 3 child tables!
+        let (ws_cnt, sq_cnt, rf_cnt, snap_engine_kind, fk_enabled): (i64, i64, i64, String, i64) =
+            store
+                .exec_sync(|conn| {
+                    let ws: i64 = conn
+                        .query_row("SELECT COUNT(*) FROM workspace_layouts", [], |r| r.get(0))
+                        .unwrap();
+                    let sq: i64 = conn
+                        .query_row("SELECT COUNT(*) FROM saved_queries", [], |r| r.get(0))
+                        .unwrap();
+                    let rf: i64 = conn
+                        .query_row("SELECT COUNT(*) FROM recent_sql_files", [], |r| r.get(0))
+                        .unwrap();
+                    let snap_ek: String = conn
+                        .query_row(
+                            "SELECT engine_kind FROM schema_snapshots WHERE snapshot_id = 'snap_seed_v5_mysql'",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap();
+                    let fk: i64 = conn
+                        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+                        .unwrap();
+                    Ok((ws, sq, rf, snap_ek, fk))
+                })
+                .unwrap();
+        assert_eq!(ws_cnt, 2, "workspace_layouts must survive V006 rebuild");
+        assert_eq!(sq_cnt, 3, "saved_queries must survive V006 rebuild");
+        assert_eq!(rf_cnt, 2, "recent_sql_files must survive V006 rebuild");
+        assert_eq!(snap_engine_kind, "mysql");
+        assert_eq!(fk_enabled, 1, "PRAGMA foreign_keys must be restored to ON");
+
+        // 4. Verify saved_queries includes normalized + 'any'
+        let mysql_sq = store
+            .list_saved_queries(
+                "conn_seed_v5_mysql".to_owned(),
+                EngineKind::MySql,
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(mysql_sq.len(), 2); // mysql + any
+        let pg_sq = store
+            .list_saved_queries(
+                "conn_seed_v5_pg".to_owned(),
+                EngineKind::Postgres,
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(pg_sq.len(), 2); // postgres + any
+
+        // 5. Verify SQLite open CHECK accepts future engine slugs (e.g. 'sqlite'), while Rust storage
+        // strictly returns ErrorCategory::Protocol rather than silently falling back to MySQL.
+        store
+            .exec_sync(|conn| {
+                conn.execute(
+                    "INSERT INTO connection_profiles (
+                        connection_id, name, group_name, environment_tag_json, safety_profile, engine_kind,
+                        host, port, username, default_database, timezone_policy, tls_policy_json,
+                        ssh_policy_json, credential_ref, config_revision, updated_at
+                     ) VALUES (
+                        'conn_future_sqlite', 'Future SQLite', 'test', '{}', 'standard', 'sqlite',
+                        'localhost', 0, 'local', NULL, NULL, '\"Disabled\"', '{\"mode\":\"None\"}',
+                        NULL, 1, '2027-01-02T00:00:00Z'
+                     )",
+                    [],
+                )
+                .map_err(|e| storage_err(ExecutionPhase::Execute, e.to_string()))?;
+                Ok(())
+            })
+            .expect("SQLite V006 CHECK must accept arbitrary non-empty engine_kind");
+
+        let unknown_err = store
+            .get_profile("conn_future_sqlite")
+            .expect_err("Rust storage must reject unknown engine_kind slug");
+        assert_eq!(unknown_err.category, ErrorCategory::Protocol);
     }
 }

@@ -13,10 +13,10 @@ extension TableSchemaColumnInspectorForm {
         onUpdate: @escaping (String?, String?) -> Void
     ) -> some View {
         if !supportsCharset {
-            Text(snapshot.dialect == .mysql84 ? "非字符串类型无字符集与排序规则属性。" : "非字符串类型不支持 COLLATE。")
+            Text(snapshot.engineKind == .mysql ? "非字符串类型无字符集与排序规则属性。" : "非字符串类型不支持 COLLATE。")
                 .font(.system(size: 10.5))
                 .foregroundStyle(SemanticTokens.tertiaryText)
-        } else if snapshot.dialect == .mysql84 {
+        } else if snapshot.engineKind == .mysql {
             mysqlCharsetPickers(
                 editable: editable,
                 currentCharset: currentCharset,
@@ -196,7 +196,7 @@ extension TableSchemaColumnInspectorForm {
     }
 
     func existingDefaultBinding(col: AppColumnSchemaSpec, alter: AppDraftAlterColumn?) -> Binding<String> {
-        let dialect = snapshot.dialect
+        let dialect = snapshot.engineKind
         return Binding(
             get: { SchemaDraftHelpers.editableDefaultText(for: alter?.defaultValue ?? col.defaultValue) },
             set: { raw in
@@ -261,7 +261,7 @@ extension TableSchemaColumnInspectorForm {
     }
 
     func addedDefaultBinding(_ addCol: AppDraftAddColumn) -> Binding<String> {
-        let dialect = snapshot.dialect
+        let dialect = snapshot.engineKind
         return Binding(
             get: {
                 let def = draft.addColumns.first { $0.id == addCol.id }?.defaultValue ?? addCol.defaultValue

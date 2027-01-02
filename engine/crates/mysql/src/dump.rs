@@ -1,20 +1,28 @@
 use std::fmt::Write as _;
 
 use tableray_domain::{
-    ColumnDefaultKind, ColumnMeta, Dialect, DialectColumnMeta, DialectIndexMeta,
-    DialectSqlDumpEmitter, DialectTableMeta, EngineError, ErrorCategory, ExecutionPhase, IndexKind,
+    ColumnDefaultKind, ColumnMeta, DialectColumnMeta, DialectIndexMeta, DialectSqlDumpEmitter,
+    DialectTableMeta, EngineError, EngineKind, ErrorCategory, ExecutionPhase, IndexKind,
     IndexSortDirection, KnownEffect, ObjectIdentity, SqlDumpContent, SqlDumpHeaderContext,
     SqlExportOptions, SqlInsertStyle, TableSchemaSnapshot, TypedValue, UncoveredSchemaItem,
     format_column_default_clause, quote_mysql_ident, quote_sql_string, validate_sql_identifier,
 };
 
-/// MySQL 8.4 SQL script export & Copy-As emitter (`ADR-0013`).
+/// MySQL SQL script export & Copy-As emitter (`ADR-0013`, `ADR-0014`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MySqlSqlDumpEmitter;
 
 impl DialectSqlDumpEmitter for MySqlSqlDumpEmitter {
-    fn dialect(&self) -> Dialect {
-        Dialect::MySql84
+    fn engine_kind(&self) -> EngineKind {
+        EngineKind::MySql
+    }
+
+    fn wraps_table_data_in_tx(&self) -> bool {
+        true
+    }
+
+    fn default_disable_foreign_key_checks(&self) -> bool {
+        true
     }
 
     fn emit_file_header(&self, ctx: &SqlDumpHeaderContext, opts: &SqlExportOptions) -> String {
@@ -310,7 +318,7 @@ fn build_mysql_create_table_ddl(
                     def.push_str(" NOT NULL");
                 }
                 let clause = format_column_default_clause(
-                    Dialect::MySql84,
+                    EngineKind::MySql,
                     &col.data_type,
                     &col.default_value,
                 );
@@ -330,7 +338,7 @@ fn build_mysql_create_table_ddl(
             }
             if !matches!(col.default_value, ColumnDefaultKind::None) {
                 let clause = format_column_default_clause(
-                    Dialect::MySql84,
+                    EngineKind::MySql,
                     &col.data_type,
                     &col.default_value,
                 );

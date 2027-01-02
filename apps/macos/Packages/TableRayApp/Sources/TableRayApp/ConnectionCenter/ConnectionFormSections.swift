@@ -172,28 +172,106 @@ struct ConnectionFormFieldLabel: View {
 struct ConnectionTestResultBanner: View {
     let result: AppConnectionTestResult
 
+    private var effectiveTier: AppSupportTier {
+        if let tier = result.supportTier {
+            return tier
+        }
+        return result.baselineVerified ? .tier1Verified : .tier2CompatibleDegraded
+    }
+
+    private struct BannerPalette {
+        let accent: Color
+        let fill: Color
+        let border: Color
+    }
+
+    private var bannerColors: BannerPalette {
+        if !result.isOk {
+            return BannerPalette(
+                accent: SemanticTokens.dangerAccent,
+                fill: SemanticTokens.bannerDangerSurface,
+                border: SemanticTokens.bannerDangerBorder
+            )
+        }
+        switch effectiveTier {
+        case .tier1Verified:
+            return BannerPalette(
+                accent: SemanticTokens.successAccent,
+                fill: SemanticTokens.bannerSuccessSurface,
+                border: SemanticTokens.bannerSuccessBorder
+            )
+        case .tier2CompatibleDegraded, .tier3ReadOnlyFallback:
+            return BannerPalette(
+                accent: SemanticTokens.warningAccent,
+                fill: SemanticTokens.bannerWarningSurface,
+                border: SemanticTokens.bannerWarningBorder
+            )
+        }
+    }
+
+    private var versionBadgeText: String? {
+        guard let version = result.serverVersion, !version.isEmpty else { return nil }
+        if let flavor = result.serverFlavorLabel, !flavor.isEmpty {
+            return "\(flavor) \(version)"
+        }
+        return version
+    }
+
     var body: some View {
-        let accent = result.isOk ? SemanticTokens.successAccent : SemanticTokens.dangerAccent
+        let palette = bannerColors
         VStack(alignment: .leading, spacing: SemanticTokens.spacingSM) {
             HStack(spacing: SemanticTokens.spacingSM) {
                 Image(systemName: result.isOk ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                    .foregroundStyle(accent)
+                    .foregroundStyle(palette.accent)
                 Text(result.isOk ? "连通性校验通过" : (result.failureKind?.rawValue ?? "连接失败"))
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(SemanticTokens.primaryText)
+                if result.isOk {
+                    HStack(spacing: 4) {
+                        Image(systemName: effectiveTier.symbolName)
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(effectiveTier.badgeLabel)
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(SemanticTokens.embeddedNeutralChipSurface, in: Capsule())
+                }
                 Spacer()
-                if let version = result.serverVersion {
-                    Text(verbatim: version)
+                if let badgeText = versionBadgeText {
+                    Text(verbatim: badgeText)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(SemanticTokens.secondaryText)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(SemanticTokens.windowBackground, in: Capsule())
+                        .background(SemanticTokens.elevatedCardSurface, in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(SemanticTokens.borderSubtle, lineWidth: 0.75)
+                        )
                 }
             }
 
             Text(result.summary)
                 .font(.caption)
                 .foregroundStyle(SemanticTokens.primaryText)
+
+            if result.isOk, !result.degradedReasons.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(result.degradedReasons, id: \.self) { reason in
+                        HStack(alignment: .top, spacing: 5) {
+                            Image(systemName: effectiveTier.symbolName)
+                                .font(.system(size: 10))
+                                .foregroundStyle(SemanticTokens.warningAccent)
+                                .padding(.top, 2)
+                            Text(reason)
+                                .font(.caption)
+                                .foregroundStyle(SemanticTokens.secondaryText)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
 
             if result.isOk {
                 HStack(spacing: SemanticTokens.spacingMD) {
@@ -215,10 +293,10 @@ struct ConnectionTestResultBanner: View {
         }
         .padding(SemanticTokens.spacingMD)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.fill, in: RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(accent.opacity(0.35), lineWidth: 1)
+                .strokeBorder(palette.border, lineWidth: 1)
         )
     }
 }

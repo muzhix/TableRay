@@ -166,7 +166,7 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
         let current = currentEditableText(row: rows[row], column: .dataType)
         let combo = cell.beginComboBoxEdit(
             initialText: initialTypedText ?? current,
-            presets: SchemaDataTypePresets.presets(for: parent.snapshot.dialect),
+            presets: SchemaDataTypePresets.presets(for: parent.snapshot.engineKind),
             placeholder: "数据类型",
             font: SemanticTokens.gridCellNSFont(size: 12),
             delegate: self
@@ -231,7 +231,7 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
     }
 
     private func commitExistingText(_ rawText: String, col: AppColumnSchemaSpec, column: StructureGridColumnId) {
-        let dialect = parent.snapshot.dialect
+        let dialect = parent.snapshot.engineKind
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         parent.onMutateDraft { draft in
             SchemaDraftHelpers.applyColumnAlter(in: &draft, original: col) { alter in
@@ -247,7 +247,7 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
     }
 
     private func commitAddedText(_ rawText: String, addCol: AppDraftAddColumn, column: StructureGridColumnId) {
-        let dialect = parent.snapshot.dialect
+        let dialect = parent.snapshot.engineKind
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         parent.onMutateDraft { draft in
             guard let idx = draft.addColumns.firstIndex(where: { $0.id == addCol.id }) else { return }
@@ -271,7 +271,7 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
         let current = currentEditableText(row: rows[row], column: .dataType).lowercased()
         let menu = NSMenu()
         menu.minimumWidth = max(cell.bounds.width, 150)
-        for preset in SchemaDataTypePresets.presets(for: parent.snapshot.dialect) {
+        for preset in SchemaDataTypePresets.presets(for: parent.snapshot.engineKind) {
             let item = addMenuItem(to: menu, title: preset) { [weak self] in
                 guard let self, row >= 0, row < rows.count else { return }
                 commitTextValue(preset, row: rows[row], column: .dataType)
@@ -297,7 +297,7 @@ extension StructureGridCoordinator: NSTextFieldDelegate, NSComboBoxDelegate {
         menu.minimumWidth = max(cell.bounds.width, 120)
 
         if column == .extra {
-            let onTitle = parent.snapshot.dialect == .mysql84 ? "auto_increment" : "IDENTITY (BY DEFAULT)"
+            let onTitle = parent.snapshot.engineKind == .mysql ? "auto_increment" : "IDENTITY (BY DEFAULT)"
             addMenuItem(to: menu, title: "无附加属性") { [weak self] in
                 self?.commitAddedAutoIncrement(row: row, enabled: false)
             }

@@ -121,7 +121,7 @@ final class AppearanceAndSettingsTests: XCTestCase {
         )
 
         let sql = "SELECT 'abc', $$pg$$, 42 FROM \"orders\" -- note"
-        let highlighted = RowChangeSqlPreviewFormatter.highlightedSql(sql, dialect: .postgres17)
+        let highlighted = RowChangeSqlPreviewFormatter.highlightedSql(sql, engineKind: .postgres)
         let nsAttr = NSAttributedString(highlighted)
 
         let selectRange = (sql as NSString).range(of: "SELECT")

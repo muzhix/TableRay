@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use tableray_domain::{
-    ConflictKind, ConnectionProfile, Dialect, EditDraftSubmission, EnvironmentTag,
+    ConflictKind, ConnectionProfile, EditDraftSubmission, EngineKind, EnvironmentTag,
     EphemeralCredential, ExecScope, NamedTypedValue, ObjectIdentity, ObjectType, ProfileDraft,
     RowApplyOutcome, RowDeleteDraft, RowIdentity, RowInsertDraft, RowUpdateDraft, SafetyProfile,
     SessionPurpose, SshPolicy, TlsPolicy, TypedValue, VerificationProbeVerdict, WriteApproval,
@@ -22,16 +22,16 @@ use crate::tcp_fault_proxy::{FaultRule, LocalTcpFaultProxy};
 
 pub async fn run_d07_suite(mysql_port: u16, pg_port: u16, _cert_dir: &Path) -> Result<(), String> {
     println!("[D07] Running MySQL 8.4.4 dual-engine edit & TCP fault injection suite...");
-    run_dialect_d07(Dialect::MySql84, mysql_port).await?;
+    run_dialect_d07(EngineKind::MySql, mysql_port).await?;
     println!("[D07] PASS: MySQL 8.4.4 (D07-01..D07-08)");
 
     println!("[D07] Running PostgreSQL 17.2 dual-engine edit & TCP fault injection suite...");
-    run_dialect_d07(Dialect::Postgres17, pg_port).await?;
+    run_dialect_d07(EngineKind::Postgres, pg_port).await?;
     println!("[D07] PASS: PostgreSQL 17.2 (D07-01..D07-08)");
     Ok(())
 }
 
-async fn run_dialect_d07(dialect: Dialect, upstream_port: u16) -> Result<(), String> {
+async fn run_dialect_d07(dialect: EngineKind, upstream_port: u16) -> Result<(), String> {
     let proxy = LocalTcpFaultProxy::start(
         dialect,
         "127.0.0.1".to_owned(),
@@ -44,8 +44,8 @@ async fn run_dialect_d07(dialect: Dialect, upstream_port: u16) -> Result<(), Str
     let facade = make_facade(data_dir.path())?;
 
     let (db_name, schema_name) = match dialect {
-        Dialect::MySql84 => ("tableray_m3".to_owned(), None),
-        Dialect::Postgres17 => ("tableray_m0".to_owned(), Some("tableray_m3".to_owned())),
+        EngineKind::MySql => ("tableray_m3".to_owned(), None),
+        EngineKind::Postgres => ("tableray_m0".to_owned(), Some("tableray_m3".to_owned())),
     };
 
     let saved = facade
@@ -55,7 +55,7 @@ async fn run_dialect_d07(dialect: Dialect, upstream_port: u16) -> Result<(), Str
             group_name: "D07".to_owned(),
             environment_tag: EnvironmentTag::test(),
             safety_profile: SafetyProfile::Standard,
-            dialect,
+            engine_kind: dialect,
             host: "127.0.0.1".to_owned(),
             port: proxy.port(),
             username: "tableray_rw".to_owned(),
@@ -584,8 +584,8 @@ async fn run_dialect_d07(dialect: Dialect, upstream_port: u16) -> Result<(), Str
     }
 
     let special_table = match dialect {
-        Dialect::MySql84 => "orders_myisam",
-        Dialect::Postgres17 => "orders_partitioned",
+        EngineKind::MySql => "orders_myisam",
+        EngineKind::Postgres => "orders_partitioned",
     };
     let special_cap = restarted
         .describe_table_edit_capability(
@@ -608,9 +608,12 @@ async fn run_dialect_d07(dialect: Dialect, upstream_port: u16) -> Result<(), Str
 }
 
 fn make_facade(data_dir: &Path) -> Result<CoreEngineFacade, String> {
-    CoreEngineFacade::initialize_with_drivers(
+    CoreEngineFacade::initialize_with_engines(
         CoreEngineConfig::with_data_dir(data_dir),
-        vec![tableray_mysql::driver(), tableray_postgres::driver()],
+        vec![
+            tableray_mysql::registration(),
+            tableray_postgres::registration(),
+        ],
     )
     .map_err(|e| format!("init facade: {e}"))
 }
@@ -624,14 +627,14 @@ fn default_approval(profile: &ConnectionProfile) -> WriteApproval {
     }
 }
 
-fn pk_val(dialect: Dialect, id: i64) -> TypedValue {
+fn pk_val(dialect: EngineKind, id: i64) -> TypedValue {
     match dialect {
-        Dialect::MySql84 => TypedValue::UInt64(id as u64),
-        Dialect::Postgres17 => TypedValue::Int64(id),
+        EngineKind::MySql => TypedValue::UInt64(id as u64),
+        EngineKind::Postgres => TypedValue::Int64(id),
     }
 }
 
-fn mk_row_id(dialect: Dialect, target: &ObjectIdentity, id: i64) -> RowIdentity {
+fn mk_row_id(dialect: EngineKind, target: &ObjectIdentity, id: i64) -> RowIdentity {
     RowIdentity {
         target: target.clone(),
         pk_values: vec![NamedTypedValue {
@@ -641,10 +644,10 @@ fn mk_row_id(dialect: Dialect, target: &ObjectIdentity, id: i64) -> RowIdentity 
     }
 }
 
-fn qual_table(dialect: Dialect, target: &ObjectIdentity) -> String {
+fn qual_table(dialect: EngineKind, target: &ObjectIdentity) -> String {
     match dialect {
-        Dialect::MySql84 => format!("`{}`.`{}`", target.database, target.object_name),
-        Dialect::Postgres17 => format!(
+        EngineKind::MySql => format!("`{}`.`{}`", target.database, target.object_name),
+        EngineKind::Postgres => format!(
             "\"{}\".\"{}\"",
             target.schema.as_deref().unwrap_or("public"),
             target.object_name
@@ -656,7 +659,7 @@ fn qual_table(dialect: Dialect, target: &ObjectIdentity) -> String {
 async fn prepare_single_remark_update(
     facade: &CoreEngineFacade,
     session_id: u64,
-    dialect: Dialect,
+    dialect: EngineKind,
     target: &ObjectIdentity,
     digest: &str,
     id: i64,
@@ -701,7 +704,7 @@ async fn reset_orders_table(
     cred: EphemeralCredential,
 ) -> Result<(), String> {
     let big_json = format!("{{\"blob\":\"{}\"}}", "中文测试数据".repeat(700));
-    let tbl = qual_table(profile.dialect, target);
+    let tbl = qual_table(profile.engine_kind, target);
     let sql = format!(
         "DELETE FROM {tbl}; \
          INSERT INTO {tbl} (id, status, amount, remark, payload_json) VALUES \
@@ -732,7 +735,7 @@ async fn exec_admin_sql(
     let rep = facade
         .execute_sql_multi(
             sess.session_id,
-            profile.dialect,
+            profile.engine_kind,
             sql,
             ExecScope::AllStatements,
             Some(10),

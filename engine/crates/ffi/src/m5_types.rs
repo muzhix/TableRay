@@ -11,7 +11,7 @@ use tableray_domain::{
 
 use crate::m2_types::FfiEnvironmentTag;
 use crate::schema_types::FfiSchemaRiskLevel;
-use crate::{FfiDialect, FfiError, FfiSafetyProfile};
+use crate::{FfiEngineKind, FfiError, FfiSafetyProfile};
 
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum FfiSnapshotScopeKind {
@@ -64,8 +64,8 @@ pub struct FfiCompareEndpointIdentity {
     pub connection_id: String,
     pub config_revision: u64,
     pub account_context: String,
-    pub dialect: FfiDialect,
-    pub dialect_version: String,
+    pub engine_kind: FfiEngineKind,
+    pub server_version: String,
     pub database: String,
     pub schema: Option<String>,
 }
@@ -76,8 +76,8 @@ impl From<CompareEndpointIdentity> for FfiCompareEndpointIdentity {
             connection_id: v.connection_id.0,
             config_revision: v.config_revision,
             account_context: v.account_context,
-            dialect: v.dialect.into(),
-            dialect_version: v.dialect_version,
+            engine_kind: v.engine_kind.into(),
+            server_version: v.server_version,
             database: v.database,
             schema: v.schema,
         }
@@ -581,9 +581,10 @@ impl From<MigrationBundleMode> for FfiMigrationBundleMode {
 pub struct FfiMigrationPlan {
     pub plan_id: String,
     pub allowed_action: String,
-    pub dialect: FfiDialect,
+    pub engine_kind: FfiEngineKind,
     pub overall_risk: FfiSchemaRiskLevel,
     pub transaction_notice: String,
+    pub compatibility_warnings: Vec<String>,
     pub steps: Vec<FfiMigrationStep>,
     pub prechecks: Vec<FfiPrecheckItem>,
     pub unselected_items: Vec<String>,
@@ -617,9 +618,10 @@ impl TryFrom<MigrationPlan> for FfiMigrationPlan {
         Ok(Self {
             plan_id: v.plan_id,
             allowed_action: "export_only".to_owned(),
-            dialect: v.dialect.into(),
+            engine_kind: v.engine_kind.into(),
             overall_risk: v.overall_risk.into(),
             transaction_notice: v.transaction_notice,
+            compatibility_warnings: v.compatibility_warnings,
             steps: v.steps.into_iter().map(Into::into).collect(),
             prechecks: v.prechecks.into_iter().map(Into::into).collect(),
             unselected_items: v.unselected_items,

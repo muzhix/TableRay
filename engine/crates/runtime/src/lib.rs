@@ -24,18 +24,18 @@ use tableray_domain::{
     AttentionSummary, BatchLimits, BrowsePageResult, BrowseSpec, CapabilityMatrix,
     CompareEndpointDisplay, CompareEndpointIdentity, ConnectionId, ConnectionProfile,
     ConnectionTestResult, CopyAsRequest, DEFAULT_MAX_LARGE_CELL_BYTES, DatabaseDriver,
-    DatabaseEntry, DatabaseSchemaSnapshot, DdlApplyOutcome, Dialect, DialectNormalizer,
-    DialectSqlDumpEmitter, DialectSqlEmitter, DriverDescriptor, EditDraftSubmission, EngineError,
-    EphemeralCredential, ErrorCategory, ExecScope, ExecutionPhase, ExecutionReceiptRecord,
-    ExportFormat, ExportOutcome, ExportPreviewSample, ExportSpec, KnownEffect, MigrationBundleMode,
-    MigrationBundleReceipt, MigrationPlan, MigrationPlanRequest, MigrationRenderOptions,
-    MultiResultExecutionReport, ObjectIdentity, ObjectSummary, PlanBindingMode, RowApplyOutcome,
-    RowChangePlan, RowIdentity, RunEvent, SafetyProfile, SchemaCompareOptions, SchemaDiff,
-    SchemaNamespaceEntry, SessionConnectRequest, SessionGeneration, SessionPurpose,
-    SingleTableDdlPlan, SnapshotScopeKind, TableEditCapability, TableKeyInfo, TableSchemaDraft,
-    TableSchemaSnapshot, TaskJobRecord, TransactionState, TypedBatch, TypedValue, VerificationItem,
-    VerificationProbeResult, WriteApproval, compare_endpoints_forbid_local_persistence,
-    split_sql_statements,
+    DatabaseEntry, DatabaseSchemaSnapshot, DdlApplyOutcome, DialectDdlPlanner, DialectNormalizer,
+    DialectSqlDumpEmitter, DialectSqlEmitter, DialectSyntax, DriverDescriptor, EditDraftSubmission,
+    EngineError, EngineKind, EngineRegistration, EphemeralCredential, ErrorCategory, ExecScope,
+    ExecutionPhase, ExecutionReceiptRecord, ExportFormat, ExportOutcome, ExportPreviewSample,
+    ExportSpec, KnownEffect, MigrationBundleMode, MigrationBundleReceipt, MigrationPlan,
+    MigrationPlanRequest, MigrationRenderOptions, MultiResultExecutionReport, ObjectIdentity,
+    ObjectSummary, PlanBindingMode, RowApplyOutcome, RowChangePlan, RowIdentity, RunEvent,
+    SafetyProfile, SchemaCompareOptions, SchemaDiff, SchemaNamespaceEntry, SessionConnectRequest,
+    SessionGeneration, SessionPurpose, SingleTableDdlPlan, SnapshotScopeKind, SqlLexerProfile,
+    TableEditCapability, TableKeyInfo, TableSchemaDraft, TableSchemaSnapshot, TaskJobRecord,
+    TransactionState, TypedBatch, TypedValue, VerificationItem, VerificationProbeResult,
+    WriteApproval, compare_endpoints_forbid_local_persistence, split_sql_statements_with_profile,
 };
 
 use crate::query::RunRegistry;
@@ -92,9 +92,11 @@ pub struct CoreEngineFacade {
     runs: Arc<RunRegistry>,
     sessions: SessionRegistry,
     tasks: Arc<TaskManager>,
-    normalizers: HashMap<Dialect, Arc<dyn DialectNormalizer>>,
-    sql_emitters: HashMap<Dialect, Arc<dyn DialectSqlEmitter>>,
-    sql_dump_emitters: HashMap<Dialect, Arc<dyn DialectSqlDumpEmitter>>,
+    syntaxes: HashMap<EngineKind, Arc<dyn DialectSyntax>>,
+    ddl_planners: HashMap<EngineKind, Arc<dyn DialectDdlPlanner>>,
+    normalizers: HashMap<EngineKind, Arc<dyn DialectNormalizer>>,
+    sql_emitters: HashMap<EngineKind, Arc<dyn DialectSqlEmitter>>,
+    sql_dump_emitters: HashMap<EngineKind, Arc<dyn DialectSqlDumpEmitter>>,
 }
 
 impl std::fmt::Debug for CoreEngineFacade {
@@ -108,6 +110,43 @@ impl std::fmt::Debug for CoreEngineFacade {
 }
 
 impl CoreEngineFacade {
+    /// Initializes the runtime with unified `EngineRegistration` bundles (`ADR-0014`).
+    /// Validates that all 6 SPI adapters within each registration declare the same `EngineKind`.
+    pub fn initialize_with_engines(
+        config: CoreEngineConfig,
+        registrations: Vec<EngineRegistration>,
+    ) -> Result<Self, EngineError> {
+        let mut drivers = Vec::with_capacity(registrations.len());
+        let mut driver_impls = Vec::with_capacity(registrations.len());
+        let mut syntax_impls = Vec::with_capacity(registrations.len());
+        let mut ddl_planner_impls = Vec::with_capacity(registrations.len());
+        let mut normalizer_impls = Vec::with_capacity(registrations.len());
+        let mut emitter_impls = Vec::with_capacity(registrations.len());
+        let mut dump_emitter_impls = Vec::with_capacity(registrations.len());
+
+        for reg in registrations {
+            reg.validate_consistency()?;
+            drivers.push(reg.driver.descriptor());
+            driver_impls.push(reg.driver);
+            syntax_impls.push(reg.syntax);
+            ddl_planner_impls.push(reg.ddl_planner);
+            normalizer_impls.push(reg.normalizer);
+            emitter_impls.push(reg.migration_emitter);
+            dump_emitter_impls.push(reg.sql_dump_emitter);
+        }
+
+        Self::init_internal(
+            config,
+            drivers,
+            driver_impls,
+            syntax_impls,
+            ddl_planner_impls,
+            normalizer_impls,
+            emitter_impls,
+            dump_emitter_impls,
+        )
+    }
+
     /// Initializes the runtime with static driver descriptors (lightweight tests / metadata-only).
     pub fn initialize(
         config: CoreEngineConfig,
@@ -120,10 +159,12 @@ impl CoreEngineFacade {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            Vec::new(),
+            Vec::new(),
         )
     }
 
-    /// Initializes the runtime with compile-time injected `DatabaseDriver` implementations.
+    /// Initializes the runtime with compile-time injected `DatabaseDriver` implementations (test helper).
     pub fn initialize_with_drivers(
         config: CoreEngineConfig,
         driver_impls: Vec<Arc<dyn DatabaseDriver>>,
@@ -136,30 +177,18 @@ impl CoreEngineFacade {
             Vec::new(),
             Vec::new(),
             Vec::new(),
-        )
-    }
-
-    /// Initializes the runtime with injected drivers, dialect normalizers, and migration SQL emitters
-    /// (`ADR-0012`).
-    pub fn initialize_with_adapters(
-        config: CoreEngineConfig,
-        driver_impls: Vec<Arc<dyn DatabaseDriver>>,
-        normalizer_impls: Vec<Arc<dyn DialectNormalizer>>,
-        emitter_impls: Vec<Arc<dyn DialectSqlEmitter>>,
-    ) -> Result<Self, EngineError> {
-        Self::initialize_with_all_adapters(
-            config,
-            driver_impls,
-            normalizer_impls,
-            emitter_impls,
+            Vec::new(),
             Vec::new(),
         )
     }
 
-    /// Initializes the runtime with all dialect adapters including `DialectSqlDumpEmitter` (`ADR-0013`).
-    pub fn initialize_with_all_adapters(
+    /// Initializes the runtime with explicit SPI subsets (test helper).
+    #[allow(clippy::too_many_arguments)]
+    pub fn initialize_with_spi_adapters(
         config: CoreEngineConfig,
         driver_impls: Vec<Arc<dyn DatabaseDriver>>,
+        syntax_impls: Vec<Arc<dyn DialectSyntax>>,
+        ddl_planner_impls: Vec<Arc<dyn DialectDdlPlanner>>,
         normalizer_impls: Vec<Arc<dyn DialectNormalizer>>,
         emitter_impls: Vec<Arc<dyn DialectSqlEmitter>>,
         dump_emitter_impls: Vec<Arc<dyn DialectSqlDumpEmitter>>,
@@ -169,16 +198,21 @@ impl CoreEngineFacade {
             config,
             descriptors,
             driver_impls,
+            syntax_impls,
+            ddl_planner_impls,
             normalizer_impls,
             emitter_impls,
             dump_emitter_impls,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn init_internal(
         config: CoreEngineConfig,
         drivers: Vec<DriverDescriptor>,
         driver_impls: Vec<Arc<dyn DatabaseDriver>>,
+        syntax_impls: Vec<Arc<dyn DialectSyntax>>,
+        ddl_planner_impls: Vec<Arc<dyn DialectDdlPlanner>>,
         normalizer_impls: Vec<Arc<dyn DialectNormalizer>>,
         emitter_impls: Vec<Arc<dyn DialectSqlEmitter>>,
         dump_emitter_impls: Vec<Arc<dyn DialectSqlDumpEmitter>>,
@@ -238,17 +272,25 @@ impl CoreEngineFacade {
 
         let tasks = Arc::new(TaskManager::new());
 
+        let mut syntaxes = HashMap::new();
+        for s in syntax_impls {
+            syntaxes.insert(s.engine_kind(), s);
+        }
+        let mut ddl_planners = HashMap::new();
+        for p in ddl_planner_impls {
+            ddl_planners.insert(p.engine_kind(), p);
+        }
         let mut normalizers = HashMap::new();
         for n in normalizer_impls {
-            normalizers.insert(n.dialect(), n);
+            normalizers.insert(n.engine_kind(), n);
         }
         let mut sql_emitters = HashMap::new();
         for e in emitter_impls {
-            sql_emitters.insert(e.dialect(), e);
+            sql_emitters.insert(e.engine_kind(), e);
         }
         let mut sql_dump_emitters = HashMap::new();
         for d in dump_emitter_impls {
-            sql_dump_emitters.insert(d.dialect(), d);
+            sql_dump_emitters.insert(d.engine_kind(), d);
         }
 
         Ok(Self {
@@ -259,6 +301,8 @@ impl CoreEngineFacade {
             runs,
             sessions,
             tasks,
+            syntaxes,
+            ddl_planners,
             normalizers,
             sql_emitters,
             sql_dump_emitters,
@@ -374,12 +418,12 @@ impl CoreEngineFacade {
     pub fn list_saved_queries(
         &self,
         connection_id: String,
-        dialect: Dialect,
+        engine_kind: EngineKind,
         search_text: Option<String>,
         database_filter: Option<String>,
     ) -> Result<Vec<tableray_domain::SavedQueryEntry>, EngineError> {
         self.store
-            .list_saved_queries(connection_id, dialect, search_text, database_filter)
+            .list_saved_queries(connection_id, engine_kind, search_text, database_filter)
     }
 
     pub fn upsert_saved_query(
@@ -532,7 +576,16 @@ impl CoreEngineFacade {
             .get_profile(&draft.target.connection_id.0)?
             .map(|p| p.safety_profile)
             .unwrap_or(tableray_domain::SafetyProfile::Standard);
-        schema::plan::build_single_table_ddl_plan(draft, safety_profile)
+        let planner = self.ddl_planner(draft.engine_kind)?;
+        let cached_caps = self
+            .sessions
+            .cached_capability_for_connection(&draft.target.connection_id);
+        schema::plan::build_single_table_ddl_plan(
+            planner.as_ref(),
+            draft,
+            safety_profile,
+            cached_caps.as_ref(),
+        )
     }
 
     /// Freezes and persists an immutable `SingleTableDdlPlan` in local SQLite (`change_plans`).
@@ -555,7 +608,16 @@ impl CoreEngineFacade {
             .get_profile(&draft.target.connection_id.0)?
             .map(|p| p.safety_profile)
             .unwrap_or(tableray_domain::SafetyProfile::Standard);
-        schema::plan::build_create_table_ddl_plan(draft, safety_profile)
+        let planner = self.ddl_planner(draft.engine_kind)?;
+        let cached_caps = self
+            .sessions
+            .cached_capability_for_connection(&draft.target.connection_id);
+        schema::plan::build_create_table_ddl_plan(
+            planner.as_ref(),
+            draft,
+            safety_profile,
+            cached_caps.as_ref(),
+        )
     }
 
     /// Freezes and persists an immutable `CreateTable` plan in local SQLite (`change_plans`).
@@ -609,24 +671,14 @@ impl CoreEngineFacade {
                     "请刷新连接列表后重试。",
                 )
             })?;
-        let driver = self
-            .sessions
-            .drivers_map()
-            .get(&profile.dialect)
-            .cloned()
-            .ok_or_else(|| {
-                EngineError::new(
-                    ErrorCategory::Protocol,
-                    ExecutionPhase::Connect,
-                    KnownEffect::None,
-                    false,
-                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
-                    "请检查核心引擎初始化。",
-                )
-            })?;
+        let driver = self.resolve_driver(profile.engine_kind)?;
+        let syntax = self.syntax(profile.engine_kind)?;
+        let planner = self.ddl_planner(profile.engine_kind)?;
         schema::apply::apply_single_table_ddl_plan_inner(
             &self.store,
             driver.as_ref(),
+            syntax.as_ref(),
+            planner.as_ref(),
             &profile,
             &plan,
             &plan_status,
@@ -664,7 +716,18 @@ impl CoreEngineFacade {
             .sessions
             .describe_table_edit_capability(session_id, submission.target.clone())
             .await?;
-        grid::plan::prepare_row_changes_inner(&self.store, &profile, &capability, submission)
+        let syntax = self.syntax(profile.engine_kind)?;
+        let cached_caps = self
+            .sessions
+            .cached_capability_for_connection(&profile.connection_id);
+        grid::plan::prepare_row_changes_inner(
+            &self.store,
+            syntax.as_ref(),
+            &profile,
+            &capability,
+            cached_caps.as_ref(),
+            submission,
+        )
     }
 
     /// Stateless preview of row changes (SQL & diff steps) without persisting a `change_plans` row.
@@ -693,7 +756,18 @@ impl CoreEngineFacade {
             .sessions
             .describe_table_edit_capability(session_id, submission.target.clone())
             .await?;
-        grid::plan::preview_row_changes_inner(&self.store, &profile, &capability, submission)
+        let syntax = self.syntax(profile.engine_kind)?;
+        let cached_caps = self
+            .sessions
+            .cached_capability_for_connection(&profile.connection_id);
+        grid::plan::preview_row_changes_inner(
+            &self.store,
+            syntax.as_ref(),
+            &profile,
+            &capability,
+            cached_caps.as_ref(),
+            submission,
+        )
     }
 
     /// Prepares a row change plan directly with caller-supplied profile and capability (used by
@@ -704,7 +778,18 @@ impl CoreEngineFacade {
         capability: &TableEditCapability,
         submission: EditDraftSubmission,
     ) -> Result<RowChangePlan, EngineError> {
-        grid::plan::prepare_row_changes_inner(&self.store, profile, capability, submission)
+        let syntax = self.syntax(profile.engine_kind)?;
+        let cached_caps = self
+            .sessions
+            .cached_capability_for_connection(&profile.connection_id);
+        grid::plan::prepare_row_changes_inner(
+            &self.store,
+            syntax.as_ref(),
+            profile,
+            capability,
+            cached_caps.as_ref(),
+            submission,
+        )
     }
 
     /// Statelessly previews row changes directly with caller-supplied profile and capability.
@@ -714,7 +799,18 @@ impl CoreEngineFacade {
         capability: &TableEditCapability,
         submission: EditDraftSubmission,
     ) -> Result<RowChangePlan, EngineError> {
-        grid::plan::preview_row_changes_inner(&self.store, profile, capability, submission)
+        let syntax = self.syntax(profile.engine_kind)?;
+        let cached_caps = self
+            .sessions
+            .cached_capability_for_connection(&profile.connection_id);
+        grid::plan::preview_row_changes_inner(
+            &self.store,
+            syntax.as_ref(),
+            profile,
+            capability,
+            cached_caps.as_ref(),
+            submission,
+        )
     }
 
     pub async fn apply_row_changes(
@@ -796,21 +892,7 @@ impl CoreEngineFacade {
         credential: EphemeralCredential,
         ssh_credential: Option<EphemeralCredential>,
     ) -> Result<RowApplyOutcome, EngineError> {
-        let driver = self
-            .sessions
-            .drivers_map()
-            .get(&profile.dialect)
-            .cloned()
-            .ok_or_else(|| {
-                EngineError::new(
-                    ErrorCategory::Protocol,
-                    ExecutionPhase::Connect,
-                    KnownEffect::None,
-                    false,
-                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
-                    "请检查核心引擎初始化。",
-                )
-            })?;
+        let driver = self.resolve_driver(profile.engine_kind)?;
         grid::apply::apply_row_changes_inner(
             &self.store,
             driver.as_ref(),
@@ -901,21 +983,7 @@ impl CoreEngineFacade {
         credential: EphemeralCredential,
         ssh_credential: Option<EphemeralCredential>,
     ) -> Result<VerificationProbeResult, EngineError> {
-        let driver = self
-            .sessions
-            .drivers_map()
-            .get(&profile.dialect)
-            .cloned()
-            .ok_or_else(|| {
-                EngineError::new(
-                    ErrorCategory::Protocol,
-                    ExecutionPhase::Connect,
-                    KnownEffect::None,
-                    false,
-                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
-                    "请检查核心引擎初始化。",
-                )
-            })?;
+        let driver = self.resolve_driver(profile.engine_kind)?;
         task::verification::probe_verification_inner(
             &self.store,
             driver.as_ref(),
@@ -957,18 +1025,70 @@ impl CoreEngineFacade {
 
     // --- M3 Formal Streaming Atomic Export (`T06` Export & `ADR-0013`) ---
 
-    pub(crate) fn sql_dump_emitter(
+    pub(crate) fn syntax(
         &self,
-        dialect: Dialect,
-    ) -> Result<&Arc<dyn DialectSqlDumpEmitter>, EngineError> {
-        self.sql_dump_emitters.get(&dialect).ok_or_else(|| {
+        engine_kind: EngineKind,
+    ) -> Result<&Arc<dyn DialectSyntax>, EngineError> {
+        self.syntaxes.get(&engine_kind).ok_or_else(|| {
             EngineError::new(
                 ErrorCategory::Protocol,
                 ExecutionPhase::Prepare,
                 KnownEffect::None,
                 false,
-                format!("当前运行时未注册 {dialect:?} 的 SQL 转储发射器。"),
-                "请使用 initialize_with_all_adapters 注入双引擎 SQL 转储适配器。",
+                format!(
+                    "当前运行时未注册引擎 `{}` 的 DialectSyntax 适配器。",
+                    engine_kind.as_slug()
+                ),
+                "请使用 initialize_with_engines 注入完整引擎注册包。",
+            )
+        })
+    }
+
+    pub(crate) fn ddl_planner(
+        &self,
+        engine_kind: EngineKind,
+    ) -> Result<&Arc<dyn DialectDdlPlanner>, EngineError> {
+        self.ddl_planners.get(&engine_kind).ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!(
+                    "当前运行时未注册引擎 `{}` 的 DialectDdlPlanner 适配器。",
+                    engine_kind.as_slug()
+                ),
+                "请使用 initialize_with_engines 注入完整引擎注册包。",
+            )
+        })
+    }
+
+    pub(crate) fn lexer_profile(
+        &self,
+        engine_kind: EngineKind,
+    ) -> Result<SqlLexerProfile, EngineError> {
+        Ok(self
+            .syntaxes
+            .get(&engine_kind)
+            .map(|s| s.lexer_profile())
+            .unwrap_or_else(|| SqlLexerProfile::for_engine(engine_kind)))
+    }
+
+    pub(crate) fn sql_dump_emitter(
+        &self,
+        engine_kind: EngineKind,
+    ) -> Result<&Arc<dyn DialectSqlDumpEmitter>, EngineError> {
+        self.sql_dump_emitters.get(&engine_kind).ok_or_else(|| {
+            EngineError::new(
+                ErrorCategory::Protocol,
+                ExecutionPhase::Prepare,
+                KnownEffect::None,
+                false,
+                format!(
+                    "当前运行时未注册引擎 `{}` 的 SQL 转储发射器。",
+                    engine_kind.as_slug()
+                ),
+                "请使用 initialize_with_engines 注入完整引擎注册包。",
             )
         })
     }
@@ -1063,21 +1183,7 @@ impl CoreEngineFacade {
                     "请刷新连接列表后重试。",
                 )
             })?;
-        let driver = self
-            .sessions
-            .drivers_map()
-            .get(&profile.dialect)
-            .cloned()
-            .ok_or_else(|| {
-                EngineError::new(
-                    ErrorCategory::Protocol,
-                    ExecutionPhase::Connect,
-                    KnownEffect::None,
-                    false,
-                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
-                    "请检查核心引擎初始化。",
-                )
-            })?;
+        let driver = self.resolve_driver(profile.engine_kind)?;
         transfer::import::start_csv_import_inner(
             &self.store,
             &self.tasks,
@@ -1112,12 +1218,13 @@ impl CoreEngineFacade {
     pub async fn execute_sql_multi(
         &self,
         session_id: u64,
-        dialect: Dialect,
+        engine_kind: EngineKind,
         full_sql: &str,
         scope: ExecScope,
         row_cap: Option<u64>,
     ) -> Result<MultiResultExecutionReport, EngineError> {
-        let statements = split_sql_statements(dialect, full_sql, scope)?;
+        let profile = self.lexer_profile(engine_kind)?;
+        let statements = split_sql_statements_with_profile(profile, full_sql, scope)?;
         self.sessions
             .execute_sql_multi(session_id, statements, row_cap)
             .await
@@ -1129,7 +1236,7 @@ impl CoreEngineFacade {
         &self,
         session_id: u64,
         connection_id: ConnectionId,
-        dialect: Dialect,
+        engine_kind: EngineKind,
         full_sql: &str,
         row_cap: Option<u64>,
     ) -> Result<tableray_domain::ScriptRunReport, EngineError> {
@@ -1137,7 +1244,7 @@ impl CoreEngineFacade {
             self,
             session_id,
             connection_id,
-            dialect,
+            engine_kind,
             full_sql,
             row_cap,
         )
@@ -1352,21 +1459,7 @@ impl CoreEngineFacade {
         ssh_credential: Option<EphemeralCredential>,
         allow_local_store: bool,
     ) -> Result<DatabaseSchemaSnapshot, EngineError> {
-        let driver = self
-            .sessions
-            .drivers_map()
-            .get(&profile.dialect)
-            .cloned()
-            .ok_or_else(|| {
-                EngineError::new(
-                    ErrorCategory::Protocol,
-                    ExecutionPhase::Connect,
-                    KnownEffect::None,
-                    false,
-                    format!("未注册方言 {:?} 的数据库驱动。", profile.dialect),
-                    "请检查核心引擎初始化。",
-                )
-            })?;
+        let driver = self.resolve_driver(profile.engine_kind)?;
 
         let req = connect_request_from_profile_with_ssh(
             profile,
@@ -1382,8 +1475,8 @@ impl CoreEngineFacade {
             connection_id: profile.connection_id.clone(),
             config_revision: profile.config_revision,
             account_context: format!("{}@{}:{}", profile.username, profile.host, profile.port),
-            dialect: profile.dialect,
-            dialect_version: String::new(),
+            engine_kind: profile.engine_kind,
+            server_version: String::new(),
             database: database.to_owned(),
             schema: schema.map(ToOwned::to_owned),
         };
@@ -1452,7 +1545,7 @@ impl CoreEngineFacade {
         ssh_credential: Option<EphemeralCredential>,
     ) -> Result<Vec<DatabaseEntry>, EngineError> {
         let profile = self.load_profile_for_discovery(connection_id)?;
-        let driver = self.resolve_driver(profile.dialect)?;
+        let driver = self.resolve_driver(profile.engine_kind)?;
         let req = connect_request_from_profile_with_ssh(
             &profile,
             credential,
@@ -1476,7 +1569,7 @@ impl CoreEngineFacade {
         ssh_credential: Option<EphemeralCredential>,
     ) -> Result<Vec<SchemaNamespaceEntry>, EngineError> {
         let profile = self.load_profile_for_discovery(connection_id)?;
-        let driver = self.resolve_driver(profile.dialect)?;
+        let driver = self.resolve_driver(profile.engine_kind)?;
         let req = connect_request_from_profile_with_ssh(
             &profile,
             credential,
@@ -1492,7 +1585,7 @@ impl CoreEngineFacade {
     }
 
     /// Lightweight one-shot metadata discovery: lists base tables for a saved `ConnectionProfile`,
-    /// database, and optional schema (for PG when `schema == None`, aggregates all accessible user schemas).
+    /// database, and optional schema (for schema-namespaced engines when `schema == None`, aggregates all accessible user schemas).
     pub async fn list_profile_tables(
         &self,
         connection_id: &str,
@@ -1502,7 +1595,12 @@ impl CoreEngineFacade {
         ssh_credential: Option<EphemeralCredential>,
     ) -> Result<Vec<ObjectSummary>, EngineError> {
         let profile = self.load_profile_for_discovery(connection_id)?;
-        let driver = self.resolve_driver(profile.dialect)?;
+        let driver = self.resolve_driver(profile.engine_kind)?;
+        let uses_schema = self
+            .syntaxes
+            .get(&profile.engine_kind)
+            .map(|s| s.uses_schema_namespace())
+            .unwrap_or_else(|| driver.descriptor().uses_schema_namespace);
         let req = connect_request_from_profile_with_ssh(
             &profile,
             credential,
@@ -1512,7 +1610,7 @@ impl CoreEngineFacade {
             SessionPurpose::Metadata,
         );
         let mut session = driver.connect(req, SessionGeneration(1)).await?;
-        let res = if profile.dialect == Dialect::Postgres17 && schema.is_none() {
+        let res = if uses_schema && schema.is_none() {
             let schemas = session.list_schemas(database).await;
             match schemas {
                 Err(err) => Err(err),
@@ -1582,10 +1680,13 @@ impl CoreEngineFacade {
         })
     }
 
-    fn resolve_driver(&self, dialect: Dialect) -> Result<Arc<dyn DatabaseDriver>, EngineError> {
+    fn resolve_driver(
+        &self,
+        engine_kind: EngineKind,
+    ) -> Result<Arc<dyn DatabaseDriver>, EngineError> {
         self.sessions
             .drivers_map()
-            .get(&dialect)
+            .get(&engine_kind)
             .cloned()
             .ok_or_else(|| {
                 EngineError::new(
@@ -1593,13 +1694,16 @@ impl CoreEngineFacade {
                     ExecutionPhase::Prepare,
                     KnownEffect::None,
                     false,
-                    format!("未注册方言 {:?} 的数据库驱动适配器。", dialect),
+                    format!(
+                        "未注册引擎 `{}` 的数据库驱动适配器。",
+                        engine_kind.as_slug()
+                    ),
                     "请检查核心引擎驱动初始化配置。",
                 )
             })
     }
 
-    /// Pure deterministic schema diff across two same-dialect same-major.minor snapshots.
+    /// Pure deterministic schema diff across two same-engine same-major.minor snapshots.
     pub fn diff_schema_snapshots(
         &self,
         desired: &DatabaseSchemaSnapshot,
@@ -1608,7 +1712,7 @@ impl CoreEngineFacade {
     ) -> Result<SchemaDiff, EngineError> {
         let normalizer = self
             .normalizers
-            .get(&desired.endpoint.dialect)
+            .get(&desired.endpoint.engine_kind)
             .ok_or_else(|| {
                 EngineError::new(
                     ErrorCategory::Internal,
@@ -1616,13 +1720,20 @@ impl CoreEngineFacade {
                     KnownEffect::None,
                     false,
                     format!(
-                        "未注册方言 {:?} 的 DialectNormalizer 适配器。",
-                        desired.endpoint.dialect
+                        "未注册引擎 `{}` 的 DialectNormalizer 适配器。",
+                        desired.endpoint.engine_kind.as_slug()
                     ),
-                    "请使用 initialize_with_adapters 注入双引擎规范化器。",
+                    "请使用 initialize_with_engines 注入完整引擎注册包。",
                 )
             })?;
-        schema::compare::diff_snapshots(desired, target, normalizer.as_ref(), options)
+        let syntax = self.syntax(desired.endpoint.engine_kind)?;
+        schema::compare::diff_snapshots(
+            desired,
+            target,
+            normalizer.as_ref(),
+            syntax.as_ref(),
+            options,
+        )
     }
 
     /// Stateless interactive preview of a `MigrationPlan` (verifies `config_revision` in `OnlineProfiles`
@@ -1662,7 +1773,7 @@ impl CoreEngineFacade {
 
         let normalizer = self
             .normalizers
-            .get(&desired.endpoint.dialect)
+            .get(&desired.endpoint.engine_kind)
             .ok_or_else(|| {
                 EngineError::new(
                     ErrorCategory::Internal,
@@ -1670,15 +1781,15 @@ impl CoreEngineFacade {
                     KnownEffect::None,
                     false,
                     format!(
-                        "未注册方言 {:?} 的 DialectNormalizer 适配器。",
-                        desired.endpoint.dialect
+                        "未注册引擎 `{}` 的 DialectNormalizer 适配器。",
+                        desired.endpoint.engine_kind.as_slug()
                     ),
-                    "请使用 initialize_with_adapters 注入双引擎规范化器。",
+                    "请使用 initialize_with_engines 注入完整引擎注册包。",
                 )
             })?;
         let emitter = self
             .sql_emitters
-            .get(&desired.endpoint.dialect)
+            .get(&desired.endpoint.engine_kind)
             .ok_or_else(|| {
                 EngineError::new(
                     ErrorCategory::Internal,
@@ -1686,18 +1797,20 @@ impl CoreEngineFacade {
                     KnownEffect::None,
                     false,
                     format!(
-                        "未注册方言 {:?} 的 DialectSqlEmitter 适配器。",
-                        desired.endpoint.dialect
+                        "未注册引擎 `{}` 的 DialectSqlEmitter 适配器。",
+                        desired.endpoint.engine_kind.as_slug()
                     ),
-                    "请使用 initialize_with_adapters 注入双引擎迁移 SQL 生成器。",
+                    "请使用 initialize_with_engines 注入完整引擎注册包。",
                 )
             })?;
+        let syntax = self.syntax(desired.endpoint.engine_kind)?;
 
         let mut plan = schema::migration::prepare_migration_plan(
             desired,
             target,
             normalizer.as_ref(),
             emitter.as_ref(),
+            syntax.as_ref(),
             request,
         )?;
 

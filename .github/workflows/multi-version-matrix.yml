@@ -1,0 +1,54 @@
+name: Multi-Version Engine Matrix (ME1)
+
+on:
+  schedule:
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  matrix-acceptance:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental || false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: mysql:5.7.44
+          - image: mysql:8.0.40
+          - image: mysql:8.4.4
+          - image: mysql:9.1
+          - image: mariadb:11.4
+          - image: postgres:12
+          - image: postgres:14
+          - image: postgres:16
+          - image: postgres:17.2
+          - image: postgres:18
+            experimental: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            engine/target/
+          key: ${{ runner.os }}-cargo-me1-${{ hashFiles('engine/Cargo.lock') }}
+
+      - name: Run ME1 matrix acceptance for ${{ matrix.image }}
+        run: ./scripts/test-dbs-matrix.sh --image "${{ matrix.image }}"

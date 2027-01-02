@@ -68,7 +68,7 @@ public struct EditReviewSheet: View {
                     Text(
                         RowChangeSqlPreviewFormatter.highlightedSql(
                             plan.previewSql.joined(separator: "\n"),
-                            dialect: profile.dialect
+                            engineKind: profile.engineKind
                         )
                     )
                     .textSelection(.enabled)

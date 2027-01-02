@@ -3,16 +3,28 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tableray_domain::{
     CheckConstraintSpec, ColumnDefaultKind, ColumnSchemaSpec, CompareEndpointDisplay,
-    CompareEndpointIdentity, DATABASE_SCHEMA_SNAPSHOT_V1, DatabaseSchemaSnapshot, Dialect,
-    DialectColumnMeta, DialectIndexMeta, DialectTableMeta, EngineError, ErrorCategory,
-    ExecutionPhase, ForeignKeySpec, IndexKeyPart, IndexKind, IndexSchemaSpec, IndexSortDirection,
-    KnownEffect, ObjectIdentity, ObjectType, SchemaPermissionGap, SnapshotScopeKind,
-    TableSchemaSnapshot, TriggerSummary, UncoveredSchemaItem, compute_database_schema_digest,
-    compute_schema_snapshot_digest, new_snapshot_id, validate_sql_identifier,
+    CompareEndpointIdentity, DATABASE_SCHEMA_SNAPSHOT_V1, DatabaseSchemaSnapshot,
+    DialectColumnMeta, DialectIndexMeta, DialectTableMeta, EngineError, EngineFeatureFlags,
+    EngineKind, ErrorCategory, ExecutionPhase, ForeignKeySpec, IndexKeyPart, IndexKind,
+    IndexSchemaSpec, IndexSortDirection, KnownEffect, ObjectIdentity, ObjectType,
+    SchemaPermissionGap, ServerFlavor, SnapshotScopeKind, TableSchemaSnapshot, TriggerSummary,
+    UncoveredSchemaItem, compute_database_schema_digest, compute_schema_snapshot_digest,
+    new_snapshot_id, validate_sql_identifier,
 };
 use tokio_postgres::Client;
 
 use crate::session::{map_pg_error, quote_pg_ident};
+
+/// Classifies PostgreSQL `pg_attribute.attgenerated` including PG 18 virtual generated columns (`'v'`).
+#[must_use]
+pub(crate) fn parse_pg_generation_kind(attgenerated: &str) -> Option<String> {
+    match attgenerated.trim() {
+        "s" | "S" => Some("STORED".to_owned()),
+        "v" | "V" => Some("VIRTUAL".to_owned()),
+        "" => None,
+        other => Some(other.to_ascii_uppercase()),
+    }
+}
 
 pub(crate) async fn table_exists(
     client: &Client,
@@ -41,31 +53,123 @@ pub(crate) async fn table_exists(
 pub(crate) async fn capture_table_schema_snapshot(
     client: &Client,
     target: &ObjectIdentity,
+    cached_version: &str,
+    features: &EngineFeatureFlags,
+    flavor: &ServerFlavor,
 ) -> Result<TableSchemaSnapshot, EngineError> {
     let schema_name = target.schema.as_deref().unwrap_or("public");
     validate_sql_identifier(schema_name, "schema")?;
     validate_sql_identifier(&target.object_name, "table")?;
 
-    let version: String = client
-        .query_one("SELECT current_setting('server_version')", &[])
-        .await
-        .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
-        .get(0);
+    let version: String = if cached_version.trim().is_empty() {
+        client
+            .query_one("SELECT current_setting('server_version')", &[])
+            .await
+            .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
+            .get(0)
+    } else {
+        cached_version.to_owned()
+    };
 
-    // 1. Table-level metadata
+    if *flavor != ServerFlavor::PostgresOfficial {
+        // Read-only `information_schema` fallback for non-official PG-wire derivatives.
+        let col_rows = client
+            .query(
+                "SELECT ordinal_position::int, column_name, data_type, is_nullable, column_default
+                 FROM information_schema.columns
+                 WHERE table_schema = $1 AND table_name = $2
+                 ORDER BY ordinal_position ASC",
+                &[&schema_name, &target.object_name],
+            )
+            .await
+            .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
+        let columns: Vec<ColumnSchemaSpec> = col_rows
+            .into_iter()
+            .enumerate()
+            .map(|(idx, row)| {
+                let name: String = row.get(1);
+                let data_type: String = row.get(2);
+                let is_null: String = row.get(3);
+                let def_expr: Option<String> = row.get(4);
+                ColumnSchemaSpec {
+                    ordinal: idx as u32,
+                    name,
+                    data_type,
+                    nullable: is_null.eq_ignore_ascii_case("YES"),
+                    default_value: def_expr
+                        .map(|e| classify_pg_default(&e))
+                        .unwrap_or(ColumnDefaultKind::None),
+                    is_primary_key: false,
+                    comment: None,
+                    dialect_meta: DialectColumnMeta::Postgres {
+                        collation: None,
+                        identity: None,
+                        generation_expression: None,
+                        storage: None,
+                    },
+                }
+            })
+            .collect();
+        let table_meta = DialectTableMeta::Postgres {
+            tablespace: None,
+            relkind: "r".to_owned(),
+            has_rls: false,
+            is_partitioned: false,
+        };
+        let schema_digest =
+            compute_schema_snapshot_digest(target, &columns, &[], &[], &[], None, &table_meta);
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        return Ok(TableSchemaSnapshot {
+            identity: target.clone(),
+            engine_kind: EngineKind::Postgres,
+            server_version: version,
+            snapshot_revision: now_secs,
+            schema_digest,
+            captured_at: format_unix_rfc3339(now_secs),
+            comment: None,
+            columns,
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            check_constraints: Vec::new(),
+            triggers: Vec::new(),
+            table_meta,
+            raw_ddl: format!(
+                "-- Read-only information_schema fallback for {} ({schema_name}.{})",
+                flavor.display_label(),
+                target.object_name
+            ),
+            uncovered_items: vec![UncoveredSchemaItem {
+                category: "derivative_catalog_fallback".to_owned(),
+                name: flavor.display_label(),
+                reason:
+                    "当前变体使用标准 information_schema 只读回退，索引/约束/触发器未纳入快照。"
+                        .to_owned(),
+            }],
+        });
+    }
+
+    // 1. Table-level metadata (routed by `supports_rls_metadata`)
+    let rls_expr = if features.supports_rls_metadata {
+        "c.relrowsecurity"
+    } else {
+        "false AS relrowsecurity"
+    };
+    let table_sql = format!(
+        "SELECT c.oid, c.relkind::text, {rls_expr},
+                COALESCE(ts.spcname, '') AS tablespace_name,
+                pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment
+         FROM pg_catalog.pg_class c
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
+         WHERE n.nspname = $1 AND c.relname = $2
+           AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
+         LIMIT 1"
+    );
     let table_row = client
-        .query_opt(
-            "SELECT c.oid, c.relkind::text, c.relrowsecurity,
-                    COALESCE(ts.spcname, '') AS tablespace_name,
-                    pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment
-             FROM pg_catalog.pg_class c
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-             LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
-             WHERE n.nspname = $1 AND c.relname = $2
-               AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
-             LIMIT 1",
-            &[&schema_name, &target.object_name],
-        )
+        .query_opt(&table_sql, &[&schema_name, &target.object_name])
         .await
         .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
 
@@ -112,31 +216,42 @@ pub(crate) async fn capture_table_schema_snapshot(
         .map(|r| r.get::<_, Vec<i16>>(0).into_iter().collect())
         .unwrap_or_default();
 
-    // 2. Column definitions
+    // 2. Column definitions (routed by `supports_identity_columns` & `supports_generated_columns`)
+    let attidentity_expr = if features.supports_identity_columns {
+        "a.attidentity::text"
+    } else {
+        "''::text"
+    };
+    let attgenerated_expr = if features.supports_generated_columns {
+        "a.attgenerated::text"
+    } else {
+        "''::text"
+    };
+    let col_sql = format!(
+        "SELECT a.attnum, a.attname,
+                pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type,
+                a.attnotnull,
+                pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expr,
+                {attidentity_expr},
+                {attgenerated_expr},
+                a.attstorage::text,
+                co.collname,
+                pg_catalog.col_description(a.attrelid, a.attnum) AS col_comment
+         FROM pg_catalog.pg_attribute a
+         LEFT JOIN pg_catalog.pg_attrdef d
+           ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+         LEFT JOIN pg_catalog.pg_collation co
+           ON co.oid = a.attcollation AND a.attcollation <> 0
+         WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
+         ORDER BY a.attnum ASC"
+    );
     let col_rows = client
-        .query(
-            "SELECT a.attnum, a.attname,
-                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type,
-                    a.attnotnull,
-                    pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expr,
-                    a.attidentity::text,
-                    a.attgenerated::text,
-                    a.attstorage::text,
-                    co.collname,
-                    pg_catalog.col_description(a.attrelid, a.attnum) AS col_comment
-             FROM pg_catalog.pg_attribute a
-             LEFT JOIN pg_catalog.pg_attrdef d
-               ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-             LEFT JOIN pg_catalog.pg_collation co
-               ON co.oid = a.attcollation AND a.attcollation <> 0
-             WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
-             ORDER BY a.attnum ASC",
-            &[&table_oid],
-        )
+        .query(&col_sql, &[&table_oid])
         .await
         .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
 
     let mut columns = Vec::with_capacity(col_rows.len());
+    let mut virtual_gen_uncovered: Vec<UncoveredSchemaItem> = Vec::new();
     for (idx, row) in col_rows.into_iter().enumerate() {
         let attnum: i16 = row.get(0);
         let name: String = row.get(1);
@@ -154,7 +269,16 @@ pub(crate) async fn capture_table_schema_snapshot(
             "d" => Some("BY DEFAULT".to_owned()),
             _ => None,
         };
-        let is_generated = attgenerated == "s";
+        let generation_kind = parse_pg_generation_kind(&attgenerated);
+        let is_generated = generation_kind.is_some();
+        if generation_kind.as_deref() == Some("VIRTUAL") {
+            virtual_gen_uncovered.push(UncoveredSchemaItem {
+                category: "virtual_generated_column".to_owned(),
+                name: name.clone(),
+                reason: "PostgreSQL 18+ 虚拟生成列（GENERATED VIRTUAL）在网格中强制只读且不纳入自动迁移 DDL。"
+                    .to_owned(),
+            });
+        }
         let generation_expression = if is_generated {
             default_expr.clone()
         } else {
@@ -194,30 +318,35 @@ pub(crate) async fn capture_table_schema_snapshot(
         });
     }
 
-    // 3. Indexes
+    // 3. Indexes (routed by `supports_include_indexes`)
+    let indnkeyatts_expr = if features.supports_include_indexes {
+        "ix.indnkeyatts"
+    } else {
+        "ix.indnatts AS indnkeyatts"
+    };
+    let idx_sql = format!(
+        "SELECT ix.indexrelid, ic.relname, ix.indisprimary, ix.indisunique, ix.indisvalid,
+                am.amname, ix.indnatts, {indnkeyatts_expr},
+                ix.indkey::int2[], ix.indoption::int2[],
+                pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS partial_pred,
+                COALESCE(ts.spcname, '') AS idx_tablespace,
+                pg_catalog.obj_description(ix.indexrelid, 'pg_class') AS idx_comment,
+                pg_catalog.pg_get_indexdef(ix.indexrelid) AS index_def
+         FROM pg_catalog.pg_index ix
+         JOIN pg_catalog.pg_class ic ON ic.oid = ix.indexrelid
+         JOIN pg_catalog.pg_am am ON am.oid = ic.relam
+         LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = ic.reltablespace
+         WHERE ix.indrelid = $1
+         ORDER BY ix.indisprimary DESC, ic.relname ASC"
+    );
     let idx_rows = client
-        .query(
-            "SELECT ix.indexrelid, ic.relname, ix.indisprimary, ix.indisunique, ix.indisvalid,
-                    am.amname, ix.indnatts, ix.indnkeyatts,
-                    ix.indkey::int2[], ix.indoption::int2[],
-                    pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS partial_pred,
-                    COALESCE(ts.spcname, '') AS idx_tablespace,
-                    pg_catalog.obj_description(ix.indexrelid, 'pg_class') AS idx_comment,
-                    pg_catalog.pg_get_indexdef(ix.indexrelid) AS index_def
-             FROM pg_catalog.pg_index ix
-             JOIN pg_catalog.pg_class ic ON ic.oid = ix.indexrelid
-             JOIN pg_catalog.pg_am am ON am.oid = ic.relam
-             LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = ic.reltablespace
-             WHERE ix.indrelid = $1
-             ORDER BY ix.indisprimary DESC, ic.relname ASC",
-            &[&table_oid],
-        )
+        .query(&idx_sql, &[&table_oid])
         .await
         .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
 
     let mut indexes = Vec::with_capacity(idx_rows.len());
     let mut index_defs_for_ddl: Vec<String> = Vec::new();
-    let mut uncovered_items: Vec<UncoveredSchemaItem> = Vec::new();
+    let mut uncovered_items: Vec<UncoveredSchemaItem> = virtual_gen_uncovered;
 
     for row in idx_rows {
         let index_oid: u32 = row.get(0);
@@ -493,8 +622,8 @@ pub(crate) async fn capture_table_schema_snapshot(
 
     Ok(TableSchemaSnapshot {
         identity: target.clone(),
-        dialect: Dialect::Postgres17,
-        dialect_version: version,
+        engine_kind: EngineKind::Postgres,
+        server_version: version,
         snapshot_revision: now_secs,
         schema_digest,
         captured_at: format_unix_rfc3339(now_secs),
@@ -515,15 +644,21 @@ pub(crate) async fn capture_database_schema_snapshot(
     endpoint: &CompareEndpointIdentity,
     display: &CompareEndpointDisplay,
     scope: &SnapshotScopeKind,
+    cached_version: &str,
+    features: &EngineFeatureFlags,
 ) -> Result<DatabaseSchemaSnapshot, EngineError> {
     validate_sql_identifier(&endpoint.database, "database")?;
 
-    // Query 1: server version & schema privilege verification
-    let version: String = client
-        .query_one("SELECT current_setting('server_version')", &[])
-        .await
-        .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
-        .get(0);
+    // Reuse handshake-cached server version (falls back to current_setting only if empty).
+    let version: String = if cached_version.trim().is_empty() {
+        client
+            .query_one("SELECT current_setting('server_version')", &[])
+            .await
+            .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
+            .get(0)
+    } else {
+        cached_version.to_owned()
+    };
 
     let mut db_uncovered: Vec<UncoveredSchemaItem> = Vec::new();
     let mut permission_gaps: Vec<SchemaPermissionGap> = Vec::new();
@@ -641,8 +776,8 @@ pub(crate) async fn capture_database_schema_snapshot(
     let captured_at = format_unix_rfc3339(now_secs);
 
     let mut effective_endpoint = endpoint.clone();
-    effective_endpoint.dialect = Dialect::Postgres17;
-    effective_endpoint.dialect_version = version.clone();
+    effective_endpoint.engine_kind = EngineKind::Postgres;
+    effective_endpoint.server_version = version.clone();
     effective_endpoint.schema = match scope {
         SnapshotScopeKind::SingleSchema { schema_name } => Some(schema_name.clone()),
         SnapshotScopeKind::SingleTable { schema_name, .. } => schema_name
@@ -686,39 +821,49 @@ pub(crate) async fn capture_database_schema_snapshot(
         comment: Option<String>,
     }
 
+    let rls_expr = if features.supports_rls_metadata {
+        "c.relrowsecurity"
+    } else {
+        "false AS relrowsecurity"
+    };
+    let is_partition_expr = if features.supports_identity_columns {
+        "c.relispartition"
+    } else {
+        "false AS relispartition"
+    };
     let class_rows = if let Some(ref tbl_name) = single_table_filter {
+        let sql = format!(
+            "SELECT c.oid, n.nspname, c.relname, c.relkind::text, {rls_expr},
+                    COALESCE(ts.spcname, '') AS tablespace_name,
+                    pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment,
+                    {is_partition_expr}
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
+             WHERE n.nspname = ANY($1)
+               AND c.relname = $2
+               AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
+             ORDER BY n.nspname ASC, c.relname ASC"
+        );
         client
-            .query(
-                "SELECT c.oid, n.nspname, c.relname, c.relkind::text, c.relrowsecurity,
-                        COALESCE(ts.spcname, '') AS tablespace_name,
-                        pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment,
-                        c.relispartition
-                 FROM pg_catalog.pg_class c
-                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                 LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
-                 WHERE n.nspname = ANY($1)
-                   AND c.relname = $2
-                   AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
-                 ORDER BY n.nspname ASC, c.relname ASC",
-                &[&target_schemas, tbl_name],
-            )
+            .query(&sql, &[&target_schemas, tbl_name])
             .await
             .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
     } else {
+        let sql = format!(
+            "SELECT c.oid, n.nspname, c.relname, c.relkind::text, {rls_expr},
+                    COALESCE(ts.spcname, '') AS tablespace_name,
+                    pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment,
+                    {is_partition_expr}
+             FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+             LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
+             WHERE n.nspname = ANY($1)
+               AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
+             ORDER BY n.nspname ASC, c.relname ASC"
+        );
         client
-            .query(
-                "SELECT c.oid, n.nspname, c.relname, c.relkind::text, c.relrowsecurity,
-                        COALESCE(ts.spcname, '') AS tablespace_name,
-                        pg_catalog.obj_description(c.oid, 'pg_class') AS table_comment,
-                        c.relispartition
-                 FROM pg_catalog.pg_class c
-                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                 LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
-                 WHERE n.nspname = ANY($1)
-                   AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
-                 ORDER BY n.nspname ASC, c.relname ASC",
-                &[&target_schemas],
-            )
+            .query(&sql, &[&target_schemas])
             .await
             .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?
     };
@@ -867,27 +1012,32 @@ pub(crate) async fn capture_database_schema_snapshot(
         });
     }
 
-    // Query 3: batch pg_index (with inline generate_series pg_get_indexdef -> ZERO N+1!)
+    // Query 3: batch pg_index (routed by `supports_include_indexes`)
+    let indnkeyatts_expr = if features.supports_include_indexes {
+        "ix.indnkeyatts"
+    } else {
+        "ix.indnatts AS indnkeyatts"
+    };
+    let idx_sql = format!(
+        "SELECT ix.indrelid, ic.relname, ix.indisprimary, ix.indisunique, ix.indisvalid,
+                am.amname, ix.indnatts, {indnkeyatts_expr},
+                ix.indkey::int2[], ix.indoption::int2[],
+                pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS partial_pred,
+                COALESCE(ts.spcname, '') AS idx_tablespace,
+                pg_catalog.obj_description(ix.indexrelid, 'pg_class') AS idx_comment,
+                ARRAY(
+                    SELECT pg_catalog.pg_get_indexdef(ix.indexrelid, pos, true)
+                    FROM pg_catalog.generate_series(1, ix.indnatts) AS pos
+                ) AS key_defs
+         FROM pg_catalog.pg_index ix
+         JOIN pg_catalog.pg_class ic ON ic.oid = ix.indexrelid
+         JOIN pg_catalog.pg_am am ON am.oid = ic.relam
+         LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = ic.reltablespace
+         WHERE ix.indrelid = ANY($1)
+         ORDER BY ix.indrelid ASC, ix.indisprimary DESC, ic.relname ASC"
+    );
     let idx_rows = client
-        .query(
-            "SELECT ix.indrelid, ic.relname, ix.indisprimary, ix.indisunique, ix.indisvalid,
-                    am.amname, ix.indnatts, ix.indnkeyatts,
-                    ix.indkey::int2[], ix.indoption::int2[],
-                    pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS partial_pred,
-                    COALESCE(ts.spcname, '') AS idx_tablespace,
-                    pg_catalog.obj_description(ix.indexrelid, 'pg_class') AS idx_comment,
-                    ARRAY(
-                        SELECT pg_catalog.pg_get_indexdef(ix.indexrelid, pos, true)
-                        FROM pg_catalog.generate_series(1, ix.indnatts) AS pos
-                    ) AS key_defs
-             FROM pg_catalog.pg_index ix
-             JOIN pg_catalog.pg_class ic ON ic.oid = ix.indexrelid
-             JOIN pg_catalog.pg_am am ON am.oid = ic.relam
-             LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = ic.reltablespace
-             WHERE ix.indrelid = ANY($1)
-             ORDER BY ix.indrelid ASC, ix.indisprimary DESC, ic.relname ASC",
-            &[&table_oids],
-        )
+        .query(&idx_sql, &[&table_oids])
         .await
         .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
 
@@ -1010,27 +1160,37 @@ pub(crate) async fn capture_database_schema_snapshot(
             });
     }
 
-    // Query 4: batch pg_attribute + pg_attrdef + format_type()
+    // Query 4: batch pg_attribute + pg_attrdef + format_type() (routed by version feature flags)
+    let attidentity_expr = if features.supports_identity_columns {
+        "a.attidentity::text"
+    } else {
+        "''::text"
+    };
+    let attgenerated_expr = if features.supports_generated_columns {
+        "a.attgenerated::text"
+    } else {
+        "''::text"
+    };
+    let col_sql = format!(
+        "SELECT a.attrelid, a.attnum, a.attname,
+                pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type,
+                a.attnotnull,
+                pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expr,
+                {attidentity_expr},
+                {attgenerated_expr},
+                a.attstorage::text,
+                co.collname,
+                pg_catalog.col_description(a.attrelid, a.attnum) AS col_comment
+         FROM pg_catalog.pg_attribute a
+         LEFT JOIN pg_catalog.pg_attrdef d
+           ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+         LEFT JOIN pg_catalog.pg_collation co
+           ON co.oid = a.attcollation AND a.attcollation <> 0
+         WHERE a.attrelid = ANY($1) AND a.attnum > 0 AND NOT a.attisdropped
+         ORDER BY a.attrelid ASC, a.attnum ASC"
+    );
     let col_rows = client
-        .query(
-            "SELECT a.attrelid, a.attnum, a.attname,
-                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type,
-                    a.attnotnull,
-                    pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS default_expr,
-                    a.attidentity::text,
-                    a.attgenerated::text,
-                    a.attstorage::text,
-                    co.collname,
-                    pg_catalog.col_description(a.attrelid, a.attnum) AS col_comment
-             FROM pg_catalog.pg_attribute a
-             LEFT JOIN pg_catalog.pg_attrdef d
-               ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-             LEFT JOIN pg_catalog.pg_collation co
-               ON co.oid = a.attcollation AND a.attcollation <> 0
-             WHERE a.attrelid = ANY($1) AND a.attnum > 0 AND NOT a.attisdropped
-             ORDER BY a.attrelid ASC, a.attnum ASC",
-            &[&table_oids],
-        )
+        .query(&col_sql, &[&table_oids])
         .await
         .map_err(|err| map_pg_error(&err, ExecutionPhase::Execute, KnownEffect::None))?;
 
@@ -1054,7 +1214,19 @@ pub(crate) async fn capture_database_schema_snapshot(
             "d" => Some("BY DEFAULT".to_owned()),
             _ => None,
         };
-        let is_generated = attgenerated == "s";
+        let generation_kind = parse_pg_generation_kind(&attgenerated);
+        let is_generated = generation_kind.is_some();
+        if generation_kind.as_deref() == Some("VIRTUAL") {
+            idx_uncovered_by_oid
+                .entry(rel_oid)
+                .or_default()
+                .push(UncoveredSchemaItem {
+                    category: "virtual_generated_column".to_owned(),
+                    name: name.clone(),
+                    reason: "PostgreSQL 18+ 虚拟生成列（GENERATED VIRTUAL）在网格中强制只读且不纳入自动迁移 DDL。"
+                        .to_owned(),
+                });
+        }
         let generation_expression = if is_generated {
             default_expr.clone()
         } else {
@@ -1310,8 +1482,8 @@ pub(crate) async fn capture_database_schema_snapshot(
 
         tables.push(TableSchemaSnapshot {
             identity,
-            dialect: Dialect::Postgres17,
-            dialect_version: version.clone(),
+            engine_kind: EngineKind::Postgres,
+            server_version: version.clone(),
             snapshot_revision: now_secs,
             schema_digest,
             captured_at: captured_at.clone(),
@@ -1582,4 +1754,19 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
     (year, m as u32, d as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_pg_generation_kind;
+
+    #[test]
+    fn recognizes_pg18_virtual_and_stored_generated_columns() {
+        assert_eq!(parse_pg_generation_kind("s"), Some("STORED".to_owned()));
+        assert_eq!(parse_pg_generation_kind("S"), Some("STORED".to_owned()));
+        assert_eq!(parse_pg_generation_kind("v"), Some("VIRTUAL".to_owned()));
+        assert_eq!(parse_pg_generation_kind("V"), Some("VIRTUAL".to_owned()));
+        assert_eq!(parse_pg_generation_kind(""), None);
+        assert_eq!(parse_pg_generation_kind(" "), None);
+    }
 }

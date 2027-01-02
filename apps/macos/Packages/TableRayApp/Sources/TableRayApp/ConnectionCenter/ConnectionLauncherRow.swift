@@ -19,7 +19,7 @@ struct ConnectionLauncherRow: View {
     var body: some View {
         let envColor = SemanticTokens.environmentColor(for: profile.environmentTag.tone)
         let endpoint = ConnectionFormHelper.formatEndpoint(
-            dialect: profile.dialect,
+            dialect: profile.engineKind,
             host: profile.host,
             port: profile.port
         )

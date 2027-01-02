@@ -177,26 +177,26 @@ public final class SchemaCompareViewModel {
         else { return false }
         desiredConnectionId = src.connectionId
         desiredDatabase = payload.initialDatabase ?? src.defaultDatabase ?? ""
-        desiredSchema = payload.initialSchema ?? (src.dialect == .postgres17 ? "public" : "")
+        desiredSchema = payload.initialSchema ?? (src.engineKind == .postgres ? "public" : "")
         focusedTableName = payload.initialTableName
 
         // Prefer a safe non-production Standard peer; never silently pre-target Protected/Prod.
         let safePeer = profiles.first(where: {
             $0.connectionId != src.connectionId
-                && $0.dialect == src.dialect
+                && $0.engineKind == src.engineKind
                 && $0.safetyProfile == .standard
                 && $0.environmentTag.tone != .prod
         })
         if let peer = safePeer {
             targetConnectionId = peer.connectionId
             targetDatabase = peer.defaultDatabase ?? ""
-            targetSchema = peer.dialect == .postgres17
+            targetSchema = peer.engineKind == .postgres
                 ? (desiredSchema.isEmpty ? "public" : desiredSchema)
                 : ""
         } else {
             targetConnectionId = nil
             targetDatabase = ""
-            targetSchema = src.dialect == .postgres17 ? "public" : ""
+            targetSchema = src.engineKind == .postgres ? "public" : ""
         }
         // Always open the endpoint configuration sheet on right-click launch so the user explicitly
         // verifies the target environment/database before capturing snapshots.
@@ -208,16 +208,16 @@ public final class SchemaCompareViewModel {
         guard let first = profiles.first else { return }
         desiredConnectionId = first.connectionId
         desiredDatabase = first.defaultDatabase ?? ""
-        desiredSchema = first.dialect == .postgres17 ? "public" : ""
+        desiredSchema = first.engineKind == .postgres ? "public" : ""
         guard let second = profiles.first(where: {
             $0.connectionId != first.connectionId
-                && $0.dialect == first.dialect
+                && $0.engineKind == first.engineKind
                 && $0.safetyProfile == .standard
                 && $0.environmentTag.tone != .prod
         }) else { return }
         targetConnectionId = second.connectionId
         targetDatabase = second.defaultDatabase ?? ""
-        targetSchema = second.dialect == .postgres17 ? "public" : ""
+        targetSchema = second.engineKind == .postgres ? "public" : ""
     }
 
     /// Observes `AppRuntime.shared.profileChangeGeneration`.

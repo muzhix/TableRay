@@ -191,11 +191,11 @@ extension ExportSheetView {
             Toggle("事务包裹", isOn: $sqlWrapTransaction)
             if supportsDdl, sqlContent != .dataOnly {
                 Toggle("DROP TABLE IF EXISTS", isOn: $sqlIncludeDropTable)
-                if dialect == .postgres17, sqlIncludeDropTable {
+                if engineKind == .postgres, sqlIncludeDropTable {
                     Toggle("CASCADE", isOn: $sqlDropCascade)
                 }
             }
-            if dialect == .mysql84 {
+            if engineKind == .mysql {
                 Toggle("临时关闭外键检查", isOn: $sqlDisableFkChecks)
             } else {
                 Toggle("同步序列 (setval)", isOn: $sqlSyncSeqOrAi)
@@ -285,7 +285,7 @@ extension ExportSheetView {
         let trimmedOverride = sqlOverrideTableName.trimmingCharacters(in: .whitespacesAndNewlines)
         return .sqlScript(
             options: AppSqlExportOptions(
-                dialect: dialect,
+                engineKind: engineKind,
                 content: effectiveContent,
                 insertStyle: style,
                 includeColumnNames: sqlIncludeColumnNames,

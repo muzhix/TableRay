@@ -8,6 +8,8 @@ public final class EngineClient: @unchecked Sendable {
     public init(dataDir: URL) throws {
         do {
             handle = try CoreEngineHandle(dataDir: dataDir.path)
+            let info = handle.engineInfo()
+            AppDriverDescriptorRegistry.update(info.drivers.map(EngineBridgeMapper.fromFfiDriverDescriptor))
         } catch {
             throw EngineBridgeMapper.mapError(error)
         }
@@ -19,11 +21,14 @@ public final class EngineClient: @unchecked Sendable {
 
     public func engineMetadata() -> AppEngineMetadata {
         let info = handle.engineInfo()
+        let drivers = info.drivers.map(EngineBridgeMapper.fromFfiDriverDescriptor)
+        AppDriverDescriptorRegistry.update(drivers)
         return AppEngineMetadata(
             engineVersion: info.engineVersion,
             contractNamespace: info.contractNamespace,
             dataDir: info.dataDir,
-            driverSummaries: info.drivers.map { "\($0.driverCrate) (\($0.targetServerBaseline))" }
+            driverSummaries: info.drivers.map { "\($0.driverCrate) (\($0.targetServerBaseline))" },
+            drivers: drivers
         )
     }
 

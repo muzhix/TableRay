@@ -1,8 +1,39 @@
 import Foundation
 
-public enum AppDialect: String, Sendable, Hashable, CaseIterable {
-    case mysql84 = "MySQL 8.4"
-    case postgres17 = "PostgreSQL 17"
+public enum AppEngineKind: String, Sendable, Hashable, CaseIterable {
+    case mysql = "MySQL"
+    case postgres = "PostgreSQL"
+
+    public var descriptor: AppDriverDescriptor {
+        AppDriverDescriptorRegistry.descriptor(for: self)
+    }
+
+    public var defaultPort: UInt16 {
+        descriptor.defaultPort
+    }
+
+    public var usesSchemaNamespace: Bool {
+        descriptor.usesSchemaNamespace
+    }
+
+    public var defaultSchemaName: String? {
+        descriptor.defaultSchemaName
+    }
+
+    public var requiresReconnectOnDatabaseSwitch: Bool {
+        descriptor.requiresReconnectOnDatabaseSwitch
+    }
+
+    public var defaultDisableForeignKeyChecks: Bool {
+        self == .mysql
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .mysql: "MySQL"
+        case .postgres: "PG"
+        }
+    }
 }
 
 public enum AppSafetyProfile: String, Sendable, Hashable, CaseIterable {
@@ -200,7 +231,7 @@ public struct AppRunEvent: Sendable, Equatable {
 public struct AppSessionHandle: Sendable, Equatable {
     public let sessionId: UInt64
     public let sessionGen: UInt64
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let purpose: AppSessionPurpose
     public let sessionTz: String
     public let backendId: String
@@ -215,7 +246,7 @@ public struct AppRunHandle: Sendable, Equatable {
 public struct AppSessionConnectRequest: Sendable {
     public let connectionId: String
     public let configRevision: UInt64
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let host: String
     public let port: UInt16
     public let username: String
@@ -231,7 +262,7 @@ public struct AppSessionConnectRequest: Sendable {
     public init(
         connectionId: String,
         configRevision: UInt64,
-        dialect: AppDialect,
+        engineKind: AppEngineKind,
         host: String,
         port: UInt16,
         username: String,
@@ -246,7 +277,7 @@ public struct AppSessionConnectRequest: Sendable {
     ) {
         self.connectionId = connectionId
         self.configRevision = configRevision
-        self.dialect = dialect
+        self.engineKind = engineKind
         self.host = host
         self.port = port
         self.username = username
@@ -266,6 +297,7 @@ public struct AppEngineMetadata: Sendable, Equatable {
     public let contractNamespace: String
     public let dataDir: String
     public let driverSummaries: [String]
+    public let drivers: [AppDriverDescriptor]
 }
 
 public enum AppErrorCategory: String, Sendable, Equatable {

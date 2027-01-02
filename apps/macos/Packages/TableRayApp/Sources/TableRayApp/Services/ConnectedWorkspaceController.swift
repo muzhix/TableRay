@@ -199,7 +199,7 @@ public final class ConnectedWorkspaceController {
         AppSessionConnectRequest(
             connectionId: profile.connectionId,
             configRevision: profile.configRevision,
-            dialect: profile.dialect,
+            engineKind: profile.engineKind,
             host: profile.host,
             port: profile.port,
             username: profile.username,

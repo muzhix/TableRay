@@ -22,8 +22,8 @@ public struct AppCompareEndpointIdentity: Sendable, Equatable, Hashable {
     public let connectionId: String
     public let configRevision: UInt64
     public let accountContext: String
-    public let dialect: AppDialect
-    public let dialectVersion: String
+    public let engineKind: AppEngineKind
+    public let serverVersion: String
     public let database: String
     public let schema: String?
 
@@ -31,16 +31,16 @@ public struct AppCompareEndpointIdentity: Sendable, Equatable, Hashable {
         connectionId: String,
         configRevision: UInt64,
         accountContext: String,
-        dialect: AppDialect,
-        dialectVersion: String,
+        engineKind: AppEngineKind,
+        serverVersion: String,
         database: String,
         schema: String?
     ) {
         self.connectionId = connectionId
         self.configRevision = configRevision
         self.accountContext = accountContext
-        self.dialect = dialect
-        self.dialectVersion = dialectVersion
+        self.engineKind = engineKind
+        self.serverVersion = serverVersion
         self.database = database
         self.schema = schema
     }

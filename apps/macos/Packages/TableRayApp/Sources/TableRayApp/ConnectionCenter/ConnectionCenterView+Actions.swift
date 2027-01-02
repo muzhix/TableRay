@@ -66,7 +66,7 @@ extension ConnectionCenterView {
 
     func deleteConfirmMessage(for target: AppConnectionProfile) -> String {
         let endpoint = ConnectionFormHelper.formatEndpoint(
-            dialect: target.dialect,
+            dialect: target.engineKind,
             host: target.host,
             port: target.port
         )

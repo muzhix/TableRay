@@ -8,7 +8,7 @@ public final class SqlTextKit2TextView: NSTextView {
     public var onCancelShortcut: (() -> Void)?
     public var onEscapeShortcut: (() -> Void)?
     public var onSelectionOrCursorChanged: ((NSRange) -> Void)?
-    public var completionDialect: AppDialect = .mysql84
+    public var completionDialect: AppEngineKind = .mysql
     public var completionMetadataProvider: (() -> SqlCompletionMetadata)?
 
     static let shortcutModifierMask: NSEvent.ModifierFlags = [.command, .control, .option, .shift]

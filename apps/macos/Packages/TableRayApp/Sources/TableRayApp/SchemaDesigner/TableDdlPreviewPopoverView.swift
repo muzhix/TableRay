@@ -134,7 +134,7 @@ public struct TableDdlPreviewPopoverView: View {
                 Divider()
                 ReadOnlySqlCodeView(
                     text: plan.combinedSql,
-                    dialect: plan.dialect,
+                    dialect: plan.engineKind,
                     fontSize: 13,
                     wordWrap: wordWrap,
                     onEscape: { actions.onSetOpen(false) }

@@ -226,7 +226,6 @@ public struct TableChangePreviewDrawer: View {
         guard let plan = state.changePreviewPlan else { return "" }
         return RowChangeSqlPreviewFormatter.renderSql(
             plan: plan,
-            dialect: profile.dialect,
             mode: sqlRenderMode
         )
     }
@@ -275,11 +274,10 @@ private extension TableChangePreviewDrawer {
             VStack(alignment: .leading, spacing: 4) {
                 let sqlText = RowChangeSqlPreviewFormatter.renderSql(
                     plan: plan,
-                    dialect: profile.dialect,
                     mode: sqlRenderMode
                 )
                 ScrollView {
-                    Text(RowChangeSqlPreviewFormatter.highlightedSql(sqlText, dialect: profile.dialect))
+                    Text(RowChangeSqlPreviewFormatter.highlightedSql(sqlText, engineKind: profile.engineKind))
                         .id(colorScheme)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -225,7 +225,7 @@ extension StructureGridCoordinator {
             )
         case .extra:
             let label = addCol.autoIncrementOrIdentity
-                ? (parent.snapshot.dialect == .mysql84 ? "auto_increment" : "IDENTITY")
+                ? (parent.snapshot.engineKind == .mysql ? "auto_increment" : "IDENTITY")
                 : "—"
             cell.setDisplayText(
                 label,

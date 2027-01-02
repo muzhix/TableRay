@@ -138,6 +138,11 @@ final class RowCommitTransactionUxTests: XCTestCase {
                 "UPDATE `sales`.`orders` SET `status` = ? WHERE `id` = ?;",
                 "DELETE FROM `sales`.`orders` WHERE `id` = ?;",
             ],
+            readablePreviewSql: [
+                "INSERT INTO `sales`.`orders` (`order_no`, `amount`, `note`) VALUES ('O''Reilly-01', 128.50, NULL);",
+                "UPDATE `sales`.`orders` SET `status` = 'paid' WHERE `id` = 1001;",
+                "DELETE FROM `sales`.`orders` WHERE `id` = 1001;",
+            ],
             requiresProtectedConfirmation: false,
             protectedTargetLabel: "sales",
             unacknowledgedDbVerifications: [],
@@ -149,7 +154,6 @@ final class RowCommitTransactionUxTests: XCTestCase {
         let plan = makeMySqlMixedPlan()
         let readable = RowChangeSqlPreviewFormatter.renderSql(
             plan: plan,
-            dialect: .mysql84,
             mode: .readableValues
         )
         let expectedInsert =
@@ -161,7 +165,6 @@ final class RowCommitTransactionUxTests: XCTestCase {
 
         let parameterized = RowChangeSqlPreviewFormatter.renderSql(
             plan: plan,
-            dialect: .mysql84,
             mode: .parameterized
         )
         XCTAssertEqual(parameterized, plan.previewSql.joined(separator: "\n"))
@@ -186,6 +189,7 @@ final class RowCommitTransactionUxTests: XCTestCase {
             deleteCount: 0,
             changedCellCount: 0,
             previewSql: ["INSERT INTO \"public\".\"orders\" DEFAULT VALUES;"],
+            readablePreviewSql: ["INSERT INTO \"public\".\"orders\" DEFAULT VALUES;"],
             requiresProtectedConfirmation: false,
             protectedTargetLabel: "sales",
             unacknowledgedDbVerifications: [],
@@ -193,7 +197,6 @@ final class RowCommitTransactionUxTests: XCTestCase {
         )
         let pgReadable = RowChangeSqlPreviewFormatter.renderSql(
             plan: pgPlan,
-            dialect: .postgres17,
             mode: .readableValues
         )
         XCTAssertEqual(pgReadable, "INSERT INTO \"public\".\"orders\" DEFAULT VALUES;")
@@ -201,7 +204,7 @@ final class RowCommitTransactionUxTests: XCTestCase {
 
     func testHighlightedSqlProducesNonEmptyAttributedString() {
         let sql = "UPDATE `sales`.`orders` SET `status` = 'paid' WHERE `id` = 1001;"
-        let highlighted = RowChangeSqlPreviewFormatter.highlightedSql(sql, dialect: .mysql84)
+        let highlighted = RowChangeSqlPreviewFormatter.highlightedSql(sql, engineKind: .mysql)
         XCTAssertEqual(String(highlighted.characters), sql)
     }
 }

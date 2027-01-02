@@ -128,8 +128,10 @@ extension PaginatedTableTabView {
     }
 
     func appendSchemaColumn(state: TableTabDocumentState) {
-        guard controller.profile.safetyProfile != .readOnlyGuard else { return }
-        let defaultType = controller.profile.dialect == .mysql84 ? "varchar(255)" : "text"
+        let canDraft = controller.capabilityMatrix?.singleTableDdl.allowsDdlDraft
+            ?? (controller.profile.safetyProfile != .readOnlyGuard)
+        guard canDraft else { return }
+        let defaultType = controller.profile.engineKind == .mysql ? "varchar(255)" : "text"
         controller.mutateSchemaDraft(tabId: tabId) { draft in
             draft.addColumns.append(AppDraftAddColumn(dataType: defaultType))
         }
@@ -144,8 +146,10 @@ extension PaginatedTableTabView {
     }
 
     func appendSchemaIndex(state: TableTabDocumentState) {
-        guard controller.profile.safetyProfile != .readOnlyGuard else { return }
-        let method = controller.profile.dialect == .mysql84 ? "BTREE" : "btree"
+        let canDraft = controller.capabilityMatrix?.singleTableDdl.allowsDdlDraft
+            ?? (controller.profile.safetyProfile != .readOnlyGuard)
+        guard canDraft else { return }
+        let method = controller.profile.engineKind == .mysql ? "BTREE" : "btree"
         controller.mutateSchemaDraft(tabId: tabId) { draft in
             draft.addIndexes.append(AppDraftAddIndex(method: method))
         }
@@ -160,7 +164,9 @@ extension PaginatedTableTabView {
     }
 
     func canDeleteSelectedSchemaItem(state: TableTabDocumentState) -> Bool {
-        guard controller.profile.safetyProfile != .readOnlyGuard else { return false }
+        let canDraft = controller.capabilityMatrix?.singleTableDdl.allowsDdlDraft
+            ?? (controller.profile.safetyProfile != .readOnlyGuard)
+        guard canDraft else { return false }
         switch state.subViewMode {
         case .structure:
             guard let row = state.selectedStructureRowIndex else { return false }

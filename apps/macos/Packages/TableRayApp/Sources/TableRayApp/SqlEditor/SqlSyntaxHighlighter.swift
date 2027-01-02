@@ -69,7 +69,7 @@ public struct SqlHighlightResult: Sendable, Equatable {
 public protocol SqlTokenizing: Sendable {
     func tokenize(
         text: String,
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         viewportUTF16Range: NSRange?
     ) -> SqlTokenizeOutput
 }
@@ -85,7 +85,7 @@ public struct DualDialectSqlTokenizer: SqlTokenizing, Sendable {
 
     public func tokenize(
         text: String,
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         viewportUTF16Range: NSRange?
     ) -> SqlTokenizeOutput {
         if text.utf8.count > Self.plainTextCeilingBytes {
@@ -148,7 +148,7 @@ public actor BackgroundSqlHighlighter {
 
     public func highlight(
         text: String,
-        dialect: AppDialect,
+        dialect: AppEngineKind,
         revision: UInt64,
         viewportUTF16Range: NSRange?
     ) -> SqlHighlightResult {

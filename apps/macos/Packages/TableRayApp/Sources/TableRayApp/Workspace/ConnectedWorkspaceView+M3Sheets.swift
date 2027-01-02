@@ -116,6 +116,7 @@ struct WorkspaceM3TransferSheetsModifier: ViewModifier {
         TablePropertiesEditSheet(
             snapshot: presentation.snapshot,
             profile: controller.profile,
+            capabilityMatrix: controller.capabilityMatrix,
             isApplying: controller.isApplyingTableProperties,
             applyError: controller.tablePropertiesApplyError,
             onPreviewPlan: { alterTable in
@@ -142,7 +143,7 @@ struct WorkspaceM3TransferSheetsModifier: ViewModifier {
         ExportSheetView(
             engine: controller.engine,
             targetLabel: exportCtx.targetLabel,
-            dialect: exportCtx.dialect,
+            engineKind: exportCtx.engineKind,
             environmentTag: controller.profile.environmentTag,
             safetyProfile: controller.profile.safetyProfile,
             availableColumns: exportCtx.loadedColumns,
@@ -213,7 +214,8 @@ extension ConnectedWorkspaceView {
             TableSchemaInspectorView(
                 snapshot: state.schemaSnapshot,
                 draft: state.schemaDraft,
-                canEdit: controller.profile.safetyProfile != .readOnlyGuard,
+                canEdit: controller.capabilityMatrix?.singleTableDdl.allowsDdlDraft
+                    ?? (controller.profile.safetyProfile != .readOnlyGuard),
                 selectedColumn: selection.existing,
                 selectedAddedColumn: selection.added,
                 selectedIndex: selectedSchemaIndex(in: state),

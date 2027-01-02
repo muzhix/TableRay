@@ -17,7 +17,7 @@ struct SidebarQueriesAndHistoryTests {
                 groupName: "Dev",
                 environmentTag: .dev,
                 safetyProfile: .standard,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 host: "127.0.0.1",
                 port: 3306,
                 username: "root",
@@ -30,7 +30,7 @@ struct SidebarQueriesAndHistoryTests {
         let normal = try client.upsertSavedQuery(
             AppSavedQueryDraft(
                 connectionId: connId,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 title: "查询附件",
                 databaseName: "yantoo",
                 sqlText: "SELECT * FROM agent_attachment LIMIT 20"
@@ -39,24 +39,24 @@ struct SidebarQueriesAndHistoryTests {
         let pinnedGlobal = try client.upsertSavedQuery(
             AppSavedQueryDraft(
                 connectionId: nil,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 title: "通用：查看进程",
                 sqlText: "SHOW PROCESSLIST",
                 isPinned: true
             )
         )
 
-        let listed = try client.listSavedQueries(connectionId: connId, dialect: .mysql84)
+        let listed = try client.listSavedQueries(connectionId: connId, engineKind: .mysql)
         #expect(listed.count == 2)
         #expect(listed[0].savedQueryId == pinnedGlobal.savedQueryId)
         #expect(listed[1].savedQueryId == normal.savedQueryId)
 
-        let pgListed = try client.listSavedQueries(connectionId: "other_conn", dialect: .postgres17)
+        let pgListed = try client.listSavedQueries(connectionId: "other_conn", engineKind: .postgres)
         #expect(pgListed.isEmpty)
 
         try client.touchSavedQueryOpened(savedQueryId: normal.savedQueryId)
         try client.deleteSavedQuery(savedQueryId: normal.savedQueryId)
-        #expect(try client.listSavedQueries(connectionId: connId, dialect: .mysql84).count == 1)
+        #expect(try client.listSavedQueries(connectionId: connId, engineKind: .mysql).count == 1)
     }
 
     @Test("EngineClient records, deduplicates, and removes recent local SQL file references")
@@ -72,7 +72,7 @@ struct SidebarQueriesAndHistoryTests {
                 groupName: "Dev",
                 environmentTag: .dev,
                 safetyProfile: .standard,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 host: "127.0.0.1",
                 port: 3306,
                 username: "root",
@@ -178,7 +178,7 @@ struct SidebarQueriesAndHistoryTests {
                 groupName: "Dev",
                 environmentTag: .dev,
                 safetyProfile: .standard,
-                dialect: .mysql84,
+                engineKind: .mysql,
                 host: "127.0.0.1",
                 port: 3306,
                 username: "root",
@@ -195,7 +195,7 @@ struct SidebarQueriesAndHistoryTests {
             controller.upsertSavedQuery(
                 AppSavedQueryDraft(
                     connectionId: savedProfile.profile.connectionId,
-                    dialect: .mysql84,
+                    engineKind: .mysql,
                     title: "附件检查",
                     databaseName: "yantoo",
                     sqlText: "SELECT * FROM agent_attachment"

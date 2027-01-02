@@ -207,11 +207,11 @@ extension IndexGridCoordinator {
             )
             cell.setPickerChevronVisible(parent.canEdit)
         case .status:
-            let label = parent.snapshot.dialect == .postgres17
+            let label = parent.snapshot.engineKind == .postgres
                 ? (addIdx.concurrently ? "CONCURRENTLY" : "常规 (事务内)")
                 : "VISIBLE"
             cell.setDisplayText(label, font: monoFont, color: .secondaryLabelColor, alignment: .left)
-            cell.setPickerChevronVisible(parent.canEdit && parent.snapshot.dialect == .postgres17)
+            cell.setPickerChevronVisible(parent.canEdit && parent.snapshot.engineKind == .postgres)
         case .comment:
             let text = (addIdx.comment?.isEmpty == false) ? (addIdx.comment ?? "") : "—"
             cell.setDisplayText(

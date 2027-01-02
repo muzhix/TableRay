@@ -46,7 +46,7 @@ public struct AppSingleTableDdlPlan: Sendable, Equatable {
     public let planId: String
     public let target: AppObjectIdentity
     public let postApplyTarget: AppObjectIdentity
-    public let dialect: AppDialect
+    public let engineKind: AppEngineKind
     public let baseSnapshotRevision: UInt64
     public let baseSchemaDigest: String
     public let eligibility: AppDdlExecutionEligibility

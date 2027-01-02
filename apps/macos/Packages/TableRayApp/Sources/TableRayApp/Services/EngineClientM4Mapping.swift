@@ -36,7 +36,7 @@ enum EngineM4BridgeMapper {
     static func toFfiCreateTableDraft(_ draft: AppCreateTableDraft) -> FfiCreateTableDraft {
         FfiCreateTableDraft(
             target: EngineM2BridgeMapper.toFfiObjectIdentity(draft.target),
-            dialect: EngineBridgeMapper.toFfiDialect(draft.dialect),
+            engineKind: EngineBridgeMapper.toFfiEngineKind(draft.engineKind),
             comment: draft.comment,
             engine: draft.engine,
             charset: draft.charset,
