@@ -7,6 +7,7 @@ mod d07_t02_t06;
 mod m2_t01_t03;
 mod m5_t05_compare;
 mod me1_matrix;
+mod me2_matrix;
 mod mysql_s3a;
 mod postgres_s3b;
 mod s2_bench;
@@ -25,7 +26,11 @@ async fn main() {
     let dir = tempfile::tempdir().expect("create isolated temporary data_dir");
     let drivers = vec![
         tableray_mysql::descriptor(),
+        tableray_mysql::mariadb_descriptor(),
         tableray_postgres::descriptor(),
+        tableray_postgres::cockroach_descriptor(),
+        tableray_postgres::redshift_descriptor(),
+        tableray_sqlite::descriptor(),
     ];
     let facade = CoreEngineFacade::initialize(CoreEngineConfig::with_data_dir(dir.path()), drivers)
         .expect("initialize headless CoreEngineFacade");
@@ -57,6 +62,14 @@ async fn main() {
     if suite == "me1" {
         if let Err(err) = me1_matrix::run_me1_matrix_suite().await {
             eprintln!("[ME1-Matrix] FAIL: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if suite == "me2-sqlite" {
+        if let Err(err) = me2_matrix::run_me2_sqlite_headless_suite().await {
+            eprintln!("[ME2-SQLite] FAIL: {err}");
             std::process::exit(1);
         }
         return;

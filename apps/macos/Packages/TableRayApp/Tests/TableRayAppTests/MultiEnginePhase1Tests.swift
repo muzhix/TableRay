@@ -14,7 +14,7 @@ final class MultiEnginePhase1Tests: XCTestCase {
 
         let client = try EngineClient(dataDir: tempDir)
         let meta = client.engineMetadata()
-        XCTAssertEqual(meta.drivers.count, 2)
+        XCTAssertEqual(meta.drivers.count, 6)
 
         XCTAssertEqual(AppEngineKind.mysql.defaultPort, 3306)
         XCTAssertFalse(AppEngineKind.mysql.usesSchemaNamespace)

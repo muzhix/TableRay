@@ -43,7 +43,7 @@ struct FoundationTests {
         let client = try EngineClient(dataDir: tempDir)
         #expect(client.ping().hasPrefix("tableray_ffi_v1:"))
         let meta = client.engineMetadata()
-        #expect(meta.driverSummaries.count == 2)
+        #expect(meta.driverSummaries.count == 6)
 
         #if DEBUG
             // Debug keeps the relaxed 80 ms budget, but P95 needs enough samples.

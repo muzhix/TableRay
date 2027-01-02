@@ -13,6 +13,7 @@ sha2.workspace = true
 tableray-domain.workspace = true
 tableray-mysql.workspace = true
 tableray-postgres.workspace = true
+tableray-sqlite.workspace = true
 tableray-runtime.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
